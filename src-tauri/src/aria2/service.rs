@@ -1725,7 +1725,7 @@ impl DownloadService {
             task.name = name;
         }
 
-        let task = self.store.create(task)?;
+        let task = self.store.import_engine_task(task)?;
         let task = self.store.bind_gid(task.id, &status.gid)?;
         self.store.confirm_selection(task.id)?;
         self.apply_status(task, status, true).await

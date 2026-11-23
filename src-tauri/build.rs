@@ -1,5 +1,6 @@
 fn main() {
     emit_git_build_info();
+    println!("cargo:rerun-if-env-changed=VD_USAGE_TELEMETRY");
 
     // The quick build injects a content signature for the Vite source tree.
     // This forces Tauri to re-embed the matching dist assets without clearing

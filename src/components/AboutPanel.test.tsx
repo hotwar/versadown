@@ -14,7 +14,7 @@ it('shows project acknowledgements and the ten declaration terms after usage ins
   expect(within(thanks).getByRole('link', { name: 'aria2-next' })).toHaveAttribute('href', 'https://github.com/AnInsomniacy/aria2-next');
   expect(within(thanks).getByRole('link', { name: 'Lucide' })).toHaveAttribute('href', 'https://lucide.dev/');
   expect(within(declaration).getAllByRole('listitem')).toHaveLength(10);
-  expect(within(declaration).getByText('下载或使用本项目，即视为您已阅读并接受上述全部条款。')).toBeVisible();
+  expect(within(declaration).getByText('可选使用统计默认关闭，只有你在设置中主动允许后才会上报。')).toBeVisible();
   expect(screen.queryByRole('complementary', { name: '使用提醒' })).not.toBeInTheDocument();
 });
 

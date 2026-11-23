@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -19,6 +19,7 @@ use crate::{
         may_transition, CloudDirectoryGroup, CloudDirectoryGroupItem, DownloadTask, FtpSegment,
         NewCloudDirectoryGroup, NewCloudDirectoryGroupItem, NewTask, TaskStatus,
     },
+    usage_statistics::{UsageSettings, UsageStatistics, SETTINGS_ERROR},
 };
 
 #[derive(Debug, Error)]
@@ -47,10 +48,65 @@ pub enum StoreError {
 
 pub struct TaskStore {
     connection: Mutex<Connection>,
+    usage_statistics: OnceLock<Arc<UsageStatistics>>,
     leaf_gates: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl TaskStore {
+    pub(crate) fn bind_usage_statistics(&self, statistics: Arc<UsageStatistics>) {
+        let _ = self.usage_statistics.set(statistics);
+    }
+
+    pub(crate) fn change_usage_settings(
+        &self,
+        enabled: bool,
+        notice_version: u32,
+    ) -> Result<UsageSettings, &'static str> {
+        // Order the choice with task creation, privacy and terminal-state commits.
+        let _tasks = self.connection.lock().map_err(|_| SETTINGS_ERROR)?;
+        self.usage_statistics
+            .get()
+            .ok_or(SETTINGS_ERROR)?
+            .change(enabled, notice_version)
+    }
+
+    pub(crate) fn private_usage_task_ids(&self) -> Result<Vec<Uuid>, StoreError> {
+        let connection = self.connection.lock().map_err(|_| StoreError::Poisoned)?;
+        let mut statement = connection.prepare(
+            "SELECT id FROM tasks WHERE is_private = 1 UNION
+             SELECT i.task_id FROM cloud_directory_group_items i
+             JOIN cloud_directory_groups g ON g.id = i.group_id
+             WHERE g.is_private = 1 AND i.task_id IS NOT NULL",
+        )?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        let ids = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids.iter().filter_map(|id| Uuid::parse_str(id).ok()).collect())
+    }
+
+    fn track_new_usage_task(&self, task: &DownloadTask) {
+        if let Some(usage) = self.usage_statistics.get() {
+            usage.track_task(task);
+        }
+    }
+
+    fn track_usage_transition(&self, conn: &Connection, task: &DownloadTask, previous: TaskStatus) {
+        let Some(usage) = self.usage_statistics.get() else {
+            return;
+        };
+        if task.status == previous || !usage.is_enabled() {
+            return;
+        }
+        // A magnet or torrent can reach a terminal engine snapshot while VD
+        // is still preparing file selection. Privacy is chosen at confirmation.
+        let confirmed = !matches!(task.kind.as_str(), "magnet" | "torrent")
+            || conn.query_row(
+                "SELECT selection_confirmed FROM tasks WHERE id = ?1",
+                [task.id.to_string()],
+                |row| row.get::<_, bool>(0),
+            ).unwrap_or(false);
+        usage.task_transition(task, previous, confirmed);
+    }
+
     pub(crate) fn native_stream_state_path(&self) -> Option<std::path::PathBuf> {
         let connection = self.connection.lock().ok()?;
         let path = Path::new(connection.path()?);
@@ -108,6 +164,9 @@ impl TaskStore {
                     "ineligible share retry task",
                 ));
             }
+            if let (true, Some(usage)) = (new_task.is_private, self.usage_statistics.get()) {
+                usage.exclude_tasks([id]);
+            }
             transaction.execute(
                 "UPDATE tasks SET status = 'parsing', error = NULL, failure_code = NULL,
                  is_private = ?1, updated_at = ?2 WHERE id = ?3",
@@ -127,6 +186,9 @@ impl TaskStore {
             params![current_timestamp(), group.to_string()],
         )?;
         transaction.commit()?;
+        if retry_task.is_none() {
+            self.track_new_usage_task(&task);
+        }
         Ok(task)
     }
 
@@ -281,6 +343,7 @@ impl TaskStore {
         )?;
         transaction.execute("UPDATE cloud_directory_group_items SET task_id = ?1, failure_code = NULL, failure_message = NULL WHERE id = ?2 AND group_id = ?3 AND task_id IS NULL", params![task.id.to_string(), item.to_string(), group.to_string()])?;
         transaction.commit()?;
+        self.track_new_usage_task(&task);
         Ok(Some(task))
     }
 
@@ -418,13 +481,23 @@ impl TaskStore {
         schema.commit()?;
         Ok(Self {
             connection: Mutex::new(connection),
+            usage_statistics: OnceLock::new(),
             leaf_gates: Mutex::new(HashMap::new()),
         })
     }
 
     pub fn create(&self, new_task: NewTask) -> Result<DownloadTask, StoreError> {
         let connection = self.connection.lock().map_err(|_| StoreError::Poisoned)?;
-        Self::create_with_connection(&connection, new_task)
+        let task = Self::create_with_connection(&connection, new_task)?;
+        self.track_new_usage_task(&task);
+        Ok(task)
+    }
+
+    // Existing engine sessions and externally submitted jobs can be imported
+    // after consent was given. They have no known in-app creation boundary.
+    pub(crate) fn import_engine_task(&self, task: NewTask) -> Result<DownloadTask, StoreError> {
+        let connection = self.connection.lock().map_err(|_| StoreError::Poisoned)?;
+        Self::create_with_connection(&connection, task)
     }
 
     pub(crate) fn create_video(&self, task: NewTask, selector: &str, media_id: &str) -> Result<DownloadTask, StoreError> {
@@ -434,6 +507,7 @@ impl TaskStore {
         tx.execute("INSERT INTO video_task_formats (task_id, selector, media_id, engine) VALUES (?1, ?2, ?3, 'aria2')",
                    params![task.id.to_string(), selector, media_id])?;
         tx.commit()?;
+        self.track_new_usage_task(&task);
         Ok(task)
     }
 
@@ -658,6 +732,12 @@ impl TaskStore {
         )?;
         if changed == 0 {
             return Err(StoreError::NotFound(id));
+        }
+        if let (true, Some(usage)) = (is_private, self.usage_statistics.get()) {
+            let mut statement = transaction.prepare("SELECT task_id FROM cloud_directory_group_items WHERE group_id = ?1 AND task_id IS NOT NULL")?;
+            let rows = statement.query_map([id.to_string()], |row| row.get::<_, String>(0))?;
+            let ids = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+            usage.exclude_tasks(ids.iter().filter_map(|id| Uuid::parse_str(id).ok()));
         }
         // Keep every already-created leaf in lockstep with the synthetic
         // group root. Future leaves read the group field when they are claimed.
@@ -971,12 +1051,15 @@ impl TaskStore {
             "UPDATE tasks SET status = ?1, progress = ?2, completed_at = ?3 WHERE id = ?4",
             params![next.as_db(), progress, completed_at, id.to_string()],
         )?;
-        Ok(DownloadTask {
+        let previous = current.status;
+        let task = DownloadTask {
             status: next,
             progress,
             completed_at,
             ..current
-        })
+        };
+        self.track_usage_transition(&connection, &task, previous);
+        Ok(task)
     }
 
     pub fn list(&self) -> Result<Vec<DownloadTask>, StoreError> {
@@ -1024,6 +1107,9 @@ impl TaskStore {
 
     pub fn set_task_private(&self, id: Uuid, is_private: bool) -> Result<DownloadTask, StoreError> {
         let connection = self.connection.lock().map_err(|_| StoreError::Poisoned)?;
+        if let (true, Some(usage)) = (is_private, self.usage_statistics.get()) {
+            usage.exclude_tasks([id]);
+        }
         let changed = connection.execute(
             "UPDATE tasks SET is_private = ?1, updated_at = ?2 WHERE id = ?3",
             params![is_private, current_timestamp(), id.to_string()],
@@ -1312,7 +1398,9 @@ impl TaskStore {
                 }
             });
         }
-        find_with_connection(&connection, id)
+        let task = find_with_connection(&connection, id)?;
+        self.track_usage_transition(&connection, &task, TaskStatus::Queued);
+        Ok(task)
     }
 
     /// Cleanup may finish after a user action. Update only its safe message,
@@ -1528,6 +1616,11 @@ impl TaskStore {
         failure_code: Option<&str>,
     ) -> Result<DownloadTask, StoreError> {
         let connection = self.connection.lock().map_err(|_| StoreError::Poisoned)?;
+        let previous = self.usage_statistics.get().and_then(|_| {
+            connection.query_row("SELECT status FROM tasks WHERE id = ?1", [id.to_string()], |row| {
+                row.get::<_, String>(0)
+            }).ok().and_then(|status| TaskStatus::from_db(&status))
+        });
         let changed = connection.execute(
             "UPDATE tasks SET aria_gid=?1,followed_by_gid=NULL,metadata_gid=NULL,status='failed',error=?2,failure_code=?5,
              download_speed=0,upload_speed=0,eta_seconds=NULL,selection_confirmed=0,updated_at=?3
@@ -1543,7 +1636,11 @@ impl TaskStore {
         if changed == 0 {
             return Err(StoreError::NotFound(id));
         }
-        find_with_connection(&connection, id)
+        let task = find_with_connection(&connection, id)?;
+        if let Some(previous) = previous {
+            self.track_usage_transition(&connection, &task, previous);
+        }
+        Ok(task)
     }
 
     pub fn bind_metadata_gid(&self, id: Uuid, gid: &str) -> Result<DownloadTask, StoreError> {
@@ -1656,7 +1753,9 @@ impl TaskStore {
             )?;
         }
         transaction.commit()?;
-        find_with_connection(&connection, snapshot.id)
+        let task = find_with_connection(&connection, snapshot.id)?;
+        self.track_usage_transition(&connection, &task, current.status);
+        Ok(task)
     }
 
     pub fn upsert_files(

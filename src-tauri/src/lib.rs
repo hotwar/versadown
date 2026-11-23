@@ -36,6 +36,7 @@ mod processing;
 mod store;
 mod startup;
 mod update;
+mod usage_statistics;
 mod web_video;
 mod webview_memory;
 mod window_icon;
@@ -299,6 +300,11 @@ pub fn run() {
             } else {
                 app.path().app_data_dir()?
             };
+            let usage_allowed = usage_statistics::allowed(
+                background_ui_test.is_some(),
+                app.config().identifier == "com.versadown.desktop",
+            );
+            let usage_profile = usage_statistics::profile_before_startup(&data_dir, usage_allowed);
             std::fs::create_dir_all(&data_dir)?;
             if let Err(error) = aria2::migrate_legacy_ed2k_discovery_state(&data_dir) {
                 eprintln!("Unable to migrate legacy eD2K discovery state: {error}");
@@ -452,6 +458,16 @@ pub fn run() {
                 events,
             ));
             runtime.set_cloud_upload_limit(cloud_upload_limit);
+            let usage = usage_statistics::UsageState::setup(
+                &data_dir,
+                usage_allowed,
+                usage_profile,
+                &store,
+            );
+            if let Some(statistics) = usage.statistics() {
+                store.bind_usage_statistics(statistics);
+            }
+            app.manage(usage);
             let web_video = std::sync::Arc::new(web_video::VideoDownloads::new(
                 store.clone(), settings.aria2.max_concurrent_downloads,
                 move |task| crate::aria2::EventSink::task_updated(&*video_events, &task),
@@ -613,6 +629,8 @@ pub fn run() {
             commands::retry_download_engine,
             commands::get_download_global_stat,
             commands::get_settings,
+            usage_statistics::get_usage_statistics_settings,
+            usage_statistics::set_usage_statistics_enabled,
             commands::get_privacy_task_visibility,
             commands::configure_privacy_download,
             commands::unlock_privacy_tasks,

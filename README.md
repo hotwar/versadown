@@ -129,6 +129,7 @@ VD 启动后会在后台检查官网发布的版本信息，也可在「关于�
 VD 使用 Tauri 2、React、TypeScript 和 Rust，桌面界面使用系统 WebView。文件与媒体下载由 aria2-next、Rust FTP 引擎及 yt-dlp / FFmpeg 等组件协作完成。
 
 - [开发与构建](docs/development.md)：环境准备、各平台 quick / Release 构建、产物位置和验证命令。
+- [桌面架构与使用统计](docs/usage-statistics/architecture.md)：原生任务链路、统计字段、隐私说明、官网部署与报表入口。
 - [开发与验证约定](AGENTS.md)：修改代码前的协作规则。
 - [第三方组件说明](THIRD_PARTY_NOTICES.md)：依赖、协议参考、许可证与对应源码。
 - [提交问题或建议](https://github.com/liuwenhuan/versadown/issues)：请附应用版本、操作系统和复现步骤，分享日志前移除账号凭据及私密链接。

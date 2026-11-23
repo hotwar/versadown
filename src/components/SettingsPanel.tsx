@@ -3,6 +3,7 @@ import { AiSettings, AiSettingsInput, AppSettings, Aria2Settings, LauncherVisibi
 import { getThemeMode, setThemeMode, subscribeTheme, themeOptions, ThemeMode } from '../lib/theme';
 import { localeMetadata, useTranslation } from '../i18n';
 import { videoMessage } from '../lib/webVideo';
+import { UsageStatisticsSettings } from './UsageStatisticsSettings';
 
 type SettingsTab = 'display' | 'network' | 'advanced';
 
@@ -461,6 +462,7 @@ export function SettingsPanel({ initial, onChange, browseDirectory, browseVideoC
       </form>
       </>}
       {activeTab === 'advanced' && <>
+        <UsageStatisticsSettings />
         <section className="aria2-debug-settings proxy-settings">
           <label className="setting-row"><span><b>{t('settings.debugLogging')}</b><small>{t('settings.debugLogging.description')}</small></span><input aria-label={t('settings.debugLogging')} type="checkbox" checked={aria2.debugLogging} onChange={(event) => void updateDebugLogging(event.target.checked)} /></label>
           {aria2Status?.kind === 'error' && <div className="settings-actions"><span role="status" className="error">{aria2Status.message}</span></div>}
