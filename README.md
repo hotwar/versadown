@@ -4,7 +4,7 @@
 
 VersaDown 是一款本地优先的桌面下载客户端，支持 Windows、macOS 和 Linux。粘贴直链、磁力链接、种子、视频播放页或网盘分享链接，即可识别内容、选择文件并管理下载；也可以从悬浮输入窗快速创建任务。
 
-[下载安装](https://github.com/liuwenhuan/versadown/releases/latest) · [更新日志](https://github.com/liuwenhuan/versadown/releases) · [问题反馈](https://github.com/liuwenhuan/versadown/issues) · [开发与构建](docs/development.md)
+[官方网站](https://www.versadown.com/) · [下载安装](https://github.com/liuwenhuan/versadown/releases/latest) · [更新日志](https://github.com/liuwenhuan/versadown/releases) · [问题反馈](https://github.com/liuwenhuan/versadown/issues) · [开发与构建](docs/development.md)
 
 [功能特性](#功能特性) · [CLI 与 MCP](#cli-与-mcp) · [视频解析与下载](#视频解析与下载) · [自动更新检测](#自动更新检测) · [功能截图](#功能截图)
 
