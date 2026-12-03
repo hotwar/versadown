@@ -205,3 +205,7 @@ VD 使用 Tauri 2、React、TypeScript 和 Rust，桌面界面使用系统 WebVi
 - [开发与验证约定](AGENTS.md)：修改代码前的协作规则。
 - [第三方组件说明](THIRD_PARTY_NOTICES.md)：依赖、协议参考、许可证与对应源码。
 - [提交问题或建议](https://github.com/liuwenhuan/versadown/issues)：请附应用版本、操作系统和复现步骤，分享日志前移除账号凭据及私密链接。
+
+## 社区友链
+
+- [LINUX DO](https://linux.do/)：技术交流与开源分享社区。
