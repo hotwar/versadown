@@ -1110,6 +1110,10 @@ async fn external_magnet_preview_defers_selection_until_metadata_child_is_ready(
                 status
             }
             "aria2.changeOption" => {
+                if request["params"][1] == "metadata" {
+                    assert!(request["params"][2].get("select-file").is_none());
+                    return json!("OK");
+                }
                 assert_eq!(request["params"][1], "child");
                 assert_eq!(request["params"][2]["select-file"], "1,3");
                 wire_selection_applied.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1203,6 +1207,86 @@ async fn external_magnet_preview_defers_selection_until_metadata_child_is_ready(
         .position(|call| call["method"] == "aria2.unpause")
         .unwrap();
     assert!(select < start);
+    server.abort();
+}
+
+#[tokio::test]
+async fn indexed_magnet_confirmation_keeps_options_until_same_gid_metadata_arrives() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let ready = Arc::new(AtomicBool::new(false));
+    let configured = Arc::new(AtomicBool::new(false));
+    let selected = Arc::new(AtomicBool::new(false));
+    let resumed = Arc::new(AtomicBool::new(false));
+    let (wire_ready, wire_configured, wire_selected, wire_resumed) =
+        (ready.clone(), configured.clone(), selected.clone(), resumed.clone());
+    let chosen_file = fixture_path("chosen").join("sample.bin");
+    let wire_chosen_file = chosen_file.clone();
+    let (client, server) = fixture::server(move |request| {
+        assert_eq!(request["params"][1], "metadata");
+        match request["method"].as_str().unwrap() {
+            "aria2.tellStatus" => {
+                let metadata_ready = wire_ready.load(Ordering::SeqCst);
+                let running = wire_resumed.load(Ordering::SeqCst);
+                let selected = wire_selected.load(Ordering::SeqCst);
+                let mut status = fixture::status(
+                    "metadata", if metadata_ready && !running { "paused" } else { "active" }, 0,
+                );
+                if metadata_ready {
+                    assert!(wire_configured.load(Ordering::SeqCst));
+                    status["bittorrent"] = json!({
+                        "info": {"name": "sample.bin"},
+                        "fileSelectionState": if selected { "selected" } else { "awaiting" }
+                    });
+                    status["files"] = json!([{
+                        "index": "1", "path": wire_chosen_file, "length": "100",
+                        "completedLength": "0", "selected": "true"
+                    }]);
+                }
+                status
+            }
+            "aria2.changeOption" => {
+                let options = &request["params"][2];
+                if wire_ready.load(Ordering::SeqCst) {
+                    assert_eq!(options, &json!({"select-file": "1"}));
+                    wire_selected.store(true, Ordering::SeqCst);
+                } else {
+                    assert_eq!(options["dir"], fixture_path("chosen").to_str().unwrap());
+                    assert_eq!(options["all-proxy"], "http://proxy.example.test:8080");
+                    assert!(options.get("select-file").is_none());
+                    wire_configured.store(true, Ordering::SeqCst);
+                }
+                json!("OK")
+            }
+            "aria2.unpause" => {
+                assert!(wire_ready.load(Ordering::SeqCst));
+                assert!(wire_selected.load(Ordering::SeqCst));
+                wire_resumed.store(true, Ordering::SeqCst);
+                json!("metadata")
+            }
+            method => panic!("unexpected RPC: {method}"),
+        }
+    }).await;
+    let store = Arc::new(TaskStore::open_in_memory().unwrap());
+    let task = store.create(magnet_task()).unwrap();
+    store.bind_metadata_gid(task.id, "metadata").unwrap();
+    store.upsert_files(task.id, &[(1, "sample.bin".into(), 100, 0, true)]).unwrap();
+    let service = DownloadService::new(Arc::new(client), store.clone());
+
+    service.select_files_with_options(task.id, vec![1], UriSubmissionOptions {
+        directory: Some(fixture_path("chosen")),
+        proxy: versadown_lib::ProxyRoute::Manual("http://proxy.example.test:8080".into()),
+        ..Default::default()
+    }).await.unwrap();
+    assert!(configured.load(Ordering::SeqCst));
+    assert!(store.selection_confirmed(task.id).unwrap());
+    assert!(!resumed.load(Ordering::SeqCst));
+
+    ready.store(true, Ordering::SeqCst);
+    let started = service.reconcile_task(task.id).await.unwrap();
+    assert_eq!(started.status, TaskStatus::Downloading);
+    assert!(resumed.load(Ordering::SeqCst));
+    assert_eq!(store.files(task.id).unwrap()[0].path, chosen_file.to_string_lossy());
     server.abort();
 }
 
@@ -1319,6 +1403,10 @@ async fn aria2_next_same_gid_confirmation_starts_the_new_magnet_without_manual_r
             "aria2.changeOption" => {
                 assert_eq!(request["params"][1], "magnet-gid");
                 assert_eq!(request["params"][2]["select-file"], "1");
+                assert_eq!(
+                    request["params"][2]["dir"],
+                    fixture_path("chosen").to_str().unwrap()
+                );
                 wire_selection_applied.store(true, std::sync::atomic::Ordering::SeqCst);
                 json!("OK")
             }
@@ -1345,7 +1433,17 @@ async fn aria2_next_same_gid_confirmation_starts_the_new_magnet_without_manual_r
         .unwrap();
     let service = DownloadService::new(Arc::new(client), store.clone());
 
-    let started = service.select_files(task.id, vec![1]).await.unwrap();
+    let started = service
+        .select_files_with_options(
+            task.id,
+            vec![1],
+            UriSubmissionOptions {
+                directory: Some(fixture_path("chosen")),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
 
     assert_eq!(started.status, TaskStatus::Downloading);
     assert!(store.selection_confirmed(task.id).unwrap());
@@ -1424,6 +1522,165 @@ async fn metadata_wait_hides_metadata_file_and_returns_real_child_files_before_d
         .await
         .unwrap();
     assert_eq!(task.aria_gid.as_deref(), Some("child"));
+    assert_eq!(store.files(task.id).unwrap()[0].path, "actual.bin");
+    server.abort();
+}
+
+#[tokio::test]
+async fn cached_torrent_replaces_pending_discovery_and_stale_cache_restores_it() {
+    for cache_is_valid in [true, false] {
+        let (client, server) =
+            fixture::server(move |request| match request["method"].as_str().unwrap() {
+                "aria2.tellStatus" => {
+                    let gid = request["params"][1].as_str().unwrap();
+                    if gid == "cached" {
+                        let mut status = fixture::status(gid, "paused", 0);
+                        status["bittorrent"] = json!({"info": {"name": "actual.bin"}});
+                        status["files"] = json!([{
+                            "index":"1", "path":"actual.bin", "length":"100",
+                            "completedLength":"0", "selected":"true"
+                        }]);
+                        status
+                    } else {
+                        fixture::status(gid, "active", 0)
+                    }
+                }
+                "aria2.forceRemove" => {
+                    assert_eq!(request["params"][1], "old");
+                    json!("old")
+                }
+                "aria2.addTorrent" => {
+                    assert_eq!(request["params"][3]["pause"], "true");
+                    if cache_is_valid {
+                        json!("cached")
+                    } else {
+                        json!(false)
+                    }
+                }
+                "aria2.addUri" => {
+                    assert!(!cache_is_valid);
+                    assert_eq!(request["params"][2]["pause"], "false");
+                    assert_eq!(request["params"][2]["pause-metadata"], "true");
+                    json!("replacement")
+                }
+                other => panic!("{other}"),
+            })
+            .await;
+        let store = Arc::new(TaskStore::open_in_memory().unwrap());
+        let task = store.create(magnet_task()).unwrap();
+        store.bind_metadata_gid(task.id, "old").unwrap();
+        let service = DownloadService::new(Arc::new(client), store.clone());
+        let lookup = versadown_lib::ResolvedMagnetMetadata {
+            title: Some("index name".into()),
+            torrent: Some("dG9ycmVudA==".into()),
+            files: vec![],
+        };
+        service
+            .apply_magnet_lookup(task.id, "old", lookup.clone(), Default::default())
+            .await
+            .unwrap();
+        let current = store.find(task.id).unwrap();
+        assert_eq!(current.status, TaskStatus::AwaitingUser);
+        assert!(store.was_engine_gid_deleted("old").unwrap());
+        if cache_is_valid {
+            assert_eq!(current.aria_gid.as_deref(), Some("cached"));
+            assert_eq!(current.name, "actual.bin");
+            assert_eq!(store.files(task.id).unwrap().len(), 1);
+        } else {
+            assert_eq!(current.metadata_gid.as_deref(), Some("replacement"));
+        }
+        // A second late network reply must not replace the new GID.
+        service
+            .apply_magnet_lookup(task.id, "old", lookup, Default::default())
+            .await
+            .unwrap();
+        assert_eq!(store.find(task.id).unwrap().aria_gid, current.aria_gid);
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn index_preview_keeps_the_live_gid_and_a_late_index_cannot_overwrite_native_files() {
+    for native_ready in [false, true] {
+        let (client, server) = fixture::server(move |request| {
+            assert_eq!(request["method"], "aria2.tellStatus");
+            let mut status = fixture::status("meta", if native_ready { "paused" } else { "active" }, 0);
+            if native_ready {
+                status["bittorrent"] = json!({"fileSelectionState":"awaiting","info":{"name":"native.bin"}});
+                status["files"] = json!([{"index":"1","path":"native.bin","length":"100","completedLength":"0","selected":"true"}]);
+            }
+            status
+        }).await;
+        let store = Arc::new(TaskStore::open_in_memory().unwrap());
+        let task = store.create(magnet_task()).unwrap();
+        store.bind_metadata_gid(task.id, "meta").unwrap();
+        let service = DownloadService::new(Arc::new(client), store.clone());
+        let lookup = versadown_lib::ResolvedMagnetMetadata {
+            title: Some("indexed.bin".into()),
+            torrent: None,
+            files: vec![versadown_lib::ResolvedMagnetFile {
+                index: 1,
+                path: "indexed.bin".into(),
+                length: 17,
+            }],
+        };
+        let options = UriSubmissionOptions {
+            directory: Some(fixture_path("output")),
+            ..Default::default()
+        };
+        service
+            .apply_magnet_lookup(task.id, "meta", lookup, options)
+            .await
+            .unwrap();
+        let current = store.find(task.id).unwrap();
+        assert_eq!(current.metadata_gid.as_deref(), Some("meta"));
+        assert_eq!(
+            current.name,
+            if native_ready {
+                "native.bin"
+            } else {
+                "indexed.bin"
+            }
+        );
+        let files = store.files(task.id).unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(files[0].path.ends_with(&current.name));
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn metadata_wait_returns_aria2_next_files_on_the_original_gid() {
+    let (client, server) = fixture::server(|request| match request["method"].as_str().unwrap() {
+        "aria2.addUri" => json!("meta"),
+        "aria2.tellStatus" => {
+            let mut status = fixture::status("meta", "paused", 0);
+            status["bittorrent"] = json!({
+                "info": { "name": "actual.bin" },
+                "fileSelectionState": "awaiting"
+            });
+            status["files"] = json!([{
+                "index": "1", "path": "actual.bin", "length": "100",
+                "completedLength": "0", "selected": "true"
+            }]);
+            status
+        }
+        other => panic!("{other}"),
+    })
+    .await;
+    let store = Arc::new(TaskStore::open_in_memory().unwrap());
+    let task = store.create(magnet_task()).unwrap();
+    let service = DownloadService::new(Arc::new(client), store.clone());
+    service.prepare_magnet(task.id, task.source).await.unwrap();
+    let task = service
+        .wait_for_metadata(task.id, std::time::Duration::from_secs(1))
+        .await
+        .unwrap();
+
+    assert_eq!(task.status, TaskStatus::AwaitingUser);
+    assert_eq!(task.name, "actual.bin");
+    assert_eq!(task.aria_gid, task.metadata_gid);
+    assert!(task.followed_by_gid.is_none());
     assert_eq!(store.files(task.id).unwrap()[0].path, "actual.bin");
     server.abort();
 }

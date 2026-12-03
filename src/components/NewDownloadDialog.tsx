@@ -5,6 +5,7 @@ import { ConfirmResource, ParseDownloadResult, ScanDownloadProgress, ScanDownloa
 import { ResourceFileRow } from './ResourceFileRow';
 import { VideoFormatCard } from './VideoFormatCard';
 import { canExpandDownloadDraft, DownloadDraftItem, DraftSubmissionFailure, useDownloadDraftBatch } from './useDownloadDraftBatch';
+import { MagnetMetadataHint } from './MagnetMetadataHint';
 import { t, useTranslation } from '../i18n';
 import type { BrowserShareSignal } from '../lib/browserShare';
 
@@ -377,11 +378,11 @@ function BatchNewDownloadDialog({
         pending.forEach((item) => {
           const task = tasks.find(candidate => candidate.id === item.result?.confirmation?.taskId);
           const files = task?.files;
-          if (!files?.length || (task?.metadata_gid && task.followed_by_gid !== task.aria_gid)) return;
+          if (!task || !files?.length) return;
           batch.updateResources(item.id, files.map(file => ({
             id: String(file.index), index: file.index, name: file.path,
             size: `${file.completed_length} B / ${file.length} B`, selected: file.selected,
-          })), false);
+          })), task.name);
         });
       }).catch(() => undefined);
     };
@@ -523,6 +524,7 @@ function BatchNewDownloadDialog({
           </div>;
         return <article key={item.id} className={`batch-download-item ${item.status}${item.expanded && canExpand ? ' expanded' : ''}`}>
           {item.expanded && canExpand ? <BatchResourceList resources={resources} disabled={existingTask || busy} rootName={title} rootRow={rootRow} onToggle={resourceId => batch.toggleResource(item.id, resourceId)} /> : rootRow}
+          {((item.status === 'parsing' && item.kind === 'magnet') || waitingForBitTorrentFileList) && <MagnetMetadataHint key={item.generation} />}
           {item.canProbeVideo && item.status !== 'parsing' && <div className="batch-video-probe">
             <button type="button" disabled={busy} onClick={() => batch.retry(item.id, !item.probeVideo)}>
               {t(item.probeVideo ? 'video.useDirect' : 'video.probe')}

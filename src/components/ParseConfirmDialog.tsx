@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ConfirmResource, ParseResult } from '../lib/types';
 import { VideoFormatCard } from './VideoFormatCard';
+import { MagnetMetadataHint } from './MagnetMetadataHint';
 import { ResourceFileRow, resourceFileCategory } from './ResourceFileRow';
 import { t, useTranslation } from '../i18n';
 
@@ -102,6 +103,7 @@ export function ParseConfirmDialog({ result, placement = 'modal', downloadDirect
         </div>
       </div>}
       <div className="resource-list">{resources.length ? visibleResources.map((resource) => <ResourceFileRow key={resource.id} resource={resource} displayName={displayResourceName(resource, root, downloadDirectory)} onToggle={() => changeSelection(resource.id)} />) : <p className="resource-loading">{t('download.retrievingFileInfo')}</p>}</div>
+      {result.isBitTorrent && !resources.length && <MagnetMetadataHint key={result.taskId} />}
     </div>}
     {hasProcessing && <button className="disclosure" onClick={() => setShowProcessing(!showProcessing)}>{showProcessing ? t('common.collapse') : t('common.view')} {t('download.postProcessingAndPassword')} {showProcessing ? '⌃' : '⌄'}</button>}
     {hasProcessing && showProcessing && <div className="processing-summary"><ul>{processing.map((step) => <li key={step}>{step}</li>)}</ul>{hasPassword && <p>{t('download.archivePassword')}：<code>{showPassword ? result.discoveredPassword : '••••••••'}</code><button onClick={() => setShowPassword(!showPassword)}>{showPassword ? t('common.hide') : t('common.show')}</button></p>}</div>}

@@ -540,6 +540,7 @@ const messages = {
   'download.privateDownload': 'Private download',
   'download.parsingTask': 'Parsing task',
   'download.retrievingInfo': 'Retrieving file information',
+  'download.magnetMetadataDelayed': 'The file list is still unavailable. You can keep waiting or drag the matching .torrent file into the main window.',
   'download.existingFiles': 'Existing task · {count} files',
   'download.availableItems': '{count} items available',
   'download.parseAgain': 'Parse again',

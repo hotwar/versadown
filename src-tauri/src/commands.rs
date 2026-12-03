@@ -341,7 +341,7 @@ fn magnet_preview_task_directory_name(task_name: &str) -> String {
     }
 }
 
-fn magnet_preview_file_path(
+pub(crate) fn magnet_preview_file_path(
     download_directory: &Path,
     task_name: &str,
     metadata_path: &str,
@@ -842,100 +842,64 @@ pub async fn parse_download(
             .map_err(|_| "设置锁不可用".to_string())?
             .magnet_metadata
             .clone();
-        if let Ok(Some(resolved)) =
-            resolve_magnet_metadata(&metadata_settings, &outcome.task.source).await
-        {
-            if let Some(title) = resolved.title {
-                outcome.task.name = title;
-                outcome.task = state
-                    .store
-                    .apply_transfer_snapshot(outcome.task)
-                    .map_err(|error| error.to_string())?;
-            }
-            if let Some(torrent) = resolved.torrent {
-                outcome.task = service
-                    .submit_torrent(
-                        outcome.task.id,
-                        torrent,
-                        vec![],
-                        options
-                            .into_aria2_options()
-                            .map_err(|error| error.to_string())?,
-                    )
-                    .await
-                    .map_err(|error| fail_engine_submission(&state.store, &outcome.task, error))?;
-            } else {
-                let download_directory = options
-                    .directory
-                    .as_deref()
-                    .ok_or_else(|| "磁链任务缺少下载目录".to_string())?;
-                let multi_file = resolved.files.len() > 1;
-                let preview_files = resolved
-                    .files
-                    .iter()
-                    .map(|file| {
-                        magnet_preview_file_path(
-                            download_directory,
-                            &outcome.task.name,
-                            &file.path,
-                            multi_file,
-                        )
-                        .map(|path| {
-                            (
-                                file.index,
-                                path.to_string_lossy().into_owned(),
-                                file.length,
-                                0,
-                                true,
-                            )
-                        })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                state
-                    .store
-                    .upsert_files(outcome.task.id, &preview_files)
-                    .map_err(|error| error.to_string())?;
-                outcome.task = service
-                    .prepare_magnet_with_options(
-                        outcome.task.id,
-                        outcome.task.source.clone(),
-                        options,
-                    )
-                    .await
-                    .map_err(|error| fail_engine_submission(&state.store, &outcome.task, error))?;
-                if preview_files.is_empty() {
-                    match service
-                        .wait_for_metadata(outcome.task.id, std::time::Duration::from_secs(12))
-                        .await
-                    {
-                        Ok(task) => outcome.task = task,
-                        Err(DownloadServiceError::MetadataTimeout) => {}
-                        Err(error) => {
-                            return Err(fail_engine_submission(&state.store, &outcome.task, error))
-                        }
-                    }
-                }
-            }
-        } else {
-            outcome.task = service
-                .prepare_magnet_with_options(outcome.task.id, outcome.task.source.clone(), options)
-                .await
-                .map_err(|error| fail_engine_submission(&state.store, &outcome.task, error))?;
-            match service
-                .wait_for_metadata(outcome.task.id, std::time::Duration::from_secs(12))
-                .await
-            {
-                Ok(task) => outcome.task = task,
-                Err(DownloadServiceError::MetadataTimeout) => {}
-                Err(error) => {
-                    return Err(fail_engine_submission(&state.store, &outcome.task, error))
-                }
-            }
-        }
+        outcome.task = start_magnet_preview(service, &outcome.task, options, metadata_settings)
+            .await
+            .map_err(|error| fail_engine_submission(&state.store, &outcome.task, error))?;
         outcome.resources = parse_resources(&state.store, outcome.task.id)?;
     }
     redact_ftp_credentials(&mut outcome.task);
     Ok(ParseDownloadOutcome::Task(outcome))
+}
+
+/// The dialog polls the persisted preview. Start discovery immediately so an
+/// unavailable index cannot delay a peer that already has the file list.
+async fn start_magnet_preview(
+    service: Arc<crate::DownloadService>,
+    task: &DownloadTask,
+    options: UriSubmissionOptions,
+    settings: crate::MagnetMetadataSettings,
+) -> Result<DownloadTask, DownloadServiceError> {
+    let prepared = match service
+        .prepare_magnet_with_options(task.id, task.source.clone(), options.clone())
+        .await
+    {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            // A compatible engine may reject addUri while accepting addTorrent.
+            // Only try the cached torrent if addUri left no bound engine job.
+            if settings.enabled && service.store().find(task.id)?.aria_gid.is_none() {
+                if let Ok(Some(cached)) =
+                    crate::resolve_magnet_torrent(&settings, &task.source).await
+                {
+                    return service
+                        .submit_torrent(
+                            task.id,
+                            cached.torrent,
+                            vec![],
+                            options.into_aria2_options()?,
+                        )
+                        .await;
+                }
+            }
+            return Err(error);
+        }
+    };
+    if settings.enabled && service.store().files(task.id)?.is_empty() {
+        if let Some(gid) = prepared.metadata_gid.clone() {
+            let id = task.id;
+            let source = task.source.clone();
+            tokio::spawn(async move {
+                if let Ok(Some(resolved)) = resolve_magnet_metadata(&settings, &source).await {
+                    // A late response is only eligible for the original pending
+                    // magnet. The engine continues discovery when the index misses.
+                    let _ = service
+                        .apply_magnet_lookup(id, &gid, resolved, options)
+                        .await;
+                }
+            });
+        }
+    }
+    Ok(prepared)
 }
 
 fn prepared_task_can_be_discarded(status: TaskStatus) -> bool {
@@ -4226,6 +4190,77 @@ mod tests {
         models::{NewCloudDirectoryGroup, NewCloudDirectoryGroupItem},
         DuplicateDownloadState, NewTask,
     };
+
+    #[tokio::test]
+    async fn magnet_preview_returns_while_the_index_is_still_resolving() {
+        use axum::{routing::post, Json, Router};
+        use serde_json::{json, Value};
+        use std::time::Duration;
+
+        let release_index = Arc::new(tokio::sync::Notify::new());
+        let gate = release_index.clone();
+        let app = Router::new()
+            .route("/api/v1/metadata", post(move || async move {
+                gate.notified().await;
+                Json(json!({"name": "sample.bin", "files": [{"path": "sample.bin", "size": 10}]}))
+            }))
+            .route("/jsonrpc", post(|Json(request): Json<Value>| async move {
+                let result = match request["method"].as_str().unwrap() {
+                    "aria2.addUri" => json!("meta"),
+                    "aria2.tellStatus" => json!({
+                        "gid": "meta", "status": "active", "totalLength": "0",
+                        "completedLength": "0", "uploadSpeed": "0", "downloadSpeed": "0",
+                        "connections": "0", "files": []
+                    }),
+                    method => panic!("unexpected RPC: {method}"),
+                };
+                Json(json!({"jsonrpc": "2.0", "id": request["id"], "result": result}))
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let rpc = crate::Aria2RpcClient::new(
+            format!("{base_url}/jsonrpc"),
+            crate::RpcSecret::from_bytes([0; 32]),
+        )
+        .unwrap();
+        let store = Arc::new(TaskStore::open_in_memory().unwrap());
+        let service = Arc::new(crate::DownloadService::new(Arc::new(rpc), store.clone()));
+        let mut new_task =
+            NewTask::direct("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567");
+        new_task.kind = "magnet".into();
+        let task = store.create(new_task).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let options = UriSubmissionOptions {
+            directory: Some(dir.path().to_owned()),
+            ..Default::default()
+        };
+        let settings = crate::MagnetMetadataSettings {
+            enabled: true,
+            base_url,
+        };
+        let prepared = tokio::time::timeout(
+            Duration::from_secs(3),
+            start_magnet_preview(service, &task, options, settings),
+        )
+        .await
+        .expect("the HTTP index is still blocked")
+        .unwrap();
+        assert_eq!(prepared.metadata_gid.as_deref(), Some("meta"));
+        assert!(store.files(task.id).unwrap().is_empty());
+
+        release_index.notify_one();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while store.files(task.id).unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(store.find(task.id).unwrap().name, "sample.bin");
+        assert_eq!(store.files(task.id).unwrap()[0].length, 10);
+        server.abort();
+    }
 
     #[test]
     fn stages_dropped_torrent_bytes_under_application_data() {

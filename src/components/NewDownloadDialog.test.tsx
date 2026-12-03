@@ -750,23 +750,23 @@ it('keeps a magnet with pending metadata out of the single-item fallback', async
   expect(screen.getByRole('button', { name: '新建任务' })).toBeDisabled();
 });
 
-it('refreshes a pending magnet into its actual file list', async () => {
+it('shows the resolved name and files when a magnet keeps its original aria2 GID', async () => {
   vi.mocked(isTauriRuntime).mockReturnValue(true);
   vi.mocked(listPersistedTasks).mockResolvedValue([{
-    id: 'pending-magnet', name: '待获取的合集', kind: 'magnet', status: 'waiting', progress: 0,
+    id: 'pending-magnet', name: '待获取的合集', kind: 'magnet', status: 'awaiting_user', progress: 0,
+    aria_gid: 'metadata-gid', metadata_gid: 'metadata-gid',
     files: [
       { index: 1, path: '待获取的合集/episode-01.mp4', length: 100, completed_length: 0, selected: true },
       { index: 2, path: '待获取的合集/episode-02.mp4', length: 200, completed_length: 0, selected: true },
     ],
   }]);
-  const user = userEvent.setup();
   render(<NewDownloadDialog
     open
     placement="modal"
     initialInput="magnet:?xt=urn:btih:pending"
     onScan={async () => [{ input: 'magnet:?xt=urn:btih:pending', valid: true, kind: 'magnet' }]}
     onParse={async () => ({ confirmation: {
-      taskId: 'pending-magnet', title: '待获取的合集', requiresConfirmation: true,
+      taskId: 'pending-magnet', title: 'magnet:?xt=urn:btih:pending', requiresConfirmation: true,
       resources: [], processing: [], isBitTorrent: true,
     } })}
     onDiscardPrepared={vi.fn()}
@@ -779,6 +779,35 @@ it('refreshes a pending magnet into its actual file list', async () => {
   expect(screen.getByRole('button', { name: '收起待获取的合集' })).toBeVisible();
   expect(screen.getByText('episode-01.mp4')).toBeVisible();
   expect(screen.getByText('episode-02.mp4')).toBeVisible();
+});
+
+it('offers a matching torrent file after a long wait and continues to resolve the magnet', async () => {
+  vi.useFakeTimers();
+  vi.mocked(isTauriRuntime).mockReturnValue(true);
+  const input = 'magnet:?xt=urn:btih:pending';
+  try {
+    render(<NewDownloadDialog open placement="modal" initialInput={input}
+      onScan={async () => [{ input, valid: true, kind: 'magnet' }]}
+      onParse={async () => ({ confirmation: {
+        taskId: 'pending', title: input, requiresConfirmation: true,
+        resources: [], processing: [], isBitTorrent: true,
+      } })}
+      onDiscardPrepared={vi.fn()} onSubmitBatch={vi.fn()} onClose={vi.fn()} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.queryByText(/对应的 .torrent 文件/)).not.toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(screen.getByText(/对应的 .torrent 文件/)).toBeVisible();
+    expect(screen.getByRole('button', { name: '新建任务' })).toBeDisabled();
+    vi.mocked(listPersistedTasks).mockResolvedValue([{
+      id: 'pending', name: 'resolved.bin', kind: 'magnet', status: 'awaiting_user', progress: 0,
+      files: [{ index: 1, path: 'resolved.bin', length: 100, completed_length: 0, selected: true }],
+    }]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(screen.queryByText(/对应的 .torrent 文件/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '新建任务' })).toBeEnabled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('submits an indexed magnet preview so confirmation can unpause native metadata retrieval', async () => {
