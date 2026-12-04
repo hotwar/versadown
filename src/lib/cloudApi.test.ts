@@ -262,11 +262,28 @@ it('selects upload paths before invoking an upload so authorization retries can 
   dialog.open
     .mockResolvedValueOnce(['C:\\a.txt', 'C:\\b.txt'])
     .mockResolvedValueOnce('C:\\folder')
+    .mockResolvedValueOnce(null)
     .mockResolvedValueOnce(null);
 
   expect(await api.pickCloudUploadFiles()).toEqual(['C:\\a.txt', 'C:\\b.txt']);
   expect(await api.pickCloudUploadDirectory()).toBe('C:\\folder');
   expect(await api.pickCloudUploadFiles()).toEqual([]);
+  expect(await api.pickCloudUploadDirectory()).toBeNull();
   expect(dialog.open).toHaveBeenNthCalledWith(1, { directory: false, multiple: true, title: '选择上传文件' });
-  expect(dialog.open).toHaveBeenNthCalledWith(2, { directory: true, multiple: false, title: '选择上传目录' });
+  expect(dialog.open).toHaveBeenNthCalledWith(2, { directory: true, multiple: false, title: '选择上传文件夹' });
+});
+
+it('localizes the system upload picker titles with the active language', async () => {
+  const api = await import('./cloudApi');
+  const { setLocalePreference } = await import('../i18n');
+  await setLocalePreference('en');
+  try {
+    dialog.open.mockClear().mockResolvedValue(null);
+    await api.pickCloudUploadFiles();
+    await api.pickCloudUploadDirectory();
+    expect(dialog.open.mock.calls).toEqual([
+      [{ directory: false, multiple: true, title: 'Select files to upload' }],
+      [{ directory: true, multiple: false, title: 'Select folder to upload' }],
+    ]);
+  } finally { await setLocalePreference('auto'); }
 });

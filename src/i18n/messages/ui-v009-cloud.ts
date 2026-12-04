@@ -26,6 +26,12 @@ export const cloudEn = {
   'ui.cloud.listView': 'List',
   'ui.cloud.gridView': 'Icons',
   'ui.cloud.uploads': 'Upload activity',
+  'ui.cloud.uploadFiles': 'Upload files',
+  'ui.cloud.uploadFolder': 'Upload folder',
+  'ui.cloud.pickUploadFiles': 'Select files to upload',
+  'ui.cloud.pickUploadFolder': 'Select folder to upload',
+  'ui.cloud.uploadPickerUnavailable': 'The system file picker is unavailable.',
+  'ui.cloud.uploadPickerFailed': 'Could not open the system file picker.',
   'ui.cloud.moreForFile': 'More actions for {name}',
 } as const;
 export const cloudZhCN: Record<keyof typeof cloudEn, string> = {
@@ -56,5 +62,11 @@ export const cloudZhCN: Record<keyof typeof cloudEn, string> = {
   'ui.cloud.listView': '列表',
   'ui.cloud.gridView': '图标',
   'ui.cloud.uploads': '上传任务',
+  'ui.cloud.uploadFiles': '上传文件',
+  'ui.cloud.uploadFolder': '上传文件夹',
+  'ui.cloud.pickUploadFiles': '选择上传文件',
+  'ui.cloud.pickUploadFolder': '选择上传文件夹',
+  'ui.cloud.uploadPickerUnavailable': '系统文件选择器不可用。',
+  'ui.cloud.uploadPickerFailed': '无法打开系统文件选择器。',
   'ui.cloud.moreForFile': '{name}的更多操作',
 };

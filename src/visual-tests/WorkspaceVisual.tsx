@@ -33,6 +33,8 @@ const internals = {
     if (command === 'main_window_interaction_state') return { nativeWindowDrag: false, resizing: false };
     if (command === 'startup_health') return { credentialsUnavailable: false };
     if (command === 'get_settings') return settings;
+    if (command === 'list_ai_models') return ['model-standard', 'model-reasoning', 'model-long-context'];
+    if (command === 'get_agent_connection_info') return { executablePath: '/Applications/VersaDown.app/Contents/MacOS/versadown-mcp', executableExists: true, configJson: '{"mcpServers":{}}', installationPrompt: 'UI verification fixture' };
     if (command === 'update_settings') return settings = args.settings;
     if (command === 'get_privacy_task_visibility') return { enabled: true, unlocked: privateVisible };
     if (command === 'unlock_privacy_tasks' || command === 'lock_privacy_tasks') { privateVisible = command === 'unlock_privacy_tasks'; return { enabled: true, unlocked: privateVisible }; }

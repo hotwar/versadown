@@ -2,21 +2,13 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from '../i18n';
 
 import { getAgentConnectionInfo } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import type { AgentConnectionInfo } from '../lib/types';
 export type { AgentConnectionInfo } from '../lib/types';
 
 interface AgentConnectProps {
   loadConnectionInfo?(lang: string): Promise<AgentConnectionInfo>;
   onNotice?(notice: { kind: 'success' | 'error'; message: string }): void;
-}
-
-async function copyText(value: string) {
-  if ('__TAURI_INTERNALS__' in window) {
-    const { writeText } = await import('@tauri-apps/plugin-clipboard-manager');
-    await writeText(value);
-    return;
-  }
-  await navigator.clipboard.writeText(value);
 }
 
 export function AgentConnect({ loadConnectionInfo = getAgentConnectionInfo, onNotice }: AgentConnectProps) {
@@ -68,14 +60,14 @@ export function AgentConnect({ loadConnectionInfo = getAgentConnectionInfo, onNo
     {loading && <p>{t('agentConnect.loading')}</p>}
     {loadFailed && !onNotice && <p role="alert" className="error">{t('agentConnect.loadFailed')}</p>}
     {info && !info.executableExists && !onNotice && <p role="alert" className="error">{t('agentConnect.missingProgram')}</p>}
+    {info && <p className="agent-access-description agent-connect-program">{t('agentConnect.program')}: <code>{info.executablePath}</code></p>}
     <div className="agent-access-actions">
-      <button type="button" className="primary" disabled={loading || copying || !info?.executableExists} onClick={() => void copy('json')}>{t('agentConnect.copyJson')}</button>
-      <button type="button" className="secondary" disabled={loading || copying || !info?.executableExists} onClick={() => void copy('prompt')}>{t('agentConnect.copyPrompt')}</button>
-      {(loadFailed || (info && !info.executableExists)) && <button type="button" onClick={() => setAttempt(value => value + 1)}>{t('agentConnect.retry')}</button>}
+      <button type="button" className="vd-primary" disabled={loading || copying || !info?.executableExists} onClick={() => void copy('json')}>{t('agentConnect.copyJson')}</button>
+      <button type="button" className="vd-secondary" disabled={loading || copying || !info?.executableExists} onClick={() => void copy('prompt')}>{t('agentConnect.copyPrompt')}</button>
+      {(loadFailed || (info && !info.executableExists)) && <button type="button" className="vd-secondary" onClick={() => setAttempt(value => value + 1)}>{t('agentConnect.retry')}</button>}
     </div>
     {copyStatus && <p role={copyStatus === 'error' ? 'alert' : 'status'} className={copyStatus === 'error' ? 'error' : 'success'}>
       {copyStatus === 'error' ? t('agentConnect.copyFailed') : copyStatus === 'prompt' ? t('agentConnect.copiedPrompt') : t('agentConnect.copiedJson')}
     </p>}
-    {info && <p className="agent-access-description">{t('agentConnect.program')}: <code style={{ overflowWrap: 'anywhere' }}>{info.executablePath}</code></p>}
   </section>;
 }

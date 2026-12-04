@@ -32,12 +32,14 @@ it('offers JSON as the primary copy action and keeps the AI setup prompt availab
   const jsonButton = screen.getByRole('button', { name: '复制 MCP JSON' });
   const promptButton = screen.getByRole('button', { name: '复制 AI 接入提示词' });
   expect(screen.getAllByRole('button')).toEqual([jsonButton, promptButton]);
-  expect(jsonButton).toHaveClass('primary');
-  expect(promptButton).toHaveClass('secondary');
+  expect(jsonButton).toHaveClass('vd-primary');
+  expect(promptButton).toHaveClass('vd-secondary');
   expect(jsonButton).toBeDisabled();
   await waitFor(() => expect(jsonButton).toBeEnabled());
   expect(load).toHaveBeenCalledWith('zh-CN');
-  expect(screen.getByText(info.executablePath)).toBeVisible();
+  const program = screen.getByText(info.executablePath);
+  expect(program).toBeVisible();
+  expect(program.compareDocumentPosition(jsonButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   await user.click(jsonButton);
   expect(clipboard).toHaveBeenLastCalledWith(info.configJson);
   expect(screen.getByRole('status')).toHaveTextContent('MCP JSON 已复制');

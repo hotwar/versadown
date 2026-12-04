@@ -80,7 +80,7 @@ it.each(['success', 'failure'] as const)('retains in-progress uploads across pro
       quark: { id: 'q', displayName: 'alice', provider: 'quark', authMethod: 'web' },
       pikpak: { id: 'p', displayName: 'bob', provider: 'pikpak', authMethod: 'web' },
     }),
-    listLocalUploadEntries: vi.fn().mockResolvedValue({ path: 'C:/Uploads', parentPath: 'C:/', roots: [], entries: [{ path: 'C:/Uploads/a.txt', name: 'a.txt', kind: 'file', size: 1024 }] }),
+    pickCloudUploadFiles: vi.fn().mockResolvedValue(['C:/Uploads/a.txt']),
     listCloudDirectory: vi.fn((provider: string, parentId = '0') => Promise.resolve({ id: parentId, items: [
       { id: `${provider}-file`, parentId, name: `${provider}-文件.txt`, kind: 'file', size: 10, modifiedAt: '刚刚' },
       ...(uploaded && provider === 'quark' ? [{ id: 'new-file', parentId, name: 'a.txt', kind: 'file' }] : []),
@@ -90,9 +90,7 @@ it.each(['success', 'failure'] as const)('retains in-progress uploads across pro
   const view = render(<div><CloudWorkspace client={client} /></div>);
   await user.click(await screen.findByRole('button', { name: '夸克网盘' }));
   await screen.findByRole('tree', { name: '夸克网盘文件' });
-  await user.click(screen.getByRole('button', { name: '上传', exact: true }));
-  await user.click(await screen.findByRole('checkbox', { name: '选择 a.txt' }));
-  await user.click(screen.getByRole('button', { name: '确认上传' }));
+  await user.click(screen.getByRole('button', { name: '上传文件', exact: true }));
   expect(await screen.findByText('正在准备文件')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'PikPak 网盘' }));
   await screen.findByRole('tree', { name: 'PikPak 网盘文件' });
@@ -100,7 +98,7 @@ it.each(['success', 'failure'] as const)('retains in-progress uploads across pro
   if (inactiveUpload) expect(inactiveUpload).not.toBeVisible();
   await user.click(screen.getByRole('button', { name: '夸克网盘' }));
   expect(await screen.findByText('正在准备文件')).toBeVisible();
-  expect(screen.getByRole('button', { name: '上传', exact: true })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '上传文件', exact: true })).toBeDisabled();
   view.rerender(<div hidden><CloudWorkspace client={client} /></div>);
   uploaded = outcome === 'success';
   await act(async () => { finish(outcome === 'success'
@@ -136,16 +134,14 @@ it('keeps paused upload controls scoped to the original provider after navigatio
   let receive!: (value: any) => void;
   const client = {
     ...createClient({ quark: { id: 'q', displayName: 'alice', provider: 'quark', authMethod: 'web' }, pikpak: { id: 'p', displayName: 'bob', provider: 'pikpak', authMethod: 'web' } }),
-    listLocalUploadEntries: vi.fn().mockResolvedValue({ path: 'C:/', parentPath: null, roots: [], entries: [{ path: 'C:/a.txt', name: 'a.txt', kind: 'file', size: 100 }] }),
+    pickCloudUploadFiles: vi.fn().mockResolvedValue(['C:/a.txt']),
     uploadCloudFiles: vi.fn((_p, _d, _paths, callback) => { receive = callback; return new Promise<any>(() => {}); }),
     controlCloudUpload: vi.fn().mockResolvedValue(undefined),
   };
   render(<CloudWorkspace client={client} />);
   await user.click(await screen.findByRole('button', { name: '夸克网盘' }));
   await screen.findByRole('tree');
-  await user.click(screen.getByRole('button', { name: '上传', exact: true }));
-  await user.click(await screen.findByRole('checkbox', { name: '选择 a.txt' }));
-  await user.click(screen.getByRole('button', { name: '确认上传' }));
+  await user.click(screen.getByRole('button', { name: '上传文件', exact: true }));
   await act(async () => { receive({ uploadId: 'quark-upload', provider: 'quark', phase: 'uploading', totalBytes: 100, uploadedBytes: 40, speedBytesPerSecond: 10, totalFiles: 1, completedFiles: 0, failedItems: 0, currentFiles: ['a.txt'], progress: 40 }); });
   await user.click(screen.getByRole('button', { name: '暂停上传' }));
   await user.click(screen.getByRole('button', { name: 'PikPak 网盘' }));
@@ -340,7 +336,7 @@ it('signs in to MEGA with its own form, including a two-factor code, and browses
   await user.click(screen.getByRole('button', { name: 'MEGA' }));
   expect(await screen.findByRole('tree', { name: 'MEGA文件' })).toBeVisible();
   // Full management: upload, new folder, recycle bin, my shares and shared-with-me entries.
-  expect(await screen.findByRole('button', { name: '上传', exact: true })).toBeVisible();
+  expect(await screen.findByRole('button', { name: '上传文件', exact: true })).toBeVisible();
   expect(screen.getByRole('button', { name: '新建目录' })).toBeVisible();
   expect(screen.getByText('回收站')).toBeVisible();
   expect(screen.getByText('我的分享')).toBeVisible();

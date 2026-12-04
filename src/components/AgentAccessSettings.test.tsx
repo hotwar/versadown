@@ -35,6 +35,9 @@ it('shows saved local grants and persists selected removals', async () => {
   const expected = { ...initial, allowedDirectories: ['C:/Two'], uploadDirectories: [] };
   const save = vi.fn().mockResolvedValue({ ...defaultSettings, agentAccess: expected });
   render(<AgentAccessSettings initial={initial} onSave={save} />);
+  const grants = within(screen.getByRole('region', { name: '已有授权' }));
+  expect(grants.getByRole('heading', { name: '已有授权' })).toBeVisible();
+  expect(grants.getByText('C:/Two')).toBeVisible();
   expect(screen.getByText('C:/One')).toBeVisible();
   expect(screen.getByText('C:/Upload')).toBeVisible();
   await user.click(screen.getByRole('button', { name: '撤销第 1 项下载目录授权' }));

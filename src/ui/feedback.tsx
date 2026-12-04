@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from '../i18n';
+import { copyText } from '../lib/clipboard';
 import { Dialog } from './Dialog';
 import { Icon, type IconName } from './Icon';
 
@@ -28,6 +29,38 @@ export function useFeedback() {
 }
 
 const icons: Record<FeedbackKind, IconName> = { info: 'info', working: 'loading', success: 'check', warning: 'warning', error: 'error' };
+
+function FeedbackDetailsDialog({ text, onClose }: { text: string; onClose(): void }) {
+  const { t } = useTranslation();
+  const [copyState, setCopyState] = useState<'idle' | 'copying' | 'copied' | 'error'>('idle');
+  const copying = useRef(false);
+  const copyMessage = copyState === 'copying' ? t('ui.copyingDetails') : copyState === 'copied' ? t('ui.detailsCopied') : copyState === 'error' ? t('ui.copyDetailsFailed') : null;
+  const copyKind = copyState === 'copying' ? 'working' : copyState === 'copied' ? 'success' : copyState === 'error' ? 'error' : 'info';
+
+  async function copyDetails() {
+    if (copying.current) return;
+    copying.current = true;
+    setCopyState('copying');
+    try {
+      await copyText(text);
+      setCopyState('copied');
+    } catch {
+      setCopyState('error');
+    } finally {
+      copying.current = false;
+    }
+  }
+
+  return <Dialog open title={t('ui.feedbackDetails')} onClose={onClose} className="vd-feedback-dialog" footer={<>
+    <div className="vd-status-region vd-status-dialog" data-kind={copyKind}>
+      <div className="vd-status-message" role={copyState === 'error' ? 'alert' : 'status'} aria-atomic="true">
+        {copyMessage && <><Icon name={icons[copyKind]}/><span>{copyMessage}</span></>}
+      </div>
+    </div>
+    <button type="button" className="vd-secondary" disabled={copyState === 'copying'} onClick={() => void copyDetails()}>{t('ui.copyDetails')}</button>
+  </>}><p className="vd-feedback-details">{text}</p></Dialog>;
+}
+
 export function StatusRegion({ message, kind = 'info', action, details, className = '', scope = 'page', onDismiss }: {
   message?: string; kind?: FeedbackKind; action?: FeedbackAction; details?: string; className?: string;
   scope?: 'page' | 'dialog'; onDismiss?(): void;
@@ -43,6 +76,6 @@ export function StatusRegion({ message, kind = 'info', action, details, classNam
       {message && <button type="button" className="vd-status-details vd-icon-button" aria-label={t('ui.details')} data-tooltip={t('ui.details')} onClick={() => setDetailText(details || message)}><Icon name="info"/></button>}
       {message && onDismiss && <button type="button" className="vd-icon-button" aria-label={t('ui.dismiss')} data-tooltip={t('ui.dismiss')} onClick={onDismiss}><Icon name="close"/></button>}
     </div>
-    <Dialog open={detailText !== null} title={t('ui.feedbackDetails')} onClose={() => setDetailText(null)} className="vd-feedback-dialog"><p className="vd-feedback-details">{detailText}</p></Dialog>
+    {detailText !== null && <FeedbackDetailsDialog text={detailText} onClose={() => setDetailText(null)}/>}
   </>;
 }

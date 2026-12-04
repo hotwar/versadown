@@ -1,0 +1,10 @@
+/* The same desktop interaction rules apply to application roots and body portals. */
+:where(body, body *) { -webkit-user-select: none; user-select: none; }
+body { cursor: default; }
+:where(input:not([type]), input:is([type=text],[type=search],[type=url],[type=email],[type=tel],[type=password],[type=number]), textarea):not(:disabled),
+:where([contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]),
+:where([contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]) * {
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
+}

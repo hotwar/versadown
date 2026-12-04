@@ -1,7 +1,5 @@
 import { FormEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { LocalUploadPicker } from './LocalUploadPicker';
-import type { LocalUploadListing } from '../lib/localUpload';
 import { CloudCapacityController, formatCloudCapacity, type CloudCapacityViewState } from '../lib/cloudCapacity';
 import type { XunleiAccountProfile, CloudUploadAction, CloudUploadProgress } from '../lib/cloudTypes';
 import type { CloudAuthorizationStateEvent, CloudCapacityInvalidated } from '../lib/cloudTypes';
@@ -56,7 +54,6 @@ export interface CloudManagerClient {
   uploadCloudFiles?(provider: CloudProvider, parentId: string, paths: string[], onProgress?: (progress: CloudUploadProgress) => void, expectedAccountId?: string): Promise<CloudUploadOutcome>;
   uploadCloudDirectory?(provider: CloudProvider, parentId: string, path: string, onProgress?: (progress: CloudUploadProgress) => void): Promise<CloudUploadOutcome>;
   controlCloudUpload?(provider: CloudProvider, uploadId: string, action: CloudUploadAction): Promise<void>;
-  listLocalUploadEntries?(path?: string): Promise<LocalUploadListing>;
 }
 
 export interface CloudManagerProps {
@@ -91,7 +88,7 @@ interface UploadRetry {
   failedPaths(failures: CloudUploadOutcome['failures']): (() => Promise<void>) | undefined;
 }
 interface Breadcrumb { id: string; name: string }
-type CloudMenuAction = 'open' | 'restore' | 'download' | 'rename' | 'move' | 'copy' | 'share' | 'copyShareLink' | 'updateSharePassCode' | 'cancelShare' | 'delete' | 'create' | 'upload' | 'refresh';
+type CloudMenuAction = 'open' | 'restore' | 'download' | 'rename' | 'move' | 'copy' | 'share' | 'copyShareLink' | 'updateSharePassCode' | 'cancelShare' | 'delete' | 'create' | 'upload' | 'uploadDirectory' | 'refresh';
 type CloudContextMenuState = { kind: 'selection'; item: CloudFile; x: number; y: number } | { kind: 'background'; x: number; y: number };
 const initialAuthorizationStatus = t('cloud.authorization.notAuthorized');
 const expiredAuthorizationStatus = t('cloud.authorization.expired');
@@ -102,10 +99,11 @@ const expiredAuthorizationStatus = t('cloud.authorization.expired');
 const DIRECTORY_INDEX_CONFIRMATION_DELAYS_MS = [0, 250, 750, 1_500] as const;
 type CloudHeaderMenuAction = 'rename' | 'move' | 'copy' | 'share';
 function cloudActionAvailable(action: CloudMenuAction, capabilities: ProviderCapabilities, recycleBin: boolean, readOnly = false) {
-  if (readOnly && ['rename', 'move', 'share', 'delete', 'create', 'upload'].includes(action)) return false;
+  if (readOnly && ['rename', 'move', 'share', 'delete', 'create', 'upload', 'uploadDirectory'].includes(action)) return false;
   switch (action) {
     case 'create': return capabilities.createDirectory;
     case 'upload': return capabilities.upload;
+    case 'uploadDirectory': return capabilities.upload;
     case 'rename': return capabilities.rename;
     case 'move': return capabilities.move;
     case 'copy': return capabilities.copy;
@@ -368,6 +366,7 @@ function CloudActionIcon({ action }: { action: CloudActionIconType }) {
     delete: <><path d="M5 7h14M9 7V4h6v3M8 10v8M12 10v8M16 10v8M6.5 7l.8 14h9.4l.8-14" /></>,
     create: <><path d="M3.5 7.5h6l1.8 2h9.2v8.8a2.2 2.2 0 0 1-2.2 2.2H5.7a2.2 2.2 0 0 1-2.2-2.2z" /><path d="M12 12v6M9 15h6" /></>,
     upload: <><path d="M12 16V4m0 0-4 4m4-4 4 4" /><path d="M5 20h14" /></>,
+    uploadDirectory: <><path d="M3 7V5h7l2 2h9v13H3V7Z" /><path d="M12 17v-6m-3 3 3-3 3 3" /></>,
     refresh: <><path d="M19 8a7.5 7.5 0 1 0 1 7" /><path d="M19 3v5h-5" /></>,
     back: <path d="m14.5 5-7 7 7 7" />,
     clear: <><path d="m7 7 10 10" /><path d="m17 7-10 10" /></>,
@@ -382,7 +381,7 @@ function CloudContextMenu({ capabilities, state, selectedCount, recycleBin, read
   const { t } = useTranslation();
   const menuRef = useRef<HTMLDivElement>(null);
   const items: Array<{ action: CloudMenuAction; label: Parameters<typeof t>[0]; danger?: boolean; separated?: boolean }> = state.kind === 'background'
-    ? recycleBin || myShares || readOnlyDirectory ? [{ action: 'refresh', label: 'cloud.action.refresh' as const }] : [{ action: 'create', label: 'cloud.action.newFolder' as const }, { action: 'upload', label: 'cloud.action.upload' as const }, { action: 'refresh', label: 'cloud.action.refresh' as const, separated: true }]
+    ? recycleBin || myShares || readOnlyDirectory ? [{ action: 'refresh', label: 'cloud.action.refresh' as const }] : [{ action: 'create', label: 'cloud.action.newFolder' as const }, { action: 'upload', label: 'ui.cloud.uploadFiles' as const }, { action: 'uploadDirectory', label: 'ui.cloud.uploadFolder' as const }, { action: 'refresh', label: 'cloud.action.refresh' as const, separated: true }]
     : virtualDirectory
       ? [{ action: 'open', label: 'cloud.action.open' as const }]
       : myShares
@@ -711,7 +710,9 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
   const [editorValue, setEditorValue] = useState('');
   const [pendingTrash, setPendingTrash] = useState(false);
   const [pendingDownload, setPendingDownload] = useState<readonly CloudFile[] | null>(null);
-  const [uploadPickerOpen, setUploadPickerOpen] = useState(false);
+  const [uploadPickerPending, setUploadPickerPending] = useState(false);
+  const uploadPickerInFlight = useRef(false);
+  const uploadPickerGeneration = useRef(0);
   const [pendingLogout, setPendingLogout] = useState(false);
   const [providerInfoOpen, setProviderInfoOpen] = useState(false);
   const [operation, setOperation] = useState<OperationState>(null);
@@ -763,7 +764,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
   // Any other open-only virtual folder behaves like "my shares" for selection rules.
   const selectedVirtualMyShares = selected.some((item) => isVirtualMySharesItem(item) || isVirtualIncomingSharesItem(item));
   const selectableItems = sortedItems.filter((item) => !isVirtualDirectoryItem(item));
-  const operationBusy = operationRunning || operation?.kind === 'working';
+  const operationBusy = uploadPickerPending || operationRunning || operation?.kind === 'working';
   const passwordSession = activeAccount?.authMethod === 'password';
   const authorizedLabel = passwordSession ? t('cloud.loggedIn') : t('cloud.authorized');
   const logoutLabel = passwordSession ? t('cloud.logout') : t('cloud.revokeAuthorization');
@@ -841,13 +842,19 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
     setSelectionMenuAnchor(null);
     setDestinationAction(null);
     setProviderInfoOpen(false);
-    setUploadPickerOpen(false);
+    uploadPickerGeneration.current += 1;
+    setUploadPickerPending(false);
     setPendingDownload(null);
     setPendingTrash(false);
     setShareItems(null);
     setCreatedShare(null);
     setEditor(null);
   }, [workspaceVisible]);
+
+  useEffect(() => {
+    setUploadPickerPending(false);
+    return () => { uploadPickerGeneration.current += 1; };
+  }, [provider, activeAccount?.id]);
 
   const previousInitialAccount = useRef(initialAccount);
   useEffect(() => {
@@ -1515,12 +1522,36 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
     if (items?.length) submitDownload(items, privateDownload);
   }
 
-  function uploadFiles() {
-    if (isRecycleBin || isMyShares || operationBusy || isReadOnlyDirectory || !descriptor.capabilities.upload) return;
-    setUploadPickerOpen(true);
+  async function uploadFiles(directory = false) {
+    if (isRecycleBin || isMyShares || operationBusy || uploadPickerInFlight.current || isReadOnlyDirectory || !descriptor.capabilities.upload || !activeAccount) return;
+    const generation = ++uploadPickerGeneration.current;
+    const parentId = currentDirectoryId, accountId = activeAccount.id;
+    uploadPickerInFlight.current = true;
+    setUploadPickerPending(true);
+    try {
+      let paths: string[];
+      if (directory) {
+        if (!client.pickCloudUploadDirectory) throw new Error(t('ui.cloud.uploadPickerUnavailable'));
+        const path = await client.pickCloudUploadDirectory();
+        paths = path ? [path] : [];
+      } else {
+        if (!client.pickCloudUploadFiles) throw new Error(t('ui.cloud.uploadPickerUnavailable'));
+        paths = await client.pickCloudUploadFiles();
+      }
+      if (generation !== uploadPickerGeneration.current) return;
+      setUploadPickerPending(false);
+      // The shared backend path handles both files and recursive folders, with
+      // the same progress, authorization retry and original-account binding.
+      if (paths.length) await uploadSelectedFiles(paths, parentId, accountId);
+    } catch (error) {
+      if (generation === uploadPickerGeneration.current) setOperation({ kind: 'error', message: errorMessage(error, t('ui.cloud.uploadPickerFailed')) });
+    } finally {
+      uploadPickerInFlight.current = false;
+      if (generation === uploadPickerGeneration.current) setUploadPickerPending(false);
+    }
   }
 
-  async function uploadSelectedFiles(paths: string[], parentId = currentDirectoryId, expectedAccountId?: string) {
+  async function uploadSelectedFiles(paths: string[], parentId = currentDirectoryId, expectedAccountId = activeAccount?.id, afterWebSessionUpgrade = false) {
     await runOperation('上传', async () => {
       setUploadResult(null);
       setUploadControlError(null);
@@ -1541,16 +1572,16 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
         latestUploadProgress.current = null;
       }
     }, true, {
-      afterWebSessionUpgrade: !!expectedAccountId,
+      afterWebSessionUpgrade,
       failedPaths(failures) {
         const indexed = failures.map(failure => failure.inputIndex)
           .filter((index): index is number => typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < paths.length);
         if (failures.some(failure => failure.code === 'baidu_upload_web_session_required')) {
-          if (!activeAccount || expectedAccountId || indexed.length !== failures.length || new Set(indexed).size !== indexed.length) return undefined;
-          return () => uploadSelectedFiles(indexed.map(index => paths[index]), parentId, activeAccount.id);
+          if (!activeAccount || afterWebSessionUpgrade || indexed.length !== failures.length || new Set(indexed).size !== indexed.length) return undefined;
+          return () => uploadSelectedFiles(indexed.map(index => paths[index]), parentId, expectedAccountId, true);
         }
         const retryPaths = indexed.length === failures.length ? indexed.map(index => paths[index]) : paths;
-        return () => uploadSelectedFiles(retryPaths, parentId);
+        return () => uploadSelectedFiles(retryPaths, parentId, expectedAccountId, afterWebSessionUpgrade);
       },
     });
   }
@@ -1630,7 +1661,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
     }
     if (action === 'delete') setPendingTrash(true);
     if (action === 'create' && !isRecycleBin) openEditor('create');
-    if (action === 'upload') uploadFiles();
+    if (action === 'upload' || action === 'uploadDirectory') void uploadFiles(action === 'uploadDirectory');
     if (action === 'refresh') refreshDirectory();
   }
 
@@ -1839,7 +1870,10 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
       </div>
       <div className="cloud-toolbar cloud-toolbar--single-line" aria-label={t('cloud.fileActions')}>
         <div className="vd-cloud-view-toggle" role="group" aria-label={t('ui.cloud.views')}><button type="button" aria-pressed={fileView === 'list'} aria-label={t('ui.cloud.listView')} data-tooltip={t('ui.cloud.listView')} onClick={() => setFileView('list')}><Icon name="list" size={15}/></button><button type="button" aria-pressed={fileView === 'grid'} aria-label={t('ui.cloud.gridView')} data-tooltip={t('ui.cloud.gridView')} onClick={() => setFileView('grid')}><Icon name="grid" size={15}/></button></div>
-        {descriptor.capabilities.upload && !isRecycleBin && !isMyShares && !isReadOnlyDirectory && <button className="vd-primary" aria-label={t('cloud.action.upload')} disabled={operationBusy} onClick={uploadFiles}><CloudActionIcon action="upload" />{t('cloud.action.upload')}</button>}
+        {descriptor.capabilities.upload && !isRecycleBin && !isMyShares && !isReadOnlyDirectory && <>
+          <button className="vd-primary" disabled={operationBusy} onClick={() => void uploadFiles()}><CloudActionIcon action="upload" />{t('ui.cloud.uploadFiles')}</button>
+          <button disabled={operationBusy} onClick={() => void uploadFiles(true)}><CloudActionIcon action="uploadDirectory" />{t('ui.cloud.uploadFolder')}</button>
+        </>}
         {descriptor.capabilities.createDirectory && !isRecycleBin && !isMyShares && !isReadOnlyDirectory && <button className="vd-secondary" aria-label={t('cloud.action.newFolder')} disabled={operationBusy} onClick={() => openEditor('create')}><CloudActionIcon action="create" />{t('cloud.action.newFolder')}</button>}
         {isMyShares && descriptor.capabilities.shareUpdatePassCode && selected.length === 1 && <button disabled={operationBusy} onClick={() => openSharePassCodeEditor()}><CloudActionIcon action="updateSharePassCode" />{t('cloud.share.changePassCode')}</button>}
       </div>
@@ -1907,7 +1941,6 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
       })}
     </div>}
     {uploadActivity()}
-    {uploadPickerOpen && <LocalUploadPicker listEntries={client.listLocalUploadEntries ?? unavailableLocalUploadListing} onCancel={() => setUploadPickerOpen(false)} onConfirm={paths => { setUploadPickerOpen(false); void uploadSelectedFiles(paths); }} />}
     {contextMenu && <CloudContextMenu capabilities={descriptor.capabilities} state={contextMenu} selectedCount={selected.length} recycleBin={isRecycleBin} readOnlyDirectory={isReadOnlyDirectory} virtualDirectory={contextMenu.kind === 'selection' && isVirtualDirectoryItem(contextMenu.item)} myShares={isMyShares} canUpdateSharePassCode={Boolean(descriptor.capabilities.shareUpdatePassCode)} onClose={() => setContextMenu(null)} onAction={runContextAction} />}
     {selectionMenuAnchor && <CloudSelectionOverflowMenu capabilities={descriptor.capabilities} readOnlyDirectory={isReadOnlyDirectory} anchor={selectionMenuAnchor} singleSelection={selected.length === 1} recycleBin={isRecycleBin} disabled={Boolean(operationBusy)} onClose={() => setSelectionMenuAnchor(null)} onAction={runSelectionOverflowAction} />}
     {shareItems && <CloudShareDialog provider={provider} items={shareItems} share={createdShare} busy={operationBusy} notice={operation} linkOnly={descriptor.capabilities.shareConfigurable === false} sharePassCodeConstraint={descriptor.sharePassCodeConstraint} onUpdatePassCode={descriptor.capabilities.shareUpdatePassCode ? updateSharePassCode : undefined} onCreate={submitCloudShare} onCopy={copyShareLink} onClose={() => { setShareItems(null); setCreatedShare(null); }} />}
@@ -1919,8 +1952,4 @@ function isCloudUploadOutcome(value: unknown): value is CloudUploadOutcome {
   return typeof value === 'object' && value !== null
     && Array.isArray((value as CloudUploadOutcome).uploaded)
     && Array.isArray((value as CloudUploadOutcome).failures);
-}
-
-function unavailableLocalUploadListing(): Promise<LocalUploadListing> {
-  return Promise.reject(new Error('本地文件选择器不可用，请使用最新版本。'));
 }

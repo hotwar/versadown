@@ -44,7 +44,7 @@ it('can be controlled by sidebar navigation without duplicating tabs', () => {
   expect(screen.getByRole('textbox', { name: t('settings.directory.label') })).toBeVisible();
   rerender(<SettingsPanel initial={initial} onChange={vi.fn()} hideNavigation category="network" />);
   expect(screen.queryByRole('textbox', { name: t('settings.directory.label') })).not.toBeInTheDocument();
-  expect(screen.getByRole('radiogroup', { name: t('settings.proxy.mode') })).toBeVisible();
+  expect(screen.getByRole('radiogroup', { name: t('ui.settings.connectionMode') })).toBeVisible();
 });
 
 it('saves directory commits and last-location policy without replacing the remembered path', async () => {
@@ -55,6 +55,12 @@ it('saves directory commits and last-location policy without replacing the remem
   await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ downloadDirectory: '/Fixed', lastDownloadDirectory: '/Last' }), expect.any(Object)));
   await user.click(screen.getByRole('checkbox', { name: t('ui.settings.useLast') }));
   await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ downloadDirectory: '/Fixed', useLastDownloadDirectory: true }), expect.any(Object)));
+  expect(directory).toHaveValue('/Last');
+  expect(directory).toBeDisabled();
+  expect(screen.getByRole('button', { name: t('ui.chooseDirectory') })).toBeDisabled();
+  await user.click(screen.getByRole('checkbox', { name: t('ui.settings.useLast') }));
+  await waitFor(() => expect(directory).toBeEnabled());
+  expect(directory).toHaveValue('/Fixed');
   await user.click(screen.getByRole('button', { name: t('ui.chooseDirectory') }));
   await waitFor(() => expect(directory).toHaveValue('/Picked'));
   expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ downloadDirectory: '/Picked', lastDownloadDirectory: '/Last' }), expect.any(Object));
@@ -175,4 +181,41 @@ it('keeps RPC and diagnostic saves independent and toggles RPC token visibility'
   expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ aria2: expect.objectContaining({ debugLogging: true, rpcToken: initial.aria2.rpcToken }) }), expect.any(Object));
   await user.click(saveButton(t('ui.settings.rpc')));
   expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ aria2: expect.objectContaining({ debugLogging: true, rpcToken: 'draft-token' }) }), expect.any(Object));
+});
+
+
+it('hides private and AI fields until enabled while keeping the AI off state saveable', async () => {
+  const user = userEvent.setup();
+  render(<SettingsPanel initial={initial} category="advanced" onChange={vi.fn()} saveAiSettings={vi.fn()} />);
+  await openGroup(user, t('ui.settings.privacy'));
+  expect(screen.getByLabelText(t('settings.privacy.newPassword'))).not.toBeVisible();
+  expect(screen.queryByRole('button', { name: t('settings.privacy.savePassword') })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('checkbox', { name: t('settings.privacy.enabled') }));
+  expect(screen.getByLabelText(t('settings.privacy.newPassword'))).toBeVisible();
+  expect(screen.getByLabelText(t('settings.privacy.confirmPassword'))).toBeVisible();
+  await user.click(screen.getByRole('checkbox', { name: t('settings.privacy.enabled') }));
+  expect(screen.getByLabelText(t('settings.privacy.newPassword'))).not.toBeVisible();
+  await openGroup(user, t('ui.settings.ai'));
+  expect(screen.getByLabelText(t('settings.ai.serviceAddress'))).not.toBeVisible();
+  expect(saveButton(t('ui.settings.ai'))).toBeEnabled();
+  await user.click(screen.getByRole('checkbox', { name: t('settings.ai.enabled') }));
+  expect(screen.getByLabelText(t('settings.ai.serviceAddress'))).toBeVisible();
+});
+
+it('requires matching confirmation when replacing an already configured privacy password', async () => {
+  const user = userEvent.setup();
+  const configured = { ...initial, privacyDownloadEnabled: true, privacyPasswordConfigured: true };
+  const configurePrivacyDownload = vi.fn().mockResolvedValue(configured);
+  render(<SettingsPanel initial={configured} category="advanced" onChange={vi.fn()} configurePrivacyDownload={configurePrivacyDownload} />);
+  await openGroup(user, t('ui.settings.privacy'));
+  await user.type(screen.getByLabelText(t('settings.privacy.currentPassword')), 'old-password');
+  await user.type(screen.getByLabelText(t('settings.privacy.newPassword')), 'replacement-password');
+  const confirmation = screen.getByLabelText(t('settings.privacy.confirmPassword'));
+  await user.type(confirmation, 'wrong-password');
+  await user.click(screen.getByRole('button', { name: t('settings.privacy.savePassword') }));
+  expect(configurePrivacyDownload).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert')).toHaveTextContent(t('settings.privacy.passwordMismatch'));
+  await user.clear(confirmation); await user.type(confirmation, 'replacement-password');
+  await user.click(screen.getByRole('button', { name: t('settings.privacy.savePassword') }));
+  expect(configurePrivacyDownload).toHaveBeenCalledWith(true, 'old-password', 'replacement-password');
 });

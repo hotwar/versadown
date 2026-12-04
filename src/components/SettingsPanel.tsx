@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import type { AiSettings, AiSettingsInput, AppSettings, Aria2Settings, LauncherVisibility, ProxyMode, ProxyProtocol, AgentAccessSettings as AgentConfiguration } from '../lib/types';
 import { videoMessage } from '../lib/webVideo';
 import { proxyMode, withProxyMode } from '../lib/proxyMode';
+import { effectiveDownloadDirectory } from '../lib/downloadDirectory';
 import { getThemeMode, setThemeMode, subscribeTheme, themeOptions, ThemeMode } from '../lib/theme';
 import { localeMetadata, useTranslation } from '../i18n';
 import { AgentAccessSettings } from './AgentAccessSettings';
-import { SelectField, PathField, StatusRegion, Tooltip, useFeedback } from '../ui';
-import { SettingGroup, SettingsForm, SettingsField } from './settings/SettingGroup';
+import { SelectField, PathField, InputPicker, StatusRegion, Tooltip, useFeedback } from '../ui';
+import { SettingGroup, SettingsForm, SettingsField, SettingsSaveButton } from './settings/SettingGroup';
 import { useSettingsDraft, type SaveSettings, type SettingsGroupId, type SettingsPatch } from './settings/useSettingsDraft';
 
 export type SettingsCategory = 'general' | 'transfer' | 'network' | 'advanced';
@@ -47,7 +48,9 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
   const [ai, setAi] = useState(initial.ai);
   const [aiKey, setAiKey] = useState('');
   const [models, setModels] = useState<string[]>([]);
-  const [aiBusy, setAiBusy] = useState(false);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiSaving, setAiSaving] = useState(false);
+  const aiBusy = aiLoading || aiSaving;
   const [aiError, setAiError] = useState<{ key?: string; model?: string }>({});
   const aiDirty = useRef(false);
   const modelRequest = useRef(0);
@@ -60,6 +63,9 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
   const privacyDirty = useRef(false);
   const [privacyError, setPrivacyError] = useState<string | null>(null);
   const [directoryError, setDirectoryError] = useState<string>();
+  const proxyModeLabelId = useId();
+  const cookiePathId = useId();
+  const privacyHintId = useId(), cleanupHintId = useId(), loggingHintId = useId();
 
   useEffect(() => {
     if (!isDirty('bandwidth')) setRateInputs({ overallDownloadLimit: rateText(initial.aria2.overallDownloadLimit), p2pUploadLimit: rateText(initial.aria2.p2pUploadLimit), cloudUploadLimit: rateText(initial.cloudUploadLimit) });
@@ -83,7 +89,7 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
     catch (error) { publish(t('ui.settings.failedGroup', { group: groupTitle, reason: reasonText(error) }), 'error'); if (group === 'directory') setDirectoryError(reasonText(error)); return false; }
   }
   function actions(group: SettingsGroupId) {
-    return <div className="vd-setting-actions"><button className="secondary" disabled={saving !== null} type="submit">{saving === group ? t('common.saving') : t('ui.settings.saveGroup', { group: title(group) })}</button>{isDirty(group) && <span className="vd-setting-draft-status">{t('ui.settings.unsaved')}</span>}</div>;
+    return <div className="vd-setting-actions"><SettingsSaveButton disabled={saving !== null}>{saving === group ? t('common.saving') : t('ui.settings.saveGroup', { group: title(group) })}</SettingsSaveButton>{isDirty(group) && <span className="vd-setting-draft-status">{t('ui.settings.unsaved')}</span>}</div>;
   }
   const invalidForm = () => publish(t('ui.settings.checkFields'), 'error');
   const field = (label: string, value: string | number, change: (value: string) => void, props: Record<string, unknown> = {}) => <SettingsField label={label} value={value} onChange={event => change(event.target.value)} {...props} />;
@@ -109,30 +115,40 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
     edit('bandwidth', key === 'cloudUploadLimit' ? { cloudUploadLimit: bytes } : { aria2: { [key]: bytes } });
   }
   const aiInput = (): AiSettingsInput => ({ enabled: ai.enabled, baseUrl: ai.baseUrl.trim(), model: ai.model.trim(), apiKey: aiKey.trim() });
-  function changeAi(patch: Partial<AiSettings>) { setAiError({}); aiDirty.current = true; modelRequest.current += 1; setAi(current => ({ ...current, ...patch })); }
+  function changeAi(patch: Partial<AiSettings>) {
+    setAiError({}); aiDirty.current = true; modelRequest.current += 1;
+    const serviceChanged = patch.baseUrl !== undefined && patch.baseUrl !== ai.baseUrl;
+    if (serviceChanged) setModels([]);
+    setAi(current => ({ ...current, ...patch, ...(serviceChanged ? { model: '' } : {}) }));
+  }
+  function changeAiKey(value: string) {
+    setAiKey(value); setModels([]);
+    changeAi({ model: '' });
+  }
   async function fetchModels() {
     if (aiBusy) return;
     if (!ai.baseUrl.trim()) { publish(t('settings.ai.addressRequired'), 'error'); return; }
     if (!aiKey.trim() && !ai.apiKeyConfigured) { publish(t('settings.ai.keyRequired'), 'error'); return; }
     const request = ++modelRequest.current;
-    setAiBusy(true);
+    setAiLoading(true);
     try {
       const next = await loadAiModels?.(aiInput()) ?? [];
       if (request !== modelRequest.current) return;
       if (!next.length) throw new Error(t('settings.ai.noModels'));
       setModels(next);
+      publish(t('ui.settings.modelsLoaded', { count: next.length }), 'success');
     } catch (error) { if (request === modelRequest.current) publish(t('settings.ai.fetchModelsFailed', { detail: reasonText(error) }), 'error'); }
-    finally { setAiBusy(false); }
+    finally { setAiLoading(false); }
   }
   async function saveAi() {
     if (!saveAiSettings || aiBusy) return;
     const errors = ai.enabled ? { key: !aiKey.trim() && !ai.apiKeyConfigured ? t('ui.settings.aiKeyRequired') : undefined, model: !ai.model.trim() ? t('ui.settings.aiModelRequired') : undefined } : {};
     setAiError(errors);
     if (errors.key || errors.model) { invalidForm(); return; }
-    setAiBusy(true);
+    setAiSaving(true);
     try { const saved = await saveAiSettings(aiInput()); aiDirty.current = false; setAi(saved); setAiKey(''); publish(t('settings.ai.saved'), 'success'); }
     catch (error) { publish(t('settings.ai.saveFailed', { detail: reasonText(error) }), 'error'); }
-    finally { setAiBusy(false); }
+    finally { setAiSaving(false); }
   }
   async function togglePrivacy(enabled: boolean) {
     privacyDirty.current = true; setPrivacyEnabled(enabled); setPrivacyError(null);
@@ -145,7 +161,7 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
   async function savePrivacy() {
     setPrivacyError(null);
     if (!passwordConfigured && !newPassword) { setPrivacyError(t('settings.privacy.passwordMissing')); return; }
-    if (!passwordConfigured && newPassword !== confirmPassword) { setPrivacyError(t('settings.privacy.passwordMismatch')); return; }
+    if (newPassword !== confirmPassword) { setPrivacyError(t('settings.privacy.passwordMismatch')); return; }
     if (passwordConfigured && !currentPassword) { setPrivacyError(t('settings.privacy.currentPasswordMissing')); return; }
     setPrivacyBusy(true);
     try {
@@ -175,18 +191,18 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
       </div>
       <div hidden={active !== 'transfer'}>
         <SettingGroup title={t('ui.settings.location')}>
-          <PathField label={t('settings.directory.label')} value={draft.downloadDirectory} onChange={value => { setDirectoryError(undefined); edit('directory', { downloadDirectory: value }); }} onCommit={value => { if (isDirty('directory')) void commitDirectory(value); }} error={directoryError} onBrowse={browseDirectory ? chooseDirectory : undefined} options={[{ label: t('ui.settings.defaultDirectory'), value: initial.downloadDirectory }, ...(initial.lastDownloadDirectory ? [{ label: t('ui.settings.lastDirectory'), value: initial.lastDownloadDirectory }] : [])]} />
+          <PathField label={t('settings.directory.label')} value={draft.useLastDownloadDirectory ? effectiveDownloadDirectory(draft) : draft.downloadDirectory} disabled={draft.useLastDownloadDirectory || saving === 'directory'} onChange={value => { setDirectoryError(undefined); edit('directory', { downloadDirectory: value }); }} onCommit={value => { if (isDirty('directory')) void commitDirectory(value); }} error={directoryError} onBrowse={browseDirectory ? chooseDirectory : undefined} options={[{ label: t('ui.settings.defaultDirectory'), value: initial.downloadDirectory }, ...(initial.lastDownloadDirectory ? [{ label: t('ui.settings.lastDirectory'), value: initial.lastDownloadDirectory }] : [])]} />
           <label className="vd-setting-toggle"><input type="checkbox" checked={draft.useLastDownloadDirectory ?? false} onChange={event => void saveGroup('directory', { useLastDownloadDirectory: event.target.checked })} />{t('ui.settings.useLast')}</label>
           <p className="vd-setting-hint">{t(draft.useLastDownloadDirectory ? 'ui.settings.lastHint' : 'ui.settings.fixedHint')}</p>
         </SettingGroup>
-        <SettingGroup title={t('ui.settings.concurrency')}><p className="vd-setting-hint">{t('ui.settings.concurrencyHint')}</p><SettingsForm onSubmit={() => void saveGroup('concurrency')} onInvalid={invalidForm}><div className="vd-setting-fields">{ariaField('maxConcurrentDownloads', 'concurrency', t('settings.aria2.maxTasks'), { min: 1, max: 64 })}{ariaField('maxConnectionsPerServer', 'concurrency', t('settings.aria2.maxConnections'), { min: 1, max: 16 })}</div>{actions('concurrency')}</SettingsForm></SettingGroup>
-        <SettingGroup title={t('ui.settings.bt')} disclosure><SettingsForm onSubmit={() => void saveGroup('bt')} onInvalid={invalidForm}><div className="vd-setting-fields">{ariaField('btSeedRatio', 'bt', t('settings.aria2.seedRatio'), { min: 0.1, max: 1000, step: 0.1 })}</div>{actions('bt')}</SettingsForm></SettingGroup>
-        <SettingGroup title={t('ui.settings.cloud')} disclosure><SettingsForm onSubmit={() => void saveGroup('cleanup')}><label className="vd-setting-toggle"><input type="checkbox" checked={draft.deleteTransferredShareFilesAfterDownload} onChange={event => edit('cleanup', { deleteTransferredShareFilesAfterDownload: event.target.checked })} />{t('settings.transferredCleanup')}</label>{actions('cleanup')}</SettingsForm></SettingGroup>
+        <SettingGroup title={t('ui.settings.concurrency')}><p className="vd-setting-hint">{t('ui.settings.concurrencyHint')}</p><SettingsForm onSubmit={() => void saveGroup('concurrency')} onInvalid={invalidForm}><div className="vd-setting-fields vd-concurrency-fields">{ariaField('maxConcurrentDownloads', 'concurrency', t('settings.aria2.maxTasks'), { min: 1, max: 64 })}{ariaField('maxConnectionsPerServer', 'concurrency', t('settings.aria2.maxConnections'), { min: 1, max: 16 })}</div>{actions('concurrency')}</SettingsForm></SettingGroup>
+        <SettingGroup title={t('ui.settings.bt')} disclosure><SettingsForm className="vd-setting-inline" onSubmit={() => void saveGroup('bt')} onInvalid={invalidForm}>{ariaField('btSeedRatio', 'bt', t('settings.aria2.seedRatio'), { min: 0.1, max: 1000, step: 0.1 })}{actions('bt')}</SettingsForm></SettingGroup>
+        <SettingGroup title={t('ui.settings.cloud')} disclosure><SettingsForm onSubmit={() => void saveGroup('cleanup')}><label className="vd-setting-toggle"><input type="checkbox" aria-label={t('settings.transferredCleanup')} aria-describedby={cleanupHintId} checked={draft.deleteTransferredShareFilesAfterDownload} onChange={event => edit('cleanup', { deleteTransferredShareFilesAfterDownload: event.target.checked })} /><span>{t('settings.transferredCleanup')}<small id={cleanupHintId}>{t('ui.settings.cleanupHint')}</small></span></label>{actions('cleanup')}</SettingsForm></SettingGroup>
       </div>
       <div hidden={active !== 'network'}>
         <SettingGroup title={t('ui.settings.bandwidth')}><p className="vd-setting-hint">{t('settings.unlimitedHint')}</p><SettingsForm onSubmit={() => void saveGroup('bandwidth')} onInvalid={invalidForm}><div className="vd-setting-fields vd-bandwidth-fields">{(['overallDownloadLimit', 'p2pUploadLimit', 'cloudUploadLimit'] as const).map(key => <SettingsField key={key} label={t(`settings.${key}`)} type="number" min="0" step="0.1" required value={rateInputs[key]} onChange={event => rateChange(key, event.target.value)} onBlur={() => setRateInputs(current => ({ ...current, [key]: Number(current[key] || 0).toFixed(1) }))} />)}</div>{actions('bandwidth')}</SettingsForm></SettingGroup>
         <SettingGroup title={t('ui.settings.proxy')}><SettingsForm onSubmit={() => void saveGroup('proxy', { proxy: { ...draft.proxy, host: draft.proxy.host.trim(), username: draft.proxy.username.trim() } })} onInvalid={invalidForm}>
-          <div className="vd-setting-options" role="radiogroup" aria-label={t('settings.proxy.mode')}>{(['system', 'manual', 'direct'] as ProxyMode[]).map(mode => <label key={mode}><input type="radio" name="proxy-mode" checked={proxyMode(draft.proxy) === mode} onChange={() => edit('proxy', { proxy: withProxyMode(draft.proxy, mode) })} />{t(`settings.proxy.mode.${mode}`)}</label>)}</div><p className="vd-setting-hint">{t(`settings.proxy.mode.${proxyMode(draft.proxy)}Hint`)}</p>
+          <div className="vd-setting-row"><span id={proxyModeLabelId}>{t('ui.settings.connectionMode')}</span><div className="vd-setting-options" role="radiogroup" aria-labelledby={proxyModeLabelId}>{(['system', 'manual', 'direct'] as ProxyMode[]).map(mode => <label key={mode}><input type="radio" name="proxy-mode" checked={proxyMode(draft.proxy) === mode} onChange={() => edit('proxy', { proxy: withProxyMode(draft.proxy, mode) })} />{t(`settings.proxy.mode.${mode}`)}</label>)}</div></div><p className="vd-setting-hint">{t(`settings.proxy.mode.${proxyMode(draft.proxy)}Hint`)}</p>
           <fieldset className="vd-setting-fields" disabled={proxyMode(draft.proxy) !== 'manual'} hidden={proxyMode(draft.proxy) !== 'manual'}>
             <SelectField label={t('settings.proxy.protocol')} value={draft.proxy.protocol} options={[{ value: 'http', label: 'HTTP' }, { value: 'https', label: 'HTTPS' }]} onChange={value => edit('proxy', { proxy: { ...draft.proxy, protocol: value as ProxyProtocol } })} />
             {field(t('settings.proxy.server'), draft.proxy.host, value => edit('proxy', { proxy: { ...draft.proxy, host: value } }), { required: true, placeholder: '127.0.0.1' })}
@@ -198,19 +214,22 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
       </div>
       <div hidden={active !== 'advanced'}>
         <SettingGroup title={t('settings.agent.title')} disclosure><AgentAccessSettings initial={initial.agentAccess} onSave={configureAgentAccess} onNotice={value => publish(value.message, value.kind)} /></SettingGroup>
-        <SettingGroup title={t('ui.settings.privacy')} disclosure><SettingsForm onSubmit={() => void savePrivacy()}><label className="vd-setting-toggle"><input type="checkbox" checked={privacyEnabled} disabled={privacyBusy} onChange={event => void togglePrivacy(event.target.checked)} />{t('settings.privacy.enabled')}</label><p className="vd-setting-hint">{t('settings.privacy.description')}</p><fieldset className="vd-setting-fields" disabled={!privacyEnabled || privacyBusy}>
+        <SettingGroup title={t('ui.settings.privacy')} disclosure><SettingsForm onSubmit={() => void savePrivacy()}><label className="vd-setting-toggle"><input type="checkbox" aria-label={t('settings.privacy.enabled')} aria-describedby={privacyHintId} checked={privacyEnabled} disabled={privacyBusy} onChange={event => void togglePrivacy(event.target.checked)} /><span>{t('settings.privacy.enabled')}<small id={privacyHintId}>{t('settings.privacy.description')}</small></span></label><fieldset className="vd-privacy-fields" hidden={!privacyEnabled} disabled={!privacyEnabled || privacyBusy}><div className="vd-setting-fields">
           {passwordConfigured && field(t('settings.privacy.currentPassword'), currentPassword, setCurrentPassword, { type: 'password', autoComplete: 'current-password' })}
           {field(t('settings.privacy.newPassword'), newPassword, setNewPassword, { type: 'password', autoComplete: 'new-password', placeholder: passwordConfigured ? t('settings.privacy.keepPassword') : t('settings.privacy.passwordPlaceholder') })}
-          {!passwordConfigured && field(t('settings.privacy.confirmPassword'), confirmPassword, setConfirmPassword, { type: 'password', autoComplete: 'new-password' })}
-        </fieldset>{privacyError && <p className="vd-field-error" role="alert">{privacyError}</p>}<div className="vd-setting-actions"><button type="submit" className="secondary" disabled={!privacyEnabled || privacyBusy || !configurePrivacyDownload}>{t('settings.privacy.savePassword')}</button></div></SettingsForm></SettingGroup>
-        <SettingGroup title={t('ui.settings.video')} disclosure><SettingsForm onSubmit={() => void saveGroup('cookie', { videoCookieFile: draft.videoCookieFile?.trim() ?? '' })}><p className="vd-setting-hint">{t('settings.videoCookies.description')}</p><div className="vd-settings-path"><input aria-label={t('settings.videoCookies.path')} value={draft.videoCookieFile ?? ''} onChange={event => edit('cookie', { videoCookieFile: event.target.value })} placeholder={t('settings.videoCookies.placeholder')} /><button className="secondary" type="button" disabled={!browseVideoCookieFile} onClick={() => void chooseCookie()}>{t('settings.videoCookies.choose')}</button><button type="button" className="secondary" disabled={!draft.videoCookieFile} onClick={() => edit('cookie', { videoCookieFile: '' })}>{t('settings.videoCookies.clear')}</button></div>{actions('cookie')}</SettingsForm></SettingGroup>
-        <SettingGroup title={t('ui.settings.ai')} disclosure><SettingsForm onSubmit={() => void saveAi()} onInvalid={invalidForm}><label className="vd-setting-toggle"><input type="checkbox" checked={ai.enabled} onChange={event => changeAi({ enabled: event.target.checked })} />{t('settings.ai.enabled')}</label><p className="vd-setting-hint">{t('ui.settings.aiDisclosure')}</p><fieldset className="vd-setting-fields" disabled={!ai.enabled || aiBusy}>
+          {field(t('settings.privacy.confirmPassword'), confirmPassword, setConfirmPassword, { type: 'password', autoComplete: 'new-password' })}
+        </div>{privacyError && <p className="vd-field-error" role="alert">{privacyError}</p>}<div className="vd-setting-actions"><SettingsSaveButton disabled={!privacyEnabled || privacyBusy || !configurePrivacyDownload}>{t('settings.privacy.savePassword')}</SettingsSaveButton></div></fieldset></SettingsForm></SettingGroup>
+        <SettingGroup title={t('ui.settings.video')} disclosure><SettingsForm onSubmit={() => void saveGroup('cookie', { videoCookieFile: draft.videoCookieFile?.trim() ?? '' })}><label htmlFor={cookiePathId}>{t('settings.videoCookies.path')}</label><p className="vd-setting-hint">{t('settings.videoCookies.description')}</p><div className="vd-settings-path"><input id={cookiePathId} value={draft.videoCookieFile ?? ''} onChange={event => edit('cookie', { videoCookieFile: event.target.value })} placeholder={t('settings.videoCookies.placeholder')} /><button className="vd-secondary" type="button" disabled={!browseVideoCookieFile} onClick={() => void chooseCookie()}>{t('settings.videoCookies.choose')}</button><button type="button" className="vd-secondary" disabled={!draft.videoCookieFile} onClick={() => edit('cookie', { videoCookieFile: '' })}>{t('settings.videoCookies.clear')}</button></div>{actions('cookie')}</SettingsForm></SettingGroup>
+        <SettingGroup title={t('ui.settings.ai')} disclosure><SettingsForm onSubmit={() => void saveAi()} onInvalid={invalidForm}><label className="vd-setting-toggle"><input type="checkbox" checked={ai.enabled} disabled={aiBusy} onChange={event => changeAi({ enabled: event.target.checked })} />{t('settings.ai.enabled')}</label><p className="vd-setting-hint">{t('ui.settings.aiDisclosure')}</p><fieldset className="vd-setting-fields" hidden={!ai.enabled} disabled={!ai.enabled || aiBusy}>
           {field(t('settings.ai.serviceAddress'), ai.baseUrl, value => changeAi({ baseUrl: value }), { required: true, type: 'url', placeholder: 'https://api.example.com/v1' })}
-          {field(t('settings.ai.apiKey'), aiKey, value => { setAiError({}); aiDirty.current = true; modelRequest.current += 1; setAiKey(value); }, { error: aiError.key, type: 'password', autoComplete: 'new-password', placeholder: ai.apiKeyConfigured ? t('settings.ai.apiKeyConfigured') : t('settings.ai.apiKeyPlaceholder') })}
-          <div><SelectField label={t('settings.ai.model')} value={ai.model} options={[{ value: '', label: t('settings.ai.selectModel') }, ...Array.from(new Set([...(ai.model ? [ai.model] : []), ...models])).map(value => ({ value, label: value }))]} onChange={value => changeAi({ model: value })} />{aiError.model && <p className="vd-field-error" role="alert">{aiError.model}</p>}</div><button className="secondary vd-model-loader" type="button" disabled={aiBusy || !loadAiModels} onClick={() => void fetchModels()}>{t('ui.settings.loadModels')}</button>
-        </fieldset><div className="vd-setting-actions"><button type="submit" className="secondary" disabled={aiBusy || !saveAiSettings}>{t('ui.settings.saveGroup', { group: t('ui.settings.ai') })}</button></div></SettingsForm></SettingGroup>
+          {field(t('settings.ai.apiKey'), aiKey, changeAiKey, { error: aiError.key, hint: ai.apiKeyConfigured ? t('ui.settings.aiKeyHint') : undefined, type: 'password', autoComplete: 'new-password', placeholder: ai.apiKeyConfigured ? t('settings.ai.apiKeyConfigured') : t('settings.ai.apiKeyPlaceholder') })}
+          <InputPicker className="vd-model-picker" label={t('settings.ai.model')} value={ai.model} editable={false}
+            options={[{ value: '', label: t('settings.ai.selectModel') }, ...Array.from(new Set([...(ai.model ? [ai.model] : []), ...models])).map(value => ({ value, label: value }))]}
+            onChange={value => changeAi({ model: value })} error={aiError.model} disabled={!ai.enabled || aiBusy}
+            action={{ label: t('ui.settings.loadModels'), icon: 'refresh', showLabel: true, busy: aiLoading, disabled: !loadAiModels, onClick: () => void fetchModels() }} />
+        </fieldset><div className="vd-setting-actions"><SettingsSaveButton disabled={aiBusy || !saveAiSettings}>{aiSaving ? t('common.saving') : t('ui.settings.saveGroup', { group: t('ui.settings.ai') })}</SettingsSaveButton></div></SettingsForm></SettingGroup>
         <SettingGroup title={t('ui.settings.rpc')} disclosure><SettingsForm onSubmit={() => void saveGroup('rpc', { aria2: { rpcToken: draft.aria2.rpcToken.trim() } })} onInvalid={invalidForm}><div className="vd-setting-fields">{ariaField('rpcPort', 'rpc', t('settings.aria2.rpcPort'), { min: 1024, max: 65535 })}<label><span>{t('settings.aria2.rpcTokenOptional')}</span><span className="vd-secret-control"><input aria-label={t('settings.aria2.rpcToken')} type={showRpcToken ? 'text' : 'password'} autoComplete="new-password" value={draft.aria2.rpcToken} onChange={event => edit('rpc', { aria2: { rpcToken: event.target.value } })} /><Tooltip content={showRpcToken ? t('settings.aria2.hideToken') : t('settings.aria2.showToken')}><button type="button" aria-label={showRpcToken ? t('settings.aria2.hideToken') : t('settings.aria2.showToken')} onClick={() => setShowRpcToken(value => !value)}><Eye visible={showRpcToken} /></button></Tooltip></span></label></div>{actions('rpc')}</SettingsForm></SettingGroup>
-        <SettingGroup title={t('ui.settings.diagnostics')} disclosure><SettingsForm onSubmit={() => void saveGroup('logging')}><label className="vd-setting-toggle"><input type="checkbox" checked={draft.aria2.debugLogging} onChange={event => edit('logging', { aria2: { debugLogging: event.target.checked } })} />{t('settings.debugLogging')}</label><p className="vd-setting-hint">{t('settings.debugLogging.description')}</p>{actions('logging')}</SettingsForm></SettingGroup>
+        <SettingGroup title={t('ui.settings.diagnostics')} disclosure><SettingsForm onSubmit={() => void saveGroup('logging')}><label className="vd-setting-toggle"><input type="checkbox" aria-label={t('settings.debugLogging')} aria-describedby={loggingHintId} checked={draft.aria2.debugLogging} onChange={event => edit('logging', { aria2: { debugLogging: event.target.checked } })} /><span>{t('settings.debugLogging')}<small id={loggingHintId}>{t('settings.debugLogging.description')}</small></span></label>{actions('logging')}</SettingsForm></SettingGroup>
       </div>
     </div>
   </section>;

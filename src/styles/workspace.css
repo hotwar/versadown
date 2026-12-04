@@ -27,7 +27,7 @@ body:has(.v009-workspace), #root:has(.v009-workspace) { min-width: 960px; min-he
 .workspace-header h1 { position: relative; margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 22px; line-height: 1.25; font-weight: 600; letter-spacing: -.025em; pointer-events: none; }
 .workspace-top-actions { position: relative; display: flex; align-items: center; gap: 10px; flex: none; }
 .workspace-top-actions .open-search { width: 34px; height: 36px; min-height: 36px; padding: 0; display: grid; place-items: center; }
-.workspace-top-actions .open-new { width: 112px; height: 36px; min-height: 36px; padding: 0 14px; }
+.workspace-top-actions .open-new { width: auto; min-width: 112px; height: 36px; min-height: 36px; padding: 0 14px; }
 .v009-workspace .window-controls { position: absolute; top: 0; right: 0; margin: 0; display: flex; height: 32px; align-items: flex-start; }
 .v009-workspace .window-controls button { width: 36px; height: 32px; flex: 0 0 36px; min-height: 0; display: grid; place-items: center; border: 0; padding: 0; border-radius: 0; background: transparent; color: var(--vd-muted); }
 .v009-workspace .window-controls svg { width: 14px; height: 14px; }
