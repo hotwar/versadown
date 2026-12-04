@@ -18,6 +18,7 @@ interface DownloadQueueProps {
   privacyEnabled: boolean;
   selectedTaskId: string | null;
   selectedTaskIds?: readonly string[];
+  hideSelectAll?: boolean;
   onSelect(id: string): void;
   onSelectionChange?(ids: readonly string[]): void;
   onCommand(id: string, command: TaskCommand): void;
@@ -569,7 +570,17 @@ function QueueTreeRows({ nodes, depth, expanded, onToggle, onCommand, onFileSele
   })}</>;
 }
 
-export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, selectedTaskId, selectedTaskIds: controlledSelectedTaskIds, onSelect, onSelectionChange, onCommand, onBatchCommand, onReorder, onFileSelection, onFileCancel, manualProxyAvailable = false }: DownloadQueueProps) {
+export function QueueSelectAll({ tasks, selectedTaskIds, onSelectionChange }: Pick<DownloadQueueProps, 'tasks'> & { selectedTaskIds: readonly string[]; onSelectionChange(ids: string[]): void }) {
+  const { t } = useTranslation();
+  const selected = new Set(selectedTaskIds);
+  const all = tasks.length > 0 && tasks.every(task => selected.has(task.id));
+  const partial = !all && tasks.some(task => selected.has(task.id));
+  return <input type="checkbox" aria-label={t('ui.workspace.selectAll')} checked={all} disabled={!tasks.length}
+    ref={element => { if (element) element.indeterminate = partial; }}
+    onChange={event => onSelectionChange(event.target.checked ? tasks.map(task => task.id) : [])} />;
+}
+
+export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, selectedTaskId, selectedTaskIds: controlledSelectedTaskIds, hideSelectAll = false, onSelect, onSelectionChange, onCommand, onBatchCommand, onReorder, onFileSelection, onFileCancel, manualProxyAvailable = false }: DownloadQueueProps) {
   const { t: translate } = useTranslation();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [localSelectedTaskIds, setLocalSelectedTaskIds] = useState<string[]>(() => selectedTaskId ? [selectedTaskId] : []);
@@ -805,7 +816,7 @@ export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, s
   return (
     <section className="download-queue queue-table" role="table" aria-label={translate('download.queue')} onPointerMove={updateTaskDrop} onPointerUp={finishTaskDrop} onPointerCancel={cancelTaskDrag} onContextMenu={(event) => { if (event.target === event.currentTarget) event.preventDefault(); }}>
       <div className="queue-heading" role="row">
-        <span role="columnheader"><input type="checkbox" aria-label={translate('ui.workspace.selectAll')} checked={tasks.length > 0 && tasks.every(task => selectedTaskIds.includes(task.id))} ref={element => { if (element) element.indeterminate = tasks.some(task => selectedTaskIds.includes(task.id)) && !tasks.every(task => selectedTaskIds.includes(task.id)); }} onChange={event => updateSelectedTaskIds(event.target.checked ? tasks.map(task => task.id) : [])} /></span>
+        <span role="columnheader">{!hideSelectAll && <QueueSelectAll tasks={tasks} selectedTaskIds={selectedTaskIds} onSelectionChange={updateSelectedTaskIds} />}</span>
         <span role="columnheader" />
         {([['name', 'download.sort.name'], ['source', 'ui.workspace.source'], ['state', 'ui.workspace.state'], ['progress', 'download.column.progress'], ['downloaded', 'ui.workspace.downloaded'], ['size', 'ui.workspace.total'], ['speed', 'ui.workspace.speed']] as const).map(([field, label]) => <span key={field} role="columnheader" aria-sort={sortMode?.startsWith(field + '-') ? sortMode.endsWith('asc') ? 'ascending' : 'descending' : 'none'}><button type="button" onClick={() => onColumnSort?.(field)}>{translate(label)}{sortMode?.startsWith(field + '-') && <small aria-hidden="true">{sortMode.endsWith('asc') ? '↑' : '↓'}</small>}</button></span>)}
         <span role="columnheader" className="queue-actions-heading">{translate('ui.workspace.actions')}</span>

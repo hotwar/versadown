@@ -2733,8 +2733,37 @@ it('reports a failed privacy hide in the fixed slot while preserving the actual 
   expect(state.lockPrivacy).toHaveBeenCalledTimes(1);
   const feedback = await screen.findByRole('alert');
   expect(feedback).toHaveTextContent('Privacy session could not be hidden');
-  expect(feedback.closest('.workspace-feedback')).not.toBeNull();
+  expect(feedback.closest('header.workspace-header .workspace-feedback')).not.toBeNull();
   expect(screen.getByTitle(privateTask.name)).toBeVisible();
   expect(hide).toHaveAttribute('aria-pressed', 'true');
   expect(screen.queryByRole('button', { name: '显示隐私任务' })).not.toBeInTheDocument();
+});
+
+it('keeps settings feedback in its original category and expands the full explanation', async () => {
+  const user = userEvent.setup();
+  const reason = '测试网络配置保存失败。'.repeat(8);
+  state.updateSettings.mockRejectedValueOnce(new Error(reason));
+  render(<App />);
+  await user.click(screen.getByRole('button', { name: '设置', exact: true }));
+  await user.click(screen.getByRole('button', { name: '网络', exact: true }));
+  await user.click(screen.getByRole('button', { name: '保存带宽限制' }));
+  const header = screen.getByRole('heading', { level: 1, name: '设置' }).closest('header')!;
+  expect(await within(header).findByRole('alert')).toHaveTextContent(reason);
+
+  await user.click(screen.getByRole('button', { name: '通用', exact: true }));
+  expect(within(header).queryByRole('alert')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '网络', exact: true }));
+  await user.click(within(header).getByRole('button', { name: '查看详情' }));
+  expect(screen.getByRole('dialog', { name: '详细信息' })).toHaveTextContent(reason);
+});
+
+it('keeps download tabs available while rows are checked and clears selection on tab change', async () => {
+  const user = userEvent.setup();
+  state.list.mockResolvedValue([oldTask]);
+  render(<App />);
+  await user.click(await screen.findByRole('checkbox', { name: `选择${oldTask.name}` }));
+  expect(screen.getByRole('group', { name: '已选 1 项' }).closest('.queue-selection')).not.toBeNull();
+  await user.click(screen.getByRole('tab', { name: /已完成/ }));
+  expect(screen.getByRole('tab', { name: /已完成/ })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.queryByRole('group', { name: '已选 1 项' })).not.toBeInTheDocument();
 });

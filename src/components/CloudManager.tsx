@@ -11,7 +11,7 @@ import { failedShareItemIds, normalizeShareCancelOutcome } from '../lib/cloudSha
 import { cloudProviderLabel } from '../i18n/cloudProviderLabel';
 import { shareFailureMessage } from '../i18n/shareFailureMessage';
 import { MegaLoginForm } from './MegaLoginForm';
-import { Dialog, Icon, StatusRegion, useDialogFocus } from '../ui';
+import { Dialog, Icon, PageFeedback, StatusRegion, useDialogFocus } from '../ui';
 import type { ProviderCapabilities } from '../lib/cloudTypes';
 
 export type { CloudAccount, CloudAuthorization, CloudAuthorizationCapabilities, CloudCredentials, CloudDirectory, CloudDirectoryDownloadOutcome, CloudFile, CloudProvider } from '../lib/cloudTypes';
@@ -67,6 +67,7 @@ export interface CloudManagerProps {
   restoreOnMount?: boolean;
   showSessionActions?: boolean;
   workspaceVisible?: boolean;
+  feedbackHost?: HTMLElement | null;
   privacyDownloadEnabled?: boolean;
   authorizationCardDrag?: {
     dragging: boolean;
@@ -674,7 +675,7 @@ function CloudDestinationPicker({ action, provider, descriptor, client, excluded
   </div>, document.body);
 }
 
-export function CloudManager({ provider, descriptor, client = unavailableClient, initialAccount = null, recoveryAuthorization, onDownloadTask, authorizationOnly = false, restoreOnMount = true, showSessionActions = true, workspaceVisible = true, privacyDownloadEnabled = false, authorizationCardDrag, onAccountAuthorized, onAccountLoggedOut }: CloudManagerProps) {
+export function CloudManager({ provider, descriptor, client = unavailableClient, initialAccount = null, recoveryAuthorization, onDownloadTask, authorizationOnly = false, restoreOnMount = true, showSessionActions = true, workspaceVisible = true, feedbackHost, privacyDownloadEnabled = false, authorizationCardDrag, onAccountAuthorized, onAccountLoggedOut }: CloudManagerProps) {
   const { t } = useTranslation();
   const label = cloudProviderLabel(provider, t);
   const rootId = descriptor.rootDirectoryId;
@@ -1815,17 +1816,22 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
   }
 
   function operationStatus(inDialog = false) {
-    if (!workspaceVisible) return <div className="vd-cloud-feedback-line"/>;
+    const isDialog = authorizationOnly || inDialog;
+    if (!workspaceVisible) return null;
     const notice = operation ?? uploadResult;
     const directoryError = directoryState === 'error' || directoryState === 'expired';
     const preparingUpload = notice?.message === t('cloud.operation.working', { name: t('cloud.action.upload') });
     const message = (editor || shareItems) && !inDialog ? undefined : uploadControlError ?? (directoryError ? displayedAuthorizationStatus : notice?.message ? preparingUpload ? t('cloud.upload.preparing') : notice.message : directoryState === 'loading' ? t('cloud.loadingFiles') : undefined);
     const kind = uploadControlError || directoryError || notice?.kind === 'error' ? 'error' : notice?.kind === 'cancelled' ? 'info' : notice?.kind ?? 'working';
-    return <div className="vd-cloud-feedback-line"><StatusRegion scope={authorizationOnly || inDialog ? 'dialog' : 'page'} message={message} kind={kind}
-      details={uploadResult && uploadResult.message !== message ? [message, uploadResult.message].filter(Boolean).join('\n') : undefined}
-      action={directoryState === 'error' && !pendingAuthorizationName ? { label: t('common.retryAction'), onClick: refreshDirectory, disabled: operationBusy } : undefined}
-      onDismiss={message && kind !== 'working' && !directoryError && !pendingAuthorizationName ? () => { setOperation(null); setUploadResult(null); setUploadControlError(null); } : undefined}/>
-      {kind === 'error' && authorizationContinuationButton()}</div>;
+    const props = {
+      message, kind,
+      details: uploadResult && uploadResult.message !== message ? [message, uploadResult.message].filter(Boolean).join('\n') : undefined,
+      action: directoryState === 'error' && !pendingAuthorizationName ? { label: t('common.retryAction'), onClick: refreshDirectory, disabled: operationBusy } : undefined,
+      onDismiss: message && kind !== 'working' && !directoryError && !pendingAuthorizationName ? () => { setOperation(null); setUploadResult(null); setUploadControlError(null); } : undefined,
+      children: kind === 'error' ? authorizationContinuationButton() : undefined,
+    } as const;
+    if (!isDialog && feedbackHost !== undefined) return <PageFeedback host={feedbackHost} {...props}/>;
+    return <div className="vd-cloud-feedback-line"><StatusRegion scope={isDialog ? 'dialog' : 'page'} {...props}/></div>;
   }
 
   function uploadActivity() {
@@ -1843,7 +1849,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
 
   if (authorizationOnly && activeAccount) return accountManagementView();
   if (authorizationOnly || !activeAccount) return authorizationView();
-  if (directoryState === 'expired' && !showSessionActions) return <section className="cloud-manager" aria-label={t('cloud.fileManager', { name: label })}><header className="cloud-heading"><h2>{t('cloud.providerDrive', { name: label })}</h2></header>{operationStatus()}<div className="cloud-state cloud-error" role="alert"><span>{t('cloud.credentialsExpired')}.</span>{authorizationContinuationButton()}</div></section>;
+  if (directoryState === 'expired' && !showSessionActions) return <section className="cloud-manager" aria-label={t('cloud.fileManager', { name: label })}>{operationStatus()}{feedbackHost === undefined && <p className="cloud-state cloud-error">{t('cloud.credentialsExpired')}</p>}</section>;
   if (directoryState === 'expired') return authorizationView(true);
 
   const parent = breadcrumbs.at(-2);

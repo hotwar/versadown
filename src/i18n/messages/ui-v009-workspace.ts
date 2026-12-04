@@ -31,6 +31,8 @@ export const workspaceEn = {
   'ui.workspace.state': 'Status',
   'ui.workspace.speed': 'Speed',
   'ui.workspace.selectAll': 'Select all visible tasks',
+  'ui.workspace.selectAllLabel': 'Select all',
+  'ui.workspace.selectionActions': 'Task selection and actions',
   'ui.workspace.selectTask': 'Select {name}',
 } as const;
 export const workspaceZhCN: Record<keyof typeof workspaceEn, string> = {
@@ -66,5 +68,7 @@ export const workspaceZhCN: Record<keyof typeof workspaceEn, string> = {
   'ui.workspace.state': '状态',
   'ui.workspace.speed': '速度',
   'ui.workspace.selectAll': '选择当前筛选的全部任务',
+  'ui.workspace.selectAllLabel': '全选',
+  'ui.workspace.selectionActions': '任务选择和操作',
   'ui.workspace.selectTask': '选择{name}',
 };

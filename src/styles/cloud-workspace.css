@@ -26,12 +26,12 @@
 .cloud-file-workspace:not([hidden]) { display: flex; min-height: 0; height: 100%; flex: 1; }
 .cloud-file-workspace[hidden] { display: none; }
 .cloud-file-manager { display: flex; flex: 1; flex-direction: column; gap: 0; width: 100%; min-width: 0; min-height: 0; margin: 0; padding: 0 0 16px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-.vd-cloud-drive-tabs { display: flex; flex: none; align-items: stretch; gap: 20px; min-height: 42px; border-bottom: 1px solid var(--vd-line); }
-.vd-cloud-drive-tabs > button { min-height: 42px; padding: 10px 0; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--vd-muted); font-size: 12px; }
+.vd-cloud-drive-tabs { display: flex; flex: none; align-items: stretch; gap: 18px; height: 38px; border-bottom: 1px solid var(--vd-line); }
+.vd-cloud-drive-tabs > button { padding: 8px 0; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--vd-muted); font-size: 12px; }
 .vd-cloud-drive-tabs > button[aria-pressed="true"] { border-bottom-color: var(--vd-accent); color: var(--vd-accent); font-weight: 550; }
 .vd-cloud-feedback-line { display: flex; flex: none; align-items: center; gap: 8px; height: 36px; min-height: 36px; min-width: 0; }
 .vd-cloud-feedback-line > .vd-status-region { flex: 1; margin: 0; min-width: 0; }
-.vd-cloud-feedback-line > .cloud-authorization-continuation { flex: none; min-height: 28px; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.vd-cloud-feedback-line .cloud-authorization-continuation { flex: none; min-height: 28px; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .cloud-filebar { display: flex; flex: none; align-items: center; gap: 7px; min-height: 49px; margin: 0; padding: 7px 0; border: 0; border-bottom: 1px solid var(--vd-line); background: transparent; }
 .cloud-pathbar { min-width: 0; flex: 1; }
 .cloud-breadcrumbs { display: flex; align-items: center; min-width: 0; gap: 6px; overflow: hidden; padding: 0; font-size: 12px; }

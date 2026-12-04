@@ -6,13 +6,13 @@ import { effectiveDownloadDirectory } from '../lib/downloadDirectory';
 import { getThemeMode, setThemeMode, subscribeTheme, themeOptions, ThemeMode } from '../lib/theme';
 import { localeMetadata, useTranslation } from '../i18n';
 import { AgentAccessSettings } from './AgentAccessSettings';
-import { SelectField, PathField, InputPicker, RadioOption, StatusRegion, Tooltip, useFeedback } from '../ui';
+import { SelectField, PathField, InputPicker, PageFeedback, RadioOption, Tooltip, useFeedback } from '../ui';
 import { SettingGroup, SettingsForm, SettingsField, SettingsSaveButton } from './settings/SettingGroup';
 import { useSettingsDraft, type SaveSettings, type SettingsGroupId, type SettingsPatch } from './settings/useSettingsDraft';
 
 export type SettingsCategory = 'general' | 'transfer' | 'network' | 'advanced';
 export const settingsCategories: readonly SettingsCategory[] = ['general', 'transfer', 'network', 'advanced'];
-type Notice = { kind: 'success' | 'error' | 'working' | 'info'; message: string };
+type Notice = { kind: 'success' | 'error' | 'working' | 'info'; message: string; details?: string };
 interface SettingsPanelProps {
   initial: AppSettings;
   onChange: SaveSettings;
@@ -24,6 +24,7 @@ interface SettingsPanelProps {
   saveAiSettings?(settings: AiSettingsInput): Promise<AiSettings>;
   loadAiModels?(settings: AiSettingsInput): Promise<string[]>;
   onNotice?(notice: Notice): void;
+  feedbackHost?: HTMLElement | null;
   configurePrivacyDownload?(enabled: boolean, currentPassword?: string, newPassword?: string): Promise<AppSettings>;
   configureAgentAccess?(settings: AgentConfiguration): Promise<AppSettings>;
 }
@@ -35,12 +36,13 @@ function Eye({ visible }: { visible: boolean }) {
   return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12s3-7 9-7 9 7 9 7-3 7-9 7-9-7-9-7Z" /><circle cx="12" cy="12" r="3" />{visible && <path d="m3 3 18 18" />}</svg>;
 }
 
-export function SettingsPanel({ initial, onChange, category, onCategoryChange, hideNavigation, browseDirectory, browseVideoCookieFile, saveAiSettings, loadAiModels, onNotice, configurePrivacyDownload, configureAgentAccess }: SettingsPanelProps) {
+export function SettingsPanel({ initial, onChange, category, onCategoryChange, hideNavigation, browseDirectory, browseVideoCookieFile, saveAiSettings, loadAiModels, onNotice, feedbackHost, configurePrivacyDownload, configureAgentAccess }: SettingsPanelProps) {
   const { t, localePreference, setLocalePreference } = useTranslation();
   const { draft, edit, save, saving, isDirty } = useSettingsDraft(initial, onChange);
   const [localCategory, setLocalCategory] = useState<SettingsCategory>('general');
   const active = category ?? localCategory;
-  const { feedback: notice, publish: publishLocal, clear: clearNotice } = useFeedback();
+  const general = useFeedback(), transfer = useFeedback(), network = useFeedback(), advanced = useFeedback();
+  const { feedback: notice, publish: publishLocal, clear: clearNotice } = { general, transfer, network, advanced }[active];
   const themeMode = useSyncExternalStore(subscribeTheme, getThemeMode, getThemeMode);
   const previousManualTheme = useRef<ThemeMode>(themeMode === 'auto' ? 'silver' : themeMode);
   const [showRpcToken, setShowRpcToken] = useState(false);
@@ -75,9 +77,9 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
     setPasswordConfigured(initial.privacyPasswordConfigured ?? false);
   }, [initial]);
 
-  function publish(message: string, kind: Notice['kind'] = 'info') {
-    const value = { message, kind };
-    if (onNotice) onNotice(value); else publishLocal(message, kind);
+  function publish(message: string, kind: Notice['kind'] = 'info', details?: string) {
+    if (onNotice) onNotice(details ? { message, kind, details } : { message, kind });
+    else publishLocal(message, kind, { details, replace: kind === 'working' });
   }
   function title(group: SettingsGroupId) {
     const names = { directory: 'location', desktop: 'desktop', integration: 'integration', cleanup: 'cloud', concurrency: 'concurrency', bt: 'bt', bandwidth: 'bandwidth', proxy: 'proxy', cookie: 'video', rpc: 'rpc', logging: 'diagnostics' } as const;
@@ -92,12 +94,17 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
   function actions(group: SettingsGroupId) {
     return <div className="vd-setting-actions"><SettingsSaveButton disabled={saving !== null}>{saving === group ? t('common.saving') : t('ui.settings.saveGroup', { group: title(group) })}</SettingsSaveButton>{isDirty(group) && <span className="vd-setting-draft-status">{t('ui.settings.unsaved')}</span>}</div>;
   }
-  const invalidForm = () => publish(t('ui.settings.checkFields'), 'error');
+  const invalidForm = (details?: readonly string[]) => publish(t('ui.settings.checkFields'), 'error', details?.join('\n'));
   const field = (label: string, value: string | number, change: (value: string) => void, props: Record<string, unknown> = {}) => <SettingsField label={label} value={value} onChange={event => change(event.target.value)} {...props} />;
   const ariaField = (key: keyof Aria2Settings, group: SettingsGroupId, label: string, props: Record<string, unknown>) => field(label, draft.aria2[key] as number, value => edit(group, { aria2: { [key]: Number(value) } }), { type: 'number', required: true, ...props });
   async function commitDirectory(value: string) {
     setDirectoryError(undefined);
-    if (!value.trim()) { setDirectoryError(t('ui.settings.requiredField')); invalidForm(); return; }
+    if (!value.trim()) {
+      const message = t('ui.settings.requiredField');
+      setDirectoryError(message);
+      invalidForm([`${t('settings.directory.label')}: ${message}`]);
+      return;
+    }
     await saveGroup('directory', { downloadDirectory: value.trim() });
   }
   async function chooseDirectory() {
@@ -145,7 +152,7 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
     if (!saveAiSettings || aiBusy) return;
     const errors = ai.enabled ? { key: !aiKey.trim() && !ai.apiKeyConfigured ? t('ui.settings.aiKeyRequired') : undefined, model: !ai.model.trim() ? t('ui.settings.aiModelRequired') : undefined } : {};
     setAiError(errors);
-    if (errors.key || errors.model) { invalidForm(); return; }
+    if (errors.key || errors.model) { invalidForm([errors.key, errors.model].filter(message => message !== undefined)); return; }
     setAiSaving(true);
     try { const saved = await saveAiSettings(aiInput()); aiDirty.current = false; setAi(saved); setAiKey(''); publish(t('settings.ai.saved'), 'success'); }
     catch (error) { publish(t('settings.ai.saveFailed', { detail: reasonText(error) }), 'error'); }
@@ -161,9 +168,14 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
   }
   async function savePrivacy() {
     setPrivacyError(null);
-    if (!passwordConfigured && !newPassword) { setPrivacyError(t('settings.privacy.passwordMissing')); return; }
-    if (newPassword !== confirmPassword) { setPrivacyError(t('settings.privacy.passwordMismatch')); return; }
-    if (passwordConfigured && !currentPassword) { setPrivacyError(t('settings.privacy.currentPasswordMissing')); return; }
+    const validation = !passwordConfigured && !newPassword ? t('settings.privacy.passwordMissing')
+      : newPassword !== confirmPassword ? t('settings.privacy.passwordMismatch')
+      : passwordConfigured && !currentPassword ? t('settings.privacy.currentPasswordMissing') : null;
+    if (validation) {
+      if (feedbackHost !== undefined) publish(validation, 'error');
+      else setPrivacyError(validation);
+      return;
+    }
     setPrivacyBusy(true);
     try {
       const saved = await configurePrivacyDownload?.(privacyEnabled, passwordConfigured ? currentPassword : undefined, newPassword || undefined);
@@ -173,9 +185,9 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
     finally { setPrivacyBusy(false); }
   }
 
-  return <section className="settings-panel vd-settings" aria-label={t('settings.title')}>
+  return <section className="settings-panel vd-settings" aria-label={t('settings.title')} data-feedback-hosted={feedbackHost !== undefined || undefined}>
     {!hideNavigation && <div className="settings-tabs" role="tablist" aria-label={t('settings.categories')}>{settingsCategories.map(key => <button key={key} role="tab" aria-selected={active === key} onClick={() => { setLocalCategory(key); onCategoryChange?.(key); }}>{t(`ui.settings.${key}`)}</button>)}</div>}
-    {!onNotice && <StatusRegion message={notice?.message} kind={notice?.kind} onDismiss={() => clearNotice()} />}
+    {!onNotice && <PageFeedback key={active} host={feedbackHost} message={notice?.message} details={notice?.details} kind={notice?.kind} onDismiss={() => clearNotice()} />}
     <div className="settings-content vd-settings-content">
       <h2>{t(`ui.settings.${active}`)}</h2>
       <div hidden={active !== 'general'}>

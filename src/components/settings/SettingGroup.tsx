@@ -29,7 +29,7 @@ export function SettingsField({ label, error, hint, adornment, ...props }: Input
 }
 
 /** Validate once on submit and place errors directly beneath their own fields. */
-export function SettingsForm({ children, onSubmit, onInvalid, className }: { children: ReactNode; onSubmit(): void; onInvalid?(): void; className?: string }) {
+export function SettingsForm({ children, onSubmit, onInvalid, className }: { children: ReactNode; onSubmit(): void; onInvalid?(details: readonly string[]): void; className?: string }) {
   const { t } = useTranslation();
   const [errors, setErrors] = useState<Record<string, string>>({});
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -44,7 +44,14 @@ export function SettingsForm({ children, onSubmit, onInvalid, className }: { chi
         : t('ui.settings.invalidField');
     });
     setErrors(next);
-    if (invalid.length) { invalid[0].focus(); onInvalid?.(); return; }
+    if (invalid.length) {
+      invalid[0].focus();
+      onInvalid?.(invalid.map(control => {
+        const label = control.getAttribute('aria-label') || control.labels?.[0]?.textContent;
+        return label ? `${label}: ${next[control.id]}` : next[control.id];
+      }));
+      return;
+    }
     onSubmit();
   }
   return <ValidationContext.Provider value={errors}><form className={className} noValidate onSubmit={submit} onChange={event => {

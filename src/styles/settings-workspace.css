@@ -49,6 +49,7 @@
 .vd-settings .vd-settings-path { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:5px 0; }
 .vd-settings .vd-settings-path > input { flex:1 1 210px; }
 .vd-settings .vd-field-error { color:var(--vd-danger); font-size:12px; margin:6px 0; overflow-wrap:anywhere; }
+.vd-settings[data-feedback-hosted] :is(.vd-field-error, .vd-input-picker .vd-field-hint[role="alert"]) { display: none; }
 .vd-settings [aria-invalid=true] { border-color:var(--vd-danger) !important; }
 .vd-settings .vd-theme-swatches { display:flex; gap:3px; flex-wrap:wrap; }
 .vd-settings .vd-theme-swatches button { position:relative; display:grid; place-items:center; width:28px; height:30px; min-width:28px; padding:0; border:1px solid transparent; border-radius:7px; background:transparent; color:var(--vd-text); box-shadow:none; }

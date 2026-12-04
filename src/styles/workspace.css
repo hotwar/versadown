@@ -46,9 +46,9 @@ body:has(.native-windows-frame) { clip-path: none; }
 .workspace-content { flex: 1; min-width: 0; min-height: 0; isolation: isolate; overflow: hidden; }
 .workspace-content > .view-panel { height: 100%; min-height: 0; overflow: auto; padding: 0 26px; }
 .workspace-content > .downloads-view { display: flex; flex-direction: column; padding: 0 26px; height: 100%; min-height: 0; gap: 0; }
-.v009-workspace .download-tabs { display: flex; align-items: center; gap: 14px; height: 46px; min-height: 46px; flex: 0 0 46px; padding: 0; margin: 0; border: 0; border-bottom: 1px solid var(--vd-line); background: transparent; box-shadow: none; }
-.v009-workspace .download-tab-list { display: flex; gap: 19px; padding: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; }
-.v009-workspace .download-tab-list button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; min-height: 44px; padding: 12px 0 11px; background: transparent; color: var(--vd-muted); font-size: 13px; font-weight: 400; box-shadow: none; white-space: nowrap; }
+.v009-workspace .download-tabs { display: flex; align-items: center; gap: 14px; height: 38px; min-height: 38px; flex: 0 0 38px; padding: 0; margin: 0; border: 0; border-bottom: 1px solid var(--vd-line); background: transparent; box-shadow: none; }
+.v009-workspace .download-tab-list { display: flex; align-self: stretch; gap: 19px; padding: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; }
+.v009-workspace .download-tab-list button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; min-height: 0; height: 100%; padding: 8px 0; background: transparent; color: var(--vd-muted); font-size: 13px; font-weight: 400; box-shadow: none; white-space: nowrap; }
 .v009-workspace .download-tab-list button[aria-selected=true] { color: var(--vd-accent); border-bottom-color: var(--vd-accent); font-weight: 550; }
 .download-tab-list b { font-size: 11px; font-weight: 400; margin-left: 2px; }
 .v009-workspace .speed-summary { margin-left: auto; font-size: 11px; color: var(--vd-muted); white-space: nowrap; }
@@ -56,12 +56,23 @@ body:has(.native-windows-frame) { clip-path: none; }
 .task-privacy-actions { display: flex; gap: 6px; margin-left: 0; }
 .v009-workspace .task-privacy-lock { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid var(--vd-glass-edge); border-radius: 8px; background: var(--vd-glass-fill); box-shadow: var(--vd-glass-shadow); color: var(--vd-muted); }
 .task-privacy-lock[aria-pressed=true] { color: var(--vd-accent); border-color: var(--vd-accent); }
-.v009-workspace .queue-area { padding: 5px 0 0; flex: 1; min-height: 0; overflow: auto; border: 0; margin: 0; background: transparent; }
-.queue-batch-actions { display: flex; gap: 12px; align-items: center; white-space: nowrap; font-size: 12px; }
-.queue-batch-actions button, .replay-guide { background: transparent; border: 0; padding: 3px 0; color: var(--vd-accent); }
-.queue-batch-actions button:hover, .replay-guide:hover { text-decoration: underline; }
-.workspace-feedback { flex: none; margin: 0 26px; }
-.workspace-feedback > .vd-status-region { margin: 0; }
+.v009-workspace .queue-area { padding: 0; flex: 1; min-height: 0; overflow: auto; border: 0; margin: 0; background: transparent; }
+.queue-selection { display: flex; flex: 0 0 38px; min-height: 38px; align-items: center; gap: 12px; border-bottom: 1px solid var(--vd-line); }
+.queue-select-all { display: flex; flex: none; align-items: center; gap: 7px; font-size: 12px; white-space: nowrap; }
+.queue-select-all input { width: 15px; height: 15px; margin: 0; accent-color: var(--vd-accent); }
+.queue-batch-actions { display: flex; gap: 6px; align-items: center; white-space: nowrap; font-size: 12px; }
+.queue-batch-actions > span { color: var(--vd-accent); margin-inline-end: 3px; }
+.queue-batch-actions > .vd-secondary { min-height: 29px; padding-inline: 8px; }
+.queue-batch-actions > .vd-text-button { margin-inline-start: 4px; }
+.replay-guide { background: transparent; border: 0; padding: 3px 0; color: var(--vd-accent); }
+.replay-guide:hover { text-decoration: underline; }
+.workspace-feedback { position: absolute; inset: auto 26px 4px; height: 20px; min-width: 0; pointer-events: none; }
+.workspace-feedback .vd-status-header { height: 20px; min-height: 20px; line-height: 20px; }
+.workspace-feedback .vd-status-header :is(.vd-text-button, .cloud-authorization-continuation) { height: 20px; min-height: 0; padding-block: 0; line-height: 20px; white-space: nowrap; }
+.workspace-feedback .vd-status-header button { pointer-events: auto; }
+.workspace-feedback .vd-status-header .vd-icon-button { width: 20px; height: 20px; }
+.workspace-feedback .cloud-authorization-continuation { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
+.workspace-header[data-native-window-drag] .workspace-feedback button { app-region: no-drag; }
 .getting-started { position: absolute; z-index: 3; top: calc(100% - 6px); right: 26px; width: 296px; max-width: calc(100% - 24px); padding: 16px; border: 1px solid var(--vd-line); border-radius: 12px; background: var(--vd-paper); color: var(--vd-text); box-shadow: 0 8px 24px rgb(20 35 48 / .14); }
 .getting-started::before { content: ''; position: absolute; top: -5px; right: 50px; width: 8px; height: 8px; background: var(--vd-paper); border-top: 1px solid var(--vd-line); border-left: 1px solid var(--vd-line); transform: rotate(45deg); }
 .guide-eyebrow { display: block; margin-bottom: 6px; font-size: 11px; color: var(--vd-muted); }
@@ -94,11 +105,9 @@ body:has(.native-windows-frame) { clip-path: none; }
 .privacy-visibility-dialog label { display: grid; gap: 8px; }
 .privacy-visibility-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
-.downloads-view > .workspace-feedback { margin: 0; }
 .v009-workspace .workspace-tab-list button::after { display: none; }
 .v009-workspace .download-tab-list b { background: transparent; border: 0; border-radius: 0; min-width: 0; height: auto; padding: 0; font-weight: 400; }
 .workspace-header[data-native-window-drag] .app-header-drag-space { app-region: drag; }
-.v009-workspace .download-tab-list button { height: 46px; }
 .v009-workspace .speed-summary strong { font-size: 11px; }
 
 .workspace-top-actions .open-new { display: inline-flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap; }

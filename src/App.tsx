@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { BatchTaskCommand, displayTaskName, DownloadQueue, taskSourceLabel, type QueueSortField } from './components/DownloadQueue';
+import { BatchTaskCommand, displayTaskName, DownloadQueue, QueueSelectAll, taskSourceLabel, type QueueSortField } from './components/DownloadQueue';
 import { NewDownloadDialog } from './components/NewDownloadDialog';
 import { effectiveDownloadDirectory, settingsWithRememberedDirectory } from './lib/downloadDirectory';
 import { selectedResourceIds, type DraftSubmissionFailure, type DownloadDraftItem } from './components/useDownloadDraftBatch';
@@ -380,10 +380,11 @@ export function App() {
   const [browserShareSignals, setBrowserShareSignals] = useState<BrowserShareSignal[]>([]);
   const browserShareSignalId = useRef(0);
   const pendingBrowserDirectories = useRef(new Map<string, string | undefined>());
-  const downloadFeedback = useFeedback(), settingsFeedback = useFeedback(), aboutFeedback = useFeedback();
-  const activeFeedback = view === 'settings' ? settingsFeedback : view === 'about' ? aboutFeedback : downloadFeedback;
-  const notice = activeFeedback.feedback;
-  const setNotice = (next: { kind: 'success' | 'error' | 'working' | 'info'; message: string } | null) => { if (next) activeFeedback.publish(next.message, next.kind); else activeFeedback.clear(); };
+  const downloadFeedback = useFeedback(), aboutFeedback = useFeedback();
+  const pageNotice = view === 'about' ? aboutFeedback : downloadFeedback;
+  const notice = pageNotice.feedback;
+  const [headerFeedbackHost, setHeaderFeedbackHost] = useState<HTMLDivElement | null>(null);
+  const setNotice = (next: { kind: 'success' | 'error' | 'working' | 'info'; message: string }) => { downloadFeedback.publish(next.message, next.kind); };
   const [settingsCategory, setSettingsCategory] = useState<'general' | 'transfer' | 'network' | 'advanced'>('general');
   const [settingsExpanded, setSettingsExpanded] = useState(false);
   const [guideVisible, setGuideVisible] = useState(() => {
@@ -1768,14 +1769,14 @@ export function App() {
     return failures;
   }
 
-  const workspaceFeedback = (
-        <div className="workspace-feedback">
-          <StatusRegion message={!engineState.available ? engineState.retrying ? t('engine.starting') : t('engine.unavailable') : sessionPersistenceWarning ? t(sessionPersistenceWarning.operationSucceeded ? 'cloud.session.saveFailedAfterSuccess' : 'cloud.session.saveFailed', { name: cloudProviderLabel(sessionPersistenceWarning.provider, t) }) : notice?.message}
-            kind={!engineState.available || sessionPersistenceWarning ? 'error' : notice?.kind}
-            details={!engineState.available ? engineState.error : notice?.kind === 'error' ? notice.message : undefined}
+  const hasGlobalFeedback = !engineState.available || sessionPersistenceWarning !== null;
+  const pageFeedbackHost = hasGlobalFeedback ? null : headerFeedbackHost;
+  const workspaceFeedback = (hasGlobalFeedback || view === 'downloads' || view === 'about') && (
+          <StatusRegion key={hasGlobalFeedback ? 'global' : view} scope="header" message={!engineState.available ? engineState.retrying ? t('engine.starting') : t('engine.unavailable') : sessionPersistenceWarning ? t(sessionPersistenceWarning.operationSucceeded ? 'cloud.session.saveFailedAfterSuccess' : 'cloud.session.saveFailed', { name: cloudProviderLabel(sessionPersistenceWarning.provider, t) }) : notice?.message}
+            kind={!engineState.available ? engineState.retrying ? 'working' : 'error' : sessionPersistenceWarning ? 'error' : notice?.kind}
+            details={!engineState.available ? engineState.error : hasGlobalFeedback ? undefined : notice?.details}
             action={!engineState.available ? { label: t('engine.restart'), disabled: engineState.retrying, onClick: () => { setEngineState(current => ({ ...current, retrying: true })); void retryDownloadEngine().then(setEngineState).catch(error => setEngineState({ available: false, retrying: false, error: String(error) })); } } : undefined}
-            onDismiss={engineState.available ? () => { if (sessionPersistenceWarning) setSessionPersistenceWarning(null); else setNotice(null); } : undefined} />
-        </div>
+            onDismiss={engineState.available ? () => { if (sessionPersistenceWarning) setSessionPersistenceWarning(null); else pageNotice.clear(); } : undefined} />
   );
   const pageTitle = view === 'downloads' ? t('ui.workspace.tasks') : view === 'settings' ? t('navigation.settings') : view === 'about' ? t('navigation.about') : cloudPage === 'management' ? t('cloud.myDrives') : cloudProviderLabel(cloudPage, t);
   const categories = ['general', 'transfer', 'network', 'advanced'] as const;
@@ -1799,6 +1800,7 @@ export function App() {
         <header className="workspace-header" data-native-window-drag={nativeWindowDrag || undefined}>
           <div className="app-header-drag-space" data-tauri-drag-region={nativeWindowDrag ? undefined : true} aria-hidden="true" />
           <h1>{pageTitle}</h1>
+          <div className="workspace-feedback" ref={setHeaderFeedbackHost} data-window-no-drag>{workspaceFeedback}</div>
           <div ref={searchDropTarget} className="workspace-top-actions" data-window-no-drag>
             <button type="button" className="vd-secondary open-search" aria-label={t('ui.workspace.search')} data-tooltip={t('ui.workspace.search') + ' · ⌘/Ctrl+K'} aria-keyshortcuts="Meta+K Control+K" aria-haspopup="dialog" onClick={() => setHeaderPanel('search')}><Icon name="search" /></button>
             <button type="button" className="vd-cta open-new" data-tooltip={t('ui.workspace.new') + ' · ⌘/Ctrl+N'} aria-keyshortcuts="Meta+N Control+N" aria-haspopup="dialog" onClick={() => { setNewDownloadOpen(true); }}><Icon name="plus" size={14} />{t('ui.workspace.new')}</button>
@@ -1811,17 +1813,15 @@ export function App() {
           {guideVisible && !newDownloadOpen && headerPanel !== 'search' && <GettingStarted onDismiss={dismissGuide} />}
         </header>
         <StartupNotice onNotice={message => downloadFeedback.publish(message, 'error')} />
-        {view !== 'downloads' && (view !== 'cloud' || !engineState.available || sessionPersistenceWarning) && workspaceFeedback}
         <div className="workspace-content">
         {view === 'downloads' && <section className="downloads-view">
           <header className="download-tabs">
-            <div hidden={selectedTaskIds.length > 0} className="download-tab-list workspace-tab-list" role="tablist" aria-label={t('download.taskList')}>
+            <div className="download-tab-list workspace-tab-list" role="tablist" aria-label={t('download.taskList')}>
               <button role="tab" aria-selected={downloadTab === 'all'} onClick={() => selectDownloadTab('all')}>{t('download.tabs.all')} <b>{allTasks.length}</b></button>
               <button role="tab" aria-selected={downloadTab === 'active'} onClick={() => selectDownloadTab('active')}>{t('download.tabs.active')} <b>{activeTasks.length}</b></button>
               <button role="tab" aria-selected={downloadTab === 'completed'} onClick={() => selectDownloadTab('completed')}>{t('download.tabs.completed')} <b>{completedTasks.length}</b></button>
               <button role="tab" aria-selected={downloadTab === 'failed'} onClick={() => selectDownloadTab('failed')}>{t('download.tabs.failed')} <b>{failedTasks.length}</b></button>
             </div>
-            {selectedTaskIds.length > 0 && <div className="queue-batch-actions" role="group" aria-label={t('ui.workspace.selected', { count: selectedTaskIds.length })}><span>{t('ui.workspace.selected', { count: selectedTaskIds.length })}</span>{(['pause', 'resume', 'delete'] as const).map(command => <button key={command} onClick={() => void batchTaskCommand(selectedTaskIds, command)}>{t(command === 'pause' ? 'download.action.pause' : command === 'resume' ? 'download.action.start' : 'download.action.delete')}</button>)}<button onClick={() => setSelectedTaskIds([])}>{t('ui.workspace.clearSelection')}</button></div>}
             <div className="speed-summary" aria-label={t('download.currentSpeed')}><strong>{currentSpeed}</strong></div>
             <div className="task-privacy-actions">
               {privacyVisibility.enabled && <button type="button" className="task-privacy-lock" aria-pressed={privacyVisibility.unlocked} aria-label={privacyVisibility.unlocked ? t('ui.workspace.hidePrivate') : t('ui.workspace.showPrivate')} title={privacyVisibility.unlocked ? t('ui.workspace.hidePrivate') : t('ui.workspace.showPrivate')} onClick={() => void togglePrivacyVisibility()}><PrivacyLockIcon unlocked={privacyVisibility.unlocked} /></button>}
@@ -1833,9 +1833,12 @@ export function App() {
               }))} privacyFilter={privacyTaskFilter} onPrivacyFilterChange={setPrivacyTaskFilter} showPrivacyFilter={privacyVisibility.unlocked} />
             </div>
           </header>
-          {workspaceFeedback}
+          <div className="queue-selection" role="group" aria-label={t('ui.workspace.selectionActions')}>
+            <label className="queue-select-all"><QueueSelectAll tasks={visibleTasks} selectedTaskIds={selectedTaskIds} onSelectionChange={setSelectedTaskIds} />{t('ui.workspace.selectAllLabel')}</label>
+            {selectedTaskIds.length > 0 && <div className="queue-batch-actions" role="group" aria-label={t('ui.workspace.selected', { count: selectedTaskIds.length })}><span>{t('ui.workspace.selected', { count: selectedTaskIds.length })}</span>{(['pause', 'resume', 'delete'] as const).map(command => <button type="button" className="vd-secondary" key={command} onClick={() => void batchTaskCommand(selectedTaskIds, command)}>{t(command === 'pause' ? 'download.action.pause' : command === 'resume' ? 'download.action.start' : 'download.action.delete')}</button>)}<button type="button" className="vd-text-button" onClick={() => setSelectedTaskIds([])}>{t('ui.workspace.clearSelection')}</button></div>}
+          </div>
           <section className="queue-area">
-            <DownloadQueue sortMode={taskSorts[downloadTab]} onColumnSort={sortTaskColumn} tasks={visibleTasks} privacyEnabled={settings.privacyDownloadEnabled === true} manualProxyAvailable={hasManualProxy(settings.proxy)} selectedTaskId={selectedTaskId} selectedTaskIds={selectedTaskIds} onSelect={() => {}} onSelectionChange={(ids) => setSelectedTaskIds([...ids])} onCommand={taskCommand} onBatchCommand={batchTaskCommand} onReorder={(orderedTaskIds) => setTaskOrderPreferences((current) => ({
+            <DownloadQueue hideSelectAll sortMode={taskSorts[downloadTab]} onColumnSort={sortTaskColumn} tasks={visibleTasks} privacyEnabled={settings.privacyDownloadEnabled === true} manualProxyAvailable={hasManualProxy(settings.proxy)} selectedTaskId={selectedTaskId} selectedTaskIds={selectedTaskIds} onSelect={() => {}} onSelectionChange={(ids) => setSelectedTaskIds([...ids])} onCommand={taskCommand} onBatchCommand={batchTaskCommand} onReorder={(orderedTaskIds) => setTaskOrderPreferences((current) => ({
               sorts: { ...current.sorts, [downloadTab]: 'manual' },
               orders: {
                 ...current.orders,
@@ -1848,8 +1851,8 @@ export function App() {
             }))} onFileSelection={selectTaskFile} onFileCancel={cancelTaskFile} />
           </section>
         </section>}
-        <section className="view-panel" hidden={view !== 'cloud'}><CloudWorkspace visible={view === 'cloud'} authorizedAccount={authorizedAccount} client={cloudClient} activePage={cloudPage} onPageChange={setCloudPage} onProvidersChange={setAuthorizedCloudProviders} onDownloadTask={acceptCloudDownload} onOpenNetworkSettings={() => { setSettingsCategory('network'); setSettingsExpanded(true); setView('settings'); }} privacyDownloadEnabled={settings.privacyDownloadEnabled ?? false} /></section>
-        <section hidden={view !== 'settings'} className="view-panel settings-view-panel"><SettingsPanel category={settingsCategory} onCategoryChange={setSettingsCategory} hideNavigation initial={settings} onChange={saveSettings} browseDirectory={browseDownloadDirectory} browseVideoCookieFile={browseVideoCookieFile} saveAiSettings={saveAiConfiguration} loadAiModels={listAiModels} onNotice={setNotice} configurePrivacyDownload={savePrivacyConfiguration} configureAgentAccess={saveAgentConfiguration} /></section>
+        <section className="view-panel" hidden={view !== 'cloud'}><CloudWorkspace feedbackHost={view === 'cloud' ? pageFeedbackHost : null} visible={view === 'cloud'} authorizedAccount={authorizedAccount} client={cloudClient} activePage={cloudPage} onPageChange={setCloudPage} onProvidersChange={setAuthorizedCloudProviders} onDownloadTask={acceptCloudDownload} onOpenNetworkSettings={() => { setSettingsCategory('network'); setSettingsExpanded(true); setView('settings'); }} privacyDownloadEnabled={settings.privacyDownloadEnabled ?? false} /></section>
+        <section hidden={view !== 'settings'} className="view-panel settings-view-panel"><SettingsPanel feedbackHost={view === 'settings' ? pageFeedbackHost : null} category={settingsCategory} onCategoryChange={setSettingsCategory} hideNavigation initial={settings} onChange={saveSettings} browseDirectory={browseDownloadDirectory} browseVideoCookieFile={browseVideoCookieFile} saveAiSettings={saveAiConfiguration} loadAiModels={listAiModels} configurePrivacyDownload={savePrivacyConfiguration} configureAgentAccess={saveAgentConfiguration} /></section>
         {view === 'about' && <section className="view-panel about-view-panel" aria-label={t('about.title')}><button type="button" className="replay-guide" onClick={() => { setGuideVisible(true); setView('downloads'); }}>{t('ui.workspace.guideReplay')}</button><AboutPanel hideFeedback icon={resolvedTheme === 'dark' ? darkMintIcon : mintWhiteIcon} update={appUpdate} checkStatus={appUpdateStatus} openUpdateFailed={openUpdateFailed} onCheckUpdate={() => { void checkUpdates(); }} onOpenUpdate={(update) => { void openAppUpdate(update); }} /></section>}
         </div>
 

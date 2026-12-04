@@ -4,7 +4,7 @@ import { accountRecoveryAction, CloudManager, CloudManagerClient, errorMessage }
 import { useTranslation } from '../i18n';
 import { cloudProviderLabel } from '../i18n/cloudProviderLabel';
 import { CloudAuthorizationDialog } from './CloudAuthorizationDialog';
-import { Icon, StatusRegion, useFeedback } from '../ui';
+import { Icon, PageFeedback, useFeedback } from '../ui';
 
 export interface CloudWorkspaceProps {
   client: CloudManagerClient;
@@ -15,6 +15,7 @@ export interface CloudWorkspaceProps {
   onProvidersChange(providers: readonly ProviderDescriptor[]): void;
   onDownloadTask?(task: unknown): void;
   onOpenNetworkSettings?(): void;
+  feedbackHost?: HTMLElement | null;
   privacyDownloadEnabled?: boolean;
 }
 
@@ -68,7 +69,7 @@ function saveProviderCardOrder(order: readonly CloudProvider[]) {
 
 type AccountRecoveryError = { action: 'retry' | 'expired' | 'web'; message: string; network: boolean };
 
-export function CloudWorkspace({ authorizedAccount, visible = true, client, activePage, onPageChange, onProvidersChange, onDownloadTask, onOpenNetworkSettings, privacyDownloadEnabled = false }: CloudWorkspaceProps) {
+export function CloudWorkspace({ authorizedAccount, visible = true, client, activePage, onPageChange, onProvidersChange, onDownloadTask, onOpenNetworkSettings, feedbackHost, privacyDownloadEnabled = false }: CloudWorkspaceProps) {
   const { t } = useTranslation();
   const [accounts, setAccounts] = useState<readonly CloudAccount[]>([]);
   const [catalog, setCatalog] = useState<readonly ProviderDescriptor[]>([]);
@@ -304,7 +305,7 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
 
   return <section className={`cloud-workspace${activePage === 'management' ? '' : ' cloud-workspace--files'}`} aria-label={t('cloud.workspace')}>
     {activePage === 'management' && <section className="cloud-management-panel" aria-label={t('cloud.management')}>
-      <StatusRegion message={statusMessage} kind={statusKind} details={feedback?.details} action={recoveryError ? undefined : feedback?.action} onDismiss={feedback ? () => clear() : undefined}/>
+      <PageFeedback host={visible ? feedbackHost : null} message={statusMessage} kind={statusKind} details={feedback?.details} action={recoveryError ? undefined : feedback?.action} onDismiss={feedback ? () => clear() : undefined}/>
       <div className="vd-cloud-account-title"><h2>{t('ui.cloud.accounts')}</h2></div>
       <div className="vd-cloud-account-table" role="table" aria-label={t('ui.cloud.accountTable')}>
       <div className="vd-cloud-account-row vd-cloud-account-columns" role="row"><span role="columnheader" aria-label={t('ui.cloud.sortAccounts')}/><span role="columnheader">{t('ui.cloud.provider')}</span><span role="columnheader">{t('ui.cloud.account')}</span><span role="columnheader">{t('ui.cloud.authorizationState')}</span><span role="columnheader">{t('ui.cloud.actions')}</span></div>
@@ -354,6 +355,7 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
       client={client}
       initialAccount={account}
       workspaceVisible={visible && accountKey(account) === activeKey}
+      feedbackHost={feedbackHost}
       privacyDownloadEnabled={privacyDownloadEnabled}
       restoreOnMount={false}
       showSessionActions={false}
