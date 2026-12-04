@@ -27,6 +27,11 @@
 .vd-settings .vd-setting-toggle { align-items:flex-start; gap:8px; min-height:36px; width:fit-content; max-width:100%; margin:0; padding:8px 0; }
 .vd-settings .vd-setting-toggle small { display:block; margin-top:2px; color:var(--vd-muted); font-size:12px; line-height:1.5; }
 .vd-settings input[type=checkbox], .vd-settings input[type=radio] { accent-color:var(--vd-accent); width:16px; height:16px; margin:0; flex:none; }
+/* Keep radio painting inside its reserved box across desktop WebViews. */
+.vd-settings input[type=radio] { appearance:none; -webkit-appearance:none; box-sizing:border-box; display:block; flex:0 0 16px; min-width:16px; padding:0; border:1px solid var(--vd-muted); border-radius:50%; background:var(--vd-control-surface); box-shadow:none; }
+.vd-settings input[type=radio]:checked { border-color:var(--vd-accent); background-image:radial-gradient(circle,var(--vd-accent) 0 4px,transparent 4.5px); }
+.vd-settings input[type=radio]:disabled { opacity:.5; }
+@media (forced-colors:active) { .vd-settings input[type=radio] { appearance:auto; -webkit-appearance:auto; background:none; } }
 .vd-settings .vd-setting-toggle input { margin-top:2px; }
 .vd-settings .vd-setting-hint { margin:6px 0 10px; color:var(--vd-muted); font-size:12px; line-height:1.5; }
 .vd-settings .vd-setting-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 10px; margin:7px 0 0; padding:0; border:0; min-width:0; }
@@ -35,9 +40,9 @@
 .vd-settings .vd-setting-fields > label, .vd-settings .vd-setting-field { display:grid; align-content:start; align-self:start; gap:4px; min-width:0; color:var(--vd-text); font-size:13px; }
 .vd-settings .vd-setting-fields > :is(.vd-select-field, .vd-input-picker) { align-self:start; }
 .vd-settings :is(.vd-select-field, .vd-input-picker) > label { margin-bottom:4px; font-weight:400; }
-.vd-settings .vd-setting-inline { display:grid; grid-template-columns:min(112px,34%) 92px max-content; align-items:center; gap:6px 14px; }
+.vd-settings .vd-setting-inline { display:grid; grid-template-columns:max-content 92px max-content; justify-content:start; align-items:center; gap:6px 14px; }
 .vd-settings .vd-setting-inline > .vd-setting-field { display:contents; }
-.vd-settings .vd-setting-inline > .vd-setting-field > label { text-align:end; }
+.vd-settings .vd-setting-inline > .vd-setting-field > label { text-align:start; }
 .vd-settings .vd-setting-inline > .vd-setting-field > .vd-field-error { grid-column:2 / -1; }
 .vd-settings .vd-setting-inline > .vd-setting-actions { grid-column:3; grid-row:1; margin-top:0; }
 .vd-settings .vd-privacy-fields { min-width:0; margin:0; padding:0; border:0; }
@@ -70,21 +75,20 @@
 .vd-settings .agent-access-description { max-width:100%; margin:4px 0; color:var(--vd-muted); font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
 .vd-settings .agent-access-fields { min-width:0; min-inline-size:0; border:0; padding:0; margin:12px 0 0; gap:8px; }
 .vd-settings .agent-access-fields > section { min-width:0; }
-.vd-settings .agent-access-grants { padding-top:12px; border-top:1px solid var(--vd-line); }
+.vd-settings .agent-access-grants { padding:0; border:0; }
 .vd-settings .agent-access-grants h4 { margin:0 0 4px; font-size:13px; font-weight:620; }
 .vd-settings .agent-access-grants dl, .vd-settings .agent-cloud-grants dl { margin:0; }
 .vd-settings .agent-access-grants > dl { margin-top:6px; }
-.vd-settings .agent-access-grant-row { display:grid; grid-template-columns:minmax(100px,1fr) minmax(0,2fr); align-items:start; gap:6px 12px; min-width:0; min-height:34px; margin:0; padding:3px 0; border-bottom:1px solid var(--vd-line); }
+.vd-settings .agent-access-grant-row { display:grid; grid-template-columns:minmax(100px,1fr) minmax(0,2fr); align-items:start; gap:6px 12px; min-width:0; min-height:34px; margin:0; padding:3px 0; border:0; }
 .vd-settings .agent-access-grant-row > dt { min-width:0; padding-top:5px; color:var(--vd-muted); overflow-wrap:anywhere; }
 .vd-settings .agent-access-grant-row > dd { min-width:0; margin:0; }
 .vd-settings .agent-access-grant-value { display:flex; align-items:center; justify-content:flex-start; flex-wrap:wrap; gap:3px 8px; min-width:0; min-height:30px; }
 .vd-settings .agent-access-grant-value > :is(code, span) { min-width:0; max-width:100%; overflow-wrap:anywhere; white-space:normal; }
 .vd-settings .agent-access-grant-value > button { flex:none; min-height:30px; padding:0 3px; }
 .vd-settings .agent-access-actions, .vd-settings .agent-access-save { display:flex; flex-wrap:wrap; justify-content:flex-start; gap:8px 10px; align-items:center; min-width:0; }
-.vd-settings .agent-access-save .agent-access-description { flex:0 1 auto; margin:0; }
 .vd-settings .agent-access-save button { margin:0; }
 .vd-settings .agent-access :is(.vd-primary, .vd-secondary) { max-width:100%; min-height:32px; padding:5px 12px; white-space:normal; overflow-wrap:anywhere; }
-.vd-settings .agent-connect { margin-top:12px; padding-top:12px; border-top:1px solid var(--vd-line); }
+.vd-settings .agent-connect { margin-top:16px; padding:0; border:0; }
 .vd-settings .agent-connect h4 { margin:0 0 4px; font-size:13px; font-weight:620; }
 .vd-settings .agent-connect-program { margin-top:5px; }
 .vd-settings .agent-connect .agent-access-actions { margin-top:8px; }

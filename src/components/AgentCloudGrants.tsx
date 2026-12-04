@@ -22,6 +22,5 @@ export function AgentCloudGrants({ grants, onChange, disabled }: Props) {
         <button type="button" className="vd-text-button" disabled={disabled} onClick={() => onChange(grants.filter((_, position) => position !== index))} aria-label={t('settings.agent.removeCloudGrant', { number: index + 1 })}>{t('settings.agent.revoke')}</button>
       </div>)}
     </AgentGrantRow></dl>
-    <p className="agent-access-description">{t('settings.agent.cloudHint')}</p>
   </section>;
 }

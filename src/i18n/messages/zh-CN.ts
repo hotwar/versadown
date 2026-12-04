@@ -19,7 +19,7 @@ const messages = {
   "agentInteraction.operation.unknown": "处理文件",
 
   "agentConnect.title": "MCP 连接配置",
-  "agentConnect.description": "复制 JSON，粘贴到 AI 客户端的 MCP 配置并在客户端保存。需要 AI 帮忙时，可复制接入提示词。",
+  "agentConnect.description": "复制 JSON 到 AI 客户端的 MCP 配置中。",
   "agentConnect.loading": "正在读取接入信息…",
   "agentConnect.program": "配套 MCP 程序",
   "agentConnect.copyPrompt": "复制 AI 接入提示词",
@@ -70,7 +70,7 @@ const messages = {
   'agent.error.CLOUD_WRITE_REQUIRED': '此分享需要云端转存，请在 VD 中审阅并操作。',
   'settings.agent.title': 'Agent 接入',
   'settings.agent.enabled': '允许本机 Agent 调用',
-  'settings.agent.scope': '允许 CLI 和 MCP 客户端查看、控制全部非隐私任务；隐私任务始终不可访问。',
+  'settings.agent.scope': '仅访问非隐私任务；文件、目录和网盘账号首次使用时按需授权。',
   "settings.agent.description": "同一系统用户下的 CLI 和 MCP 客户端共用此开关。任务需要本地文件或目录时，VD 会请求确认。",
   'settings.agent.directories': '允许的下载目录',
   'settings.agent.directoriesHint': '每行一个已存在的绝对目录，最多 16 个。新建、继续已有下载和读取结果路径均须位于这些目录内。留空时不授予下载目录权限。',

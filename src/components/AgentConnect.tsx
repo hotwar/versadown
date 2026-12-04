@@ -60,7 +60,7 @@ export function AgentConnect({ loadConnectionInfo = getAgentConnectionInfo, onNo
     {loading && <p>{t('agentConnect.loading')}</p>}
     {loadFailed && !onNotice && <p role="alert" className="error">{t('agentConnect.loadFailed')}</p>}
     {info && !info.executableExists && !onNotice && <p role="alert" className="error">{t('agentConnect.missingProgram')}</p>}
-    {info && <p className="agent-access-description agent-connect-program">{t('agentConnect.program')}: <code>{info.executablePath}</code></p>}
+    {info && <p className="agent-access-description agent-connect-program"><code data-tooltip={t('agentConnect.program')}>{info.executablePath}</code></p>}
     <div className="agent-access-actions">
       <button type="button" className="vd-primary" disabled={loading || copying || !info?.executableExists} onClick={() => void copy('json')}>{t('agentConnect.copyJson')}</button>
       <button type="button" className="vd-secondary" disabled={loading || copying || !info?.executableExists} onClick={() => void copy('prompt')}>{t('agentConnect.copyPrompt')}</button>
