@@ -1,5 +1,5 @@
 .queue-table { --queue-columns: 26px 24px minmax(164px,1fr) 100px 78px 80px 68px 68px 68px 98px; width: 100%; min-width: 850px; padding: 0; border: 0; background: transparent; }
-.queue-table :is(.queue-heading,.task-row,.queue-tree-row) { display: grid; grid-template-columns: var(--queue-columns); align-items: center; column-gap: 0; padding: 0; margin: 0; font-size: 11px; font-weight: 400; border: 0; border-bottom: 1px solid var(--vd-list-line); background: transparent; border-radius: 0; min-width: 850px; }
+.queue-table :is(.queue-heading,.task-row,.queue-tree-row) { display: grid; grid-template-columns: var(--queue-columns); grid-template-rows: minmax(0,1fr); grid-template-areas: none; align-items: center; gap: 0; padding: 0; margin: 0; font-size: 11px; font-weight: 400; border: 0; border-bottom: 1px solid var(--vd-list-line); background: transparent; border-radius: 0; min-width: 850px; }
 .queue-table .queue-heading { position: sticky; top: 0; z-index: 3; height: 38px; color: var(--vd-muted); background: var(--vd-paper); }
 .queue-table .queue-heading > span { min-width: 0; padding: 0 7px; }
 .queue-table .queue-heading button { display: inline-flex; align-items: center; gap: 3px; padding: 0; font-size: 11px; font-weight: 400; background: transparent; border: 0; color: inherit; white-space: nowrap; }
@@ -62,7 +62,7 @@
 .queue-table .state-completed .progress-track > i { background: var(--vd-sage); }
 .queue-table .state-paused .progress-track > i { background: var(--vd-muted); }
 .queue-table :is(.task-quick-action,.completed-quick-action) { display: block; width: auto; max-width: 58px; min-width: 32px; padding: 0 4px; font-size: 11px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.queue-table :is(.children,.queue-tree-node,.queue-tree-children) { overflow: visible; }
+.queue-table :is(.children,.queue-tree-node,.queue-tree-children) { overflow: visible; border: 0; background: transparent; }
 .queue-table .child-name { gap: 8px; border-left: 1px solid var(--vd-line); }
 .queue-table .child-name > svg { flex: none; }
 .queue-table .queue-tree-row > .child-actions { grid-column: 10; }
