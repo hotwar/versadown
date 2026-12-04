@@ -1,0 +1,34 @@
+import type { SVGProps } from 'react';
+
+const paths = {
+  grid: <><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>,
+  list: <><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></>,
+  cloud: <path d="M20 16a4 4 0 0 0-1-7.87 6 6 0 0 0-11.6-1.2A4.5 4.5 0 1 0 6.5 16Z"/>,
+  settings: <><path d="m9 3-.5 2-1.7 1-2-.6-2 3.5L4.3 10v2l-1.5 1.1 2 3.5 2-.6 1.7 1 .5 2h4l.5-2 1.7-1 2 .6 2-3.5-1.5-1.1v-2l1.5-1.1-2-3.5-2 .6-1.7-1-.5-2Z"/><circle cx="11" cy="11" r="3"/></>,
+  search: <><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></>,
+  plus: <path d="M12 5v14M5 12h14"/>, minus: <path d="M5 12h14"/>,
+  close: <path d="m6 6 12 12M18 6 6 18"/>, check: <path d="m5 12 4 4L19 6"/>,
+  chevronDown: <path d="m6 9 6 6 6-6"/>, chevronRight: <path d="m9 6 6 6-6 6"/>,
+  eye: <><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></>,
+  eyeOff: <><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.7 5.3A11 11 0 0 1 12 5c6.5 0 10 7 10 7a18 18 0 0 1-3 4M6.6 6.6A21 21 0 0 0 2 12s3.5 7 10 7a12 12 0 0 0 5.4-1.6"/></>,
+  info: <><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></>,
+  warning: <><path d="m12 3 10 18H2Z"/><path d="M12 9v5M12 17h.01"/></>,
+  error: <><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/></>,
+  loading: <path d="M21 12a9 9 0 1 1-9-9"/>,
+  folder: <path d="M3 6h6l2 2h10v12H3ZM3 6V4h6l2 2h10v2"/>,
+  file: <><path d="M5 3h9l5 5v13H5Z"/><path d="M14 3v6h5"/></>,
+  download: <><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></>,
+  upload: <><path d="M12 16V4m-5 5 5-5 5 5M4 16v5h16v-5"/></>,
+  more: <><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></>,
+  refresh: <><path d="M20 8a9 9 0 1 0 .5 7M20 3v5h-5"/></>,
+  copy: <><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V3H3v13h5"/></>,
+  trash: <><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></>,
+  pause: <><path d="M8 5v14M16 5v14"/></>, play: <path d="m7 4 13 8-13 8Z"/>,
+  maximize: <rect x="5" y="5" width="14" height="14"/>,
+  restore: <><path d="M9 5V3h12v12h-2"/><rect x="3" y="9" width="12" height="12"/></>,
+} as const;
+
+export type IconName = keyof typeof paths;
+export function Icon({ name, size = 17, className = '', ...props }: SVGProps<SVGSVGElement> & { name: IconName; size?: number }) {
+  return <svg {...props} className={`vd-icon ${name === 'loading' ? 'vd-icon-spinning' : ''} ${className}`} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{paths[name]}</svg>;
+}

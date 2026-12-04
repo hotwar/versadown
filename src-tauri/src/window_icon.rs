@@ -81,6 +81,15 @@ fn latest_lighting_palette(surface: Rgb, accent: Rgb, logo_left: Rgb, logo_right
 
 fn palette_for(theme: &str) -> Palette {
     match theme {
+        "porcelain" => latest_lighting_palette(Rgb::new(250, 253, 251), Rgb::new(111, 139, 125), Rgb::new(255, 255, 255), Rgb::new(232, 244, 236)),
+        "silver" => latest_lighting_palette(Rgb::new(235, 242, 247), Rgb::new(54, 95, 133), Rgb::new(255, 255, 255), Rgb::new(188, 222, 243)),
+        "orange" => latest_lighting_palette(Rgb::new(253, 251, 249), Rgb::new(190, 81, 34), Rgb::new(255, 255, 255), Rgb::new(255, 221, 193)),
+        "red" => latest_lighting_palette(Rgb::new(253, 251, 250), Rgb::new(172, 53, 65), Rgb::new(255, 255, 255), Rgb::new(252, 209, 216)),
+        "emerald" => latest_lighting_palette(Rgb::new(20, 42, 36), Rgb::new(99, 200, 159), Rgb::new(232, 244, 236), Rgb::new(153, 215, 187)),
+        "graphite" => latest_lighting_palette(Rgb::new(60, 65, 71), Rgb::new(168, 192, 214), Rgb::new(235, 242, 247), Rgb::new(182, 205, 225)),
+        "forest" => latest_lighting_palette(Rgb::new(30, 41, 35), Rgb::new(153, 184, 143), Rgb::new(232, 244, 236), Rgb::new(184, 210, 169)),
+        "black" => latest_lighting_palette(Rgb::new(23, 26, 30), Rgb::new(167, 187, 207), Rgb::new(235, 242, 247), Rgb::new(150, 174, 198)),
+
         "clear-blue" => latest_lighting_palette(
             Rgb::new(255, 255, 255),
             Rgb::new(79, 125, 243),

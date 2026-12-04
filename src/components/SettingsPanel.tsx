@@ -1,505 +1,217 @@
-import { FormEvent, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { AiSettings, AiSettingsInput, AppSettings, Aria2Settings, LauncherVisibility, MagnetMetadataSettings, ProxyMode, ProxyProtocol } from '../lib/types';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { AiSettings, AiSettingsInput, AppSettings, Aria2Settings, LauncherVisibility, ProxyMode, ProxyProtocol, AgentAccessSettings as AgentConfiguration } from '../lib/types';
+import { videoMessage } from '../lib/webVideo';
 import { proxyMode, withProxyMode } from '../lib/proxyMode';
 import { getThemeMode, setThemeMode, subscribeTheme, themeOptions, ThemeMode } from '../lib/theme';
 import { localeMetadata, useTranslation } from '../i18n';
 import { AgentAccessSettings } from './AgentAccessSettings';
-import type { AgentAccessSettings as AgentAccessConfiguration } from '../lib/types';
-import { videoMessage } from '../lib/webVideo';
+import { SelectField, PathField, StatusRegion, Tooltip, useFeedback } from '../ui';
+import { SettingGroup, SettingsForm, SettingsField } from './settings/SettingGroup';
+import { useSettingsDraft, type SaveSettings, type SettingsGroupId, type SettingsPatch } from './settings/useSettingsDraft';
 
-type SettingsTab = 'display' | 'network' | 'advanced';
-
-const tabs: ReadonlyArray<{ id: SettingsTab }> = [
-  { id: 'display' },
-  { id: 'network' },
-  { id: 'advanced' }
-];
-
+export type SettingsCategory = 'general' | 'transfer' | 'network' | 'advanced';
+export const settingsCategories: readonly SettingsCategory[] = ['general', 'transfer', 'network', 'advanced'];
+type Notice = { kind: 'success' | 'error' | 'working' | 'info'; message: string };
 interface SettingsPanelProps {
   initial: AppSettings;
-  onChange(settings: AppSettings): void | Promise<void>;
+  onChange: SaveSettings;
+  category?: SettingsCategory;
+  onCategoryChange?(category: SettingsCategory): void;
+  hideNavigation?: boolean;
   browseDirectory?(currentDirectory: string): Promise<string | null>;
   browseVideoCookieFile?(currentFile: string): Promise<string | null>;
   saveAiSettings?(settings: AiSettingsInput): Promise<AiSettings>;
   loadAiModels?(settings: AiSettingsInput): Promise<string[]>;
-  onNotice?(notice: { kind: 'success' | 'error'; message: string }): void;
+  onNotice?(notice: Notice): void;
   configurePrivacyDownload?(enabled: boolean, currentPassword?: string, newPassword?: string): Promise<AppSettings>;
-  configureAgentAccess?(settings: AgentAccessConfiguration): Promise<AppSettings>;
+  configureAgentAccess?(settings: AgentConfiguration): Promise<AppSettings>;
+}
+const MB = 1024 * 1024;
+const reasonText = videoMessage;
+const rateText = (bytes?: number) => ((bytes ?? 0) / MB).toFixed(1);
+
+function Eye({ visible }: { visible: boolean }) {
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12s3-7 9-7 9 7 9 7-3 7-9 7-9-7-9-7Z" /><circle cx="12" cy="12" r="3" />{visible && <path d="m3 3 18 18" />}</svg>;
 }
 
-const disabledAiSettings: AiSettings = { enabled: false, baseUrl: '', model: '', apiKeyConfigured: false };
-const defaultMagnetMetadataSettings: MagnetMetadataSettings = { enabled: true, baseUrl: 'http://peer.aigutta.com:8080' };
-const defaultAria2Settings: Aria2Settings = { rpcPort: 6800, rpcToken: '', maxConcurrentDownloads: 20, maxConnectionsPerServer: 4, btSeedRatio: 1.5, debugLogging: false, overallDownloadLimit: 0, p2pUploadLimit: 1048576 };
-const mebibyte = 1024 * 1024;
-type RateLimitInput = 'overallDownloadLimit' | 'p2pUploadLimit' | 'cloudUploadLimit';
-
-function formatRateLimit(bytes: number) {
-  return (bytes / mebibyte).toFixed(1);
-}
-
-function toRateLimitBytes(value: string) {
-  if (!value || !/^\d*(?:\.\d?)?$/.test(value)) return null;
-  const amount = Number(value);
-  return Number.isFinite(amount) && amount >= 0 ? Math.round(amount * mebibyte) : null;
-}
-
-function createRateLimitInputs(aria2: Aria2Settings, cloudUploadLimit: number) {
-  return {
-    overallDownloadLimit: formatRateLimit(aria2.overallDownloadLimit),
-    p2pUploadLimit: formatRateLimit(aria2.p2pUploadLimit),
-    cloudUploadLimit: formatRateLimit(cloudUploadLimit)
-  };
-}
-
-function PasswordVisibilityIcon({ visible }: { visible: boolean }) {
-  return visible
-    ? <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 4.3A10.8 10.8 0 0 1 12 4c5 0 8.3 4.1 9 8-.3 1.5-1.1 3-2.4 4.2M6.1 6.1C4.4 7.6 3.4 9.8 3 12c.7 3.9 4 8 9 8 1.2 0 2.3-.2 3.3-.7" /></svg>
-    : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12s3.2-8 9-8 9 8 9 8-3.2 8-9 8-9-8-9-8Z" /><circle cx="12" cy="12" r="3" /></svg>;
-}
-
-export function SettingsPanel({ initial, onChange, browseDirectory, browseVideoCookieFile, saveAiSettings, loadAiModels, onNotice, configurePrivacyDownload, configureAgentAccess }: SettingsPanelProps) {
+export function SettingsPanel({ initial, onChange, category, onCategoryChange, hideNavigation, browseDirectory, browseVideoCookieFile, saveAiSettings, loadAiModels, onNotice, configurePrivacyDownload, configureAgentAccess }: SettingsPanelProps) {
   const { t, localePreference, setLocalePreference } = useTranslation();
-  const [downloadDirectory, setDownloadDirectory] = useState(initial.downloadDirectory);
-  const [launcherVisibility, setLauncherVisibility] = useState<LauncherVisibility>(initial.launcherVisibility);
-  const [proxy, setProxy] = useState(initial.proxy);
-  const [videoCookieFile, setVideoCookieFile] = useState(initial.videoCookieFile ?? '');
-  const [savedVideoCookieFile, setSavedVideoCookieFile] = useState(initial.videoCookieFile);
-  const [videoCookieBusy, setVideoCookieBusy] = useState(false);
-  const [videoCookieStatus, setVideoCookieStatus] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
-  const [ai, setAi] = useState<AiSettings>(initial.ai ?? disabledAiSettings);
-  const magnetMetadata: MagnetMetadataSettings = initial.magnetMetadata ?? defaultMagnetMetadataSettings;
-  const [aria2, setAria2] = useState<Aria2Settings>({ ...defaultAria2Settings, ...initial.aria2 });
-  const [cloudUploadLimit, setCloudUploadLimit] = useState(initial.cloudUploadLimit ?? 0);
-  const [rateLimitInputs, setRateLimitInputs] = useState(() => createRateLimitInputs({ ...defaultAria2Settings, ...initial.aria2 }, initial.cloudUploadLimit ?? 0));
-  const [deleteTransferredShareFilesAfterDownload, setDeleteTransferredShareFilesAfterDownload] = useState(initial.deleteTransferredShareFilesAfterDownload ?? true);
-  const [downloadStatusNotifications, setDownloadStatusNotifications] = useState(initial.downloadStatusNotifications ?? true);
-  const [associateDownloadLinks, setAssociateDownloadLinks] = useState(initial.associateDownloadLinks ?? true);
-  const [privacyDownloadEnabled, setPrivacyDownloadEnabled] = useState(initial.privacyDownloadEnabled ?? false);
-  const [privacyPasswordConfigured, setPrivacyPasswordConfigured] = useState(initial.privacyPasswordConfigured ?? false);
-  const [privacyCurrentPassword, setPrivacyCurrentPassword] = useState('');
-  const [privacyNewPassword, setPrivacyNewPassword] = useState('');
-  const [privacyPasswordConfirmation, setPrivacyPasswordConfirmation] = useState('');
-  const [privacyStatus, setPrivacyStatus] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
-  const [aria2Status, setAria2Status] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
-  const [showRpcToken, setShowRpcToken] = useState(false);
-  const [rateLimitStatus, setRateLimitStatus] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
-  const [aiApiKey, setAiApiKey] = useState('');
-  const [aiModels, setAiModels] = useState<string[]>([]);
-  const [aiModelError, setAiModelError] = useState<string | null>(null);
-  const [aiStatus, setAiStatus] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
-  const [aiBusy, setAiBusy] = useState(false);
-  const aiModelRequestInFlight = useRef(false);
-  const aiModelSelect = useRef<HTMLSelectElement>(null);
-  const [saved, setSaved] = useState(false);
-  const [activeTab, setActiveTab] = useState<SettingsTab>('display');
+  const { draft, edit, save, saving, isDirty } = useSettingsDraft(initial, onChange);
+  const [localCategory, setLocalCategory] = useState<SettingsCategory>('general');
+  const active = category ?? localCategory;
+  const { feedback: notice, publish: publishLocal, clear: clearNotice } = useFeedback();
   const themeMode = useSyncExternalStore(subscribeTheme, getThemeMode, getThemeMode);
+  const previousManualTheme = useRef<ThemeMode>(themeMode === 'auto' ? 'silver' : themeMode);
+  const [showRpcToken, setShowRpcToken] = useState(false);
+  const [rateInputs, setRateInputs] = useState({ overallDownloadLimit: rateText(initial.aria2.overallDownloadLimit), p2pUploadLimit: rateText(initial.aria2.p2pUploadLimit), cloudUploadLimit: rateText(initial.cloudUploadLimit) });
+  const [ai, setAi] = useState(initial.ai);
+  const [aiKey, setAiKey] = useState('');
+  const [models, setModels] = useState<string[]>([]);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState<{ key?: string; model?: string }>({});
+  const aiDirty = useRef(false);
+  const modelRequest = useRef(0);
+  const [privacyEnabled, setPrivacyEnabled] = useState(initial.privacyDownloadEnabled ?? false);
+  const [passwordConfigured, setPasswordConfigured] = useState(initial.privacyPasswordConfigured ?? false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [privacyBusy, setPrivacyBusy] = useState(false);
+  const privacyDirty = useRef(false);
+  const [privacyError, setPrivacyError] = useState<string | null>(null);
+  const [directoryError, setDirectoryError] = useState<string>();
 
   useEffect(() => {
-    setVideoCookieFile(initial.videoCookieFile ?? '');
-    setSavedVideoCookieFile(initial.videoCookieFile);
-  }, [initial.videoCookieFile]);
+    if (!isDirty('bandwidth')) setRateInputs({ overallDownloadLimit: rateText(initial.aria2.overallDownloadLimit), p2pUploadLimit: rateText(initial.aria2.p2pUploadLimit), cloudUploadLimit: rateText(initial.cloudUploadLimit) });
+    if (!aiDirty.current) setAi(initial.ai);
+    if (!privacyDirty.current) setPrivacyEnabled(initial.privacyDownloadEnabled ?? false);
+    setPasswordConfigured(initial.privacyPasswordConfigured ?? false);
+  }, [initial]);
 
-  useEffect(() => { const nextAria2 = { ...defaultAria2Settings, ...initial.aria2 }; const nextCloudUploadLimit = initial.cloudUploadLimit ?? 0; setDownloadDirectory(initial.downloadDirectory); setLauncherVisibility(initial.launcherVisibility); setProxy(initial.proxy); setAi(initial.ai ?? disabledAiSettings); setAria2(nextAria2); setCloudUploadLimit(nextCloudUploadLimit); setRateLimitInputs(createRateLimitInputs(nextAria2, nextCloudUploadLimit)); setDeleteTransferredShareFilesAfterDownload(initial.deleteTransferredShareFilesAfterDownload ?? true); setDownloadStatusNotifications(initial.downloadStatusNotifications ?? true); setAssociateDownloadLinks(initial.associateDownloadLinks ?? true); setPrivacyDownloadEnabled(initial.privacyDownloadEnabled ?? false); setPrivacyPasswordConfigured(initial.privacyPasswordConfigured ?? false); }, [initial]);
-
-  function currentSettings(overrides: Partial<AppSettings> = {}): AppSettings {
-    return { downloadDirectory, launcherVisibility, proxy, ...(savedVideoCookieFile !== undefined ? { videoCookieFile: savedVideoCookieFile } : {}), ai, magnetMetadata, aria2, ...(cloudUploadLimit || initial.cloudUploadLimit !== undefined ? { cloudUploadLimit } : {}), deleteTransferredShareFilesAfterDownload, ...(initial.downloadStatusNotifications !== undefined ? { downloadStatusNotifications } : {}), ...(initial.associateDownloadLinks !== undefined ? { associateDownloadLinks } : {}), ...overrides };
+  function publish(message: string, kind: Notice['kind'] = 'info') {
+    const value = { message, kind };
+    if (onNotice) onNotice(value); else publishLocal(message, kind);
   }
-
-  function saveWithoutStatus(settings: AppSettings) {
-    void Promise.resolve(onChange(settings)).catch(() => undefined);
+  function title(group: SettingsGroupId) {
+    const names = { directory: 'location', desktop: 'desktop', integration: 'integration', cleanup: 'cloud', concurrency: 'concurrency', bt: 'bt', bandwidth: 'bandwidth', proxy: 'proxy', cookie: 'video', rpc: 'rpc', logging: 'diagnostics' } as const;
+    return t(`ui.settings.${names[group]}`);
   }
-
-  const currentAiInput = (): AiSettingsInput => ({
-    enabled: ai.enabled,
-    baseUrl: ai.baseUrl.trim(),
-    model: ai.model.trim(),
-    apiKey: aiApiKey.trim()
-  });
-
-  function notifyAi(notice: { kind: 'success' | 'error'; message: string }) {
-    setAiStatus(notice);
-    onNotice?.(notice);
+  async function saveGroup(group: SettingsGroupId, patch?: SettingsPatch) {
+    const groupTitle = title(group);
+    publish(t('ui.settings.savingGroup', { group: groupTitle }), 'working');
+    try { await save(group, patch); publish(t('ui.settings.savedGroup', { group: groupTitle }), 'success'); return true; }
+    catch (error) { publish(t('ui.settings.failedGroup', { group: groupTitle, reason: reasonText(error) }), 'error'); if (group === 'directory') setDirectoryError(reasonText(error)); return false; }
   }
-
-  function updateProxy<Key extends keyof typeof proxy>(key: Key, value: (typeof proxy)[Key]) {
-    setSaved(false);
-    setProxy((current) => ({ ...current, [key]: value }));
+  function actions(group: SettingsGroupId) {
+    return <div className="vd-setting-actions"><button className="secondary" disabled={saving !== null} type="submit">{saving === group ? t('common.saving') : t('ui.settings.saveGroup', { group: title(group) })}</button>{isDirty(group) && <span className="vd-setting-draft-status">{t('ui.settings.unsaved')}</span>}</div>;
   }
-
-  function updateProxyMode(mode: ProxyMode) {
-    setSaved(false);
-    setProxy((current) => withProxyMode(current, mode));
+  const invalidForm = () => publish(t('ui.settings.checkFields'), 'error');
+  const field = (label: string, value: string | number, change: (value: string) => void, props: Record<string, unknown> = {}) => <SettingsField label={label} value={value} onChange={event => change(event.target.value)} {...props} />;
+  const ariaField = (key: keyof Aria2Settings, group: SettingsGroupId, label: string, props: Record<string, unknown>) => field(label, draft.aria2[key] as number, value => edit(group, { aria2: { [key]: Number(value) } }), { type: 'number', required: true, ...props });
+  async function commitDirectory(value: string) {
+    setDirectoryError(undefined);
+    if (!value.trim()) { setDirectoryError(t('ui.settings.requiredField')); invalidForm(); return; }
+    await saveGroup('directory', { downloadDirectory: value.trim() });
   }
-
-  function saveProxy(event: FormEvent) {
-    event.preventDefault();
-    saveWithoutStatus(currentSettings({ proxy: { ...proxy, host: proxy.host.trim(), username: proxy.username.trim() } }));
-    setSaved(true);
+  async function chooseDirectory() {
+    try { const selected = await browseDirectory?.(draft.downloadDirectory); if (selected) await commitDirectory(selected); }
+    catch (error) { publish(reasonText(error), 'error'); }
   }
-
-  async function saveVideoCookieFile(path: string) {
-    const normalized = path.trim();
-    setVideoCookieStatus(null);
-    setVideoCookieBusy(true);
-    try {
-      await onChange(currentSettings({ videoCookieFile: normalized }));
-      setVideoCookieFile(normalized);
-      setSavedVideoCookieFile(normalized);
-      setVideoCookieStatus({ kind: 'success', message: t('settings.videoCookies.saved') });
-    } catch (error) {
-      setVideoCookieStatus({ kind: 'error', message: videoMessage(error) });
-    } finally {
-      setVideoCookieBusy(false);
-    }
+  async function chooseCookie() {
+    try { const selected = await browseVideoCookieFile?.(draft.videoCookieFile ?? ''); if (selected) edit('cookie', { videoCookieFile: selected }); }
+    catch (error) { publish(reasonText(error), 'error'); }
   }
-
-  async function chooseVideoCookieFile() {
-    setVideoCookieStatus(null);
-    setVideoCookieBusy(true);
-    try {
-      const selected = await browseVideoCookieFile?.(videoCookieFile);
-      if (selected) await saveVideoCookieFile(selected);
-    } catch (error) {
-      setVideoCookieStatus({ kind: 'error', message: videoMessage(error) });
-    } finally {
-      setVideoCookieBusy(false);
-    }
-  }
-
-  function saveDownloadDirectory(event: FormEvent) {
-    event.preventDefault();
-    commitDownloadDirectory(downloadDirectory);
-  }
-
-  function commitDownloadDirectory(directory: string) {
-    const normalized = directory.trim();
-    if (!normalized) return;
-    setDownloadDirectory(normalized);
-    saveWithoutStatus(currentSettings({ downloadDirectory: normalized }));
-  }
-
-  function updateLauncherVisibility(visibility: LauncherVisibility) {
-    setLauncherVisibility(visibility);
-    saveWithoutStatus(currentSettings({ launcherVisibility: visibility }));
-  }
-
-  function updateThemeMode(mode: ThemeMode) {
-    setThemeMode(mode);
-  }
-
-  async function reloadAiModels() {
-    if (aiModelRequestInFlight.current) return;
-    const configuration = currentAiInput();
-    setAiStatus(null);
-    setAiModelError(null);
-    const showModelError = (message: string) => {
-      aiModelSelect.current?.blur();
-      setAiModelError(message);
-    };
-    if (!configuration.baseUrl) {
-      showModelError(t('settings.ai.addressRequired'));
-      return;
-    }
-    if (!configuration.apiKey && !ai.apiKeyConfigured) {
-      showModelError(t('settings.ai.keyRequired'));
-      return;
-    }
-    aiModelRequestInFlight.current = true;
-    setAiBusy(true);
-    try {
-      const models = await loadAiModels?.(configuration) ?? [];
-      if (!models.length) throw new Error(t('settings.ai.noModels'));
-      setAiModels(models);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      showModelError(t('settings.ai.fetchModelsFailed', { detail }));
-    } finally {
-      aiModelRequestInFlight.current = false;
-      setAiBusy(false);
-    }
-  }
-
-  async function selectAiModel(model: string) {
-    setAiModelError(null);
-    if (!model) {
-      setAi((current) => ({ ...current, model }));
-      return;
-    }
-    const previous = ai;
-    const configuration = { ...currentAiInput(), model };
-    setAi((current) => ({ ...current, model }));
-    setAiStatus(null);
-    setAiBusy(true);
-    try {
-      const savedAi = await saveAiSettings?.(configuration) ?? { ...ai, model, apiKeyConfigured: ai.apiKeyConfigured || Boolean(aiApiKey.trim()) };
-      setAi(savedAi);
-      setAiApiKey('');
-      notifyAi({ kind: 'success', message: t('settings.ai.saved') });
-    } catch (error) {
-      setAi(previous);
-      const detail = error instanceof Error ? error.message : String(error);
-      notifyAi({ kind: 'error', message: t('settings.ai.saveFailed', { detail }) });
-    } finally {
-      setAiBusy(false);
-    }
-  }
-
-  function updateTransferredShareCleanup(enabled: boolean) {
-    setDeleteTransferredShareFilesAfterDownload(enabled);
-    saveWithoutStatus(currentSettings({ deleteTransferredShareFilesAfterDownload: enabled }));
-  }
-
-  function updateDownloadStatusNotifications(enabled: boolean) {
-    setDownloadStatusNotifications(enabled);
-    saveWithoutStatus(currentSettings({ downloadStatusNotifications: enabled }));
-  }
-
-  function updateAssociateDownloadLinks(enabled: boolean) {
-    setAssociateDownloadLinks(enabled);
-    void Promise.resolve(onChange(currentSettings({ associateDownloadLinks: enabled }))).catch((error: unknown) => {
-      setAssociateDownloadLinks(!enabled);
-      onNotice?.({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
-    });
-  }
-
-  async function updatePrivacyDownload(enabled: boolean) {
-    const previous = privacyDownloadEnabled;
-    setPrivacyDownloadEnabled(enabled);
-    setPrivacyStatus(null);
-    if (!privacyPasswordConfigured) return;
-    try {
-      const saved = await configurePrivacyDownload?.(enabled)
-        ?? currentSettings({ privacyDownloadEnabled: enabled, privacyPasswordConfigured: true });
-      setPrivacyDownloadEnabled(saved.privacyDownloadEnabled ?? enabled);
-      setPrivacyPasswordConfigured(saved.privacyPasswordConfigured ?? true);
-      setPrivacyStatus(null);
-    } catch (error) {
-      setPrivacyDownloadEnabled(previous);
-      setPrivacyStatus({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
-    }
-  }
-
-  async function savePrivacyDownload(event: FormEvent) {
-    event.preventDefault();
-    setPrivacyStatus(null);
-    if (!privacyPasswordConfigured && privacyDownloadEnabled && !privacyNewPassword) {
-      setPrivacyStatus({ kind: 'error', message: t('settings.privacy.passwordMissing') });
-      return;
-    }
-    if (!privacyPasswordConfigured && privacyNewPassword !== privacyPasswordConfirmation) {
-      setPrivacyStatus({ kind: 'error', message: t('settings.privacy.passwordMismatch') });
-      return;
-    }
-    if (privacyPasswordConfigured && !privacyCurrentPassword) {
-      setPrivacyStatus({ kind: 'error', message: t('settings.privacy.currentPasswordMissing') });
-      return;
-    }
-    try {
-      const saved = await configurePrivacyDownload?.(
-        privacyDownloadEnabled,
-        privacyPasswordConfigured ? privacyCurrentPassword : undefined,
-        privacyNewPassword || undefined
-      ) ?? currentSettings({ privacyDownloadEnabled, privacyPasswordConfigured: privacyPasswordConfigured || Boolean(privacyNewPassword) });
-      setPrivacyPasswordConfigured(saved.privacyPasswordConfigured ?? Boolean(privacyNewPassword));
-      setPrivacyCurrentPassword('');
-      setPrivacyNewPassword('');
-      setPrivacyPasswordConfirmation('');
-      setPrivacyStatus(null);
-    } catch (error) {
-      setPrivacyStatus({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
-    }
-  }
-
-  function updateAria2<Key extends keyof Aria2Settings>(key: Key, value: Aria2Settings[Key]) {
-    setAria2Status(null);
-    setAria2((current) => ({ ...current, [key]: value }));
-  }
-
-  async function updateDebugLogging(enabled: boolean) {
-    const previous = aria2;
-    const next = { ...aria2, debugLogging: enabled };
-    setAria2(next);
-    setAria2Status(null);
-    try {
-      await onChange(currentSettings({ aria2: next }));
-    } catch (error) {
-      setAria2(previous);
-      setAria2Status({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
-    }
-  }
-
-  async function saveAria2(event: FormEvent) {
-    event.preventDefault();
-    const savedAria2 = { ...aria2, rpcToken: aria2.rpcToken.trim() };
-    setAria2(savedAria2);
-    setAria2Status(null);
-    try {
-      await onChange(currentSettings({ aria2: savedAria2 }));
-      setAria2Status({ kind: 'success', message: t('settings.savedApplied') });
-    } catch (error) {
-      setAria2Status({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
-    }
-  }
-
-  function updateRateLimitInput(key: RateLimitInput, value: string) {
+  function selectTheme(mode: ThemeMode) { if (mode !== 'auto') previousManualTheme.current = mode; setThemeMode(mode); }
+  function rateChange(key: keyof typeof rateInputs, value: string) {
     if (!/^\d*(?:\.\d?)?$/.test(value)) return;
-    setRateLimitStatus(null);
-    setRateLimitInputs((current) => ({ ...current, [key]: value }));
-    const bytes = toRateLimitBytes(value);
-    if (bytes === null) return;
-    if (key === 'cloudUploadLimit') {
-      setCloudUploadLimit(bytes);
-      return;
-    }
-    setAria2((current) => ({ ...current, [key]: bytes }));
+    setRateInputs(current => ({ ...current, [key]: value }));
+    const bytes = Math.round(Number(value) * MB);
+    edit('bandwidth', key === 'cloudUploadLimit' ? { cloudUploadLimit: bytes } : { aria2: { [key]: bytes } });
   }
-
-  function normalizeRateLimitInput(key: RateLimitInput) {
-    const bytes = toRateLimitBytes(rateLimitInputs[key]) ?? (key === 'cloudUploadLimit' ? cloudUploadLimit : aria2[key]);
-    setRateLimitInputs((current) => ({ ...current, [key]: formatRateLimit(bytes) }));
-  }
-
-  async function saveRateLimits(event: FormEvent) {
-    event.preventDefault();
-    const savedAria2 = {
-      ...aria2,
-      rpcToken: aria2.rpcToken.trim(),
-      overallDownloadLimit: toRateLimitBytes(rateLimitInputs.overallDownloadLimit) ?? aria2.overallDownloadLimit,
-      p2pUploadLimit: toRateLimitBytes(rateLimitInputs.p2pUploadLimit) ?? aria2.p2pUploadLimit
-    };
-    const savedCloudUploadLimit = toRateLimitBytes(rateLimitInputs.cloudUploadLimit) ?? cloudUploadLimit;
-    setAria2(savedAria2);
-    setCloudUploadLimit(savedCloudUploadLimit);
-    setRateLimitInputs(createRateLimitInputs(savedAria2, savedCloudUploadLimit));
-    setRateLimitStatus(null);
+  const aiInput = (): AiSettingsInput => ({ enabled: ai.enabled, baseUrl: ai.baseUrl.trim(), model: ai.model.trim(), apiKey: aiKey.trim() });
+  function changeAi(patch: Partial<AiSettings>) { setAiError({}); aiDirty.current = true; modelRequest.current += 1; setAi(current => ({ ...current, ...patch })); }
+  async function fetchModels() {
+    if (aiBusy) return;
+    if (!ai.baseUrl.trim()) { publish(t('settings.ai.addressRequired'), 'error'); return; }
+    if (!aiKey.trim() && !ai.apiKeyConfigured) { publish(t('settings.ai.keyRequired'), 'error'); return; }
+    const request = ++modelRequest.current;
+    setAiBusy(true);
     try {
-      await onChange(currentSettings({ aria2: savedAria2, cloudUploadLimit: savedCloudUploadLimit }));
-      setRateLimitStatus({ kind: 'success', message: t('settings.savedApplied') });
-    } catch (error) {
-      setRateLimitStatus({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
-    }
+      const next = await loadAiModels?.(aiInput()) ?? [];
+      if (request !== modelRequest.current) return;
+      if (!next.length) throw new Error(t('settings.ai.noModels'));
+      setModels(next);
+    } catch (error) { if (request === modelRequest.current) publish(t('settings.ai.fetchModelsFailed', { detail: reasonText(error) }), 'error'); }
+    finally { setAiBusy(false); }
+  }
+  async function saveAi() {
+    if (!saveAiSettings || aiBusy) return;
+    const errors = ai.enabled ? { key: !aiKey.trim() && !ai.apiKeyConfigured ? t('ui.settings.aiKeyRequired') : undefined, model: !ai.model.trim() ? t('ui.settings.aiModelRequired') : undefined } : {};
+    setAiError(errors);
+    if (errors.key || errors.model) { invalidForm(); return; }
+    setAiBusy(true);
+    try { const saved = await saveAiSettings(aiInput()); aiDirty.current = false; setAi(saved); setAiKey(''); publish(t('settings.ai.saved'), 'success'); }
+    catch (error) { publish(t('settings.ai.saveFailed', { detail: reasonText(error) }), 'error'); }
+    finally { setAiBusy(false); }
+  }
+  async function togglePrivacy(enabled: boolean) {
+    privacyDirty.current = true; setPrivacyEnabled(enabled); setPrivacyError(null);
+    if (!passwordConfigured) return;
+    setPrivacyBusy(true);
+    try { const saved = await configurePrivacyDownload?.(enabled); if (saved) { privacyDirty.current = false; setPrivacyEnabled(saved.privacyDownloadEnabled ?? false); setPasswordConfigured(saved.privacyPasswordConfigured ?? false); } }
+    catch (error) { setPrivacyEnabled(!enabled); publish(reasonText(error), 'error'); }
+    finally { setPrivacyBusy(false); }
+  }
+  async function savePrivacy() {
+    setPrivacyError(null);
+    if (!passwordConfigured && !newPassword) { setPrivacyError(t('settings.privacy.passwordMissing')); return; }
+    if (!passwordConfigured && newPassword !== confirmPassword) { setPrivacyError(t('settings.privacy.passwordMismatch')); return; }
+    if (passwordConfigured && !currentPassword) { setPrivacyError(t('settings.privacy.currentPasswordMissing')); return; }
+    setPrivacyBusy(true);
+    try {
+      const saved = await configurePrivacyDownload?.(privacyEnabled, passwordConfigured ? currentPassword : undefined, newPassword || undefined);
+      if (saved) { privacyDirty.current = false; setPasswordConfigured(saved.privacyPasswordConfigured ?? false); setPrivacyEnabled(saved.privacyDownloadEnabled ?? false); }
+      setCurrentPassword(''); setNewPassword(''); setConfirmPassword(''); publish(t('settings.savedApplied'), 'success');
+    } catch (error) { publish(reasonText(error), 'error'); }
+    finally { setPrivacyBusy(false); }
   }
 
-  async function browseForDownloadDirectory() {
-    const selected = await browseDirectory?.(downloadDirectory);
-    if (selected) commitDownloadDirectory(selected);
-  }
-
-  return <section className="settings-panel" aria-label={t('settings.title')}>
-    <div className="settings-tabs workspace-tab-list" role="tablist" aria-label={t('settings.categories')}>
-      {tabs.map((tab) => <button key={tab.id} role="tab" aria-selected={activeTab === tab.id} onClick={() => setActiveTab(tab.id)}>{t(`settings.tab.${tab.id === 'display' ? 'general' : tab.id}` as 'settings.tab.general' | 'settings.tab.network' | 'settings.tab.advanced')}</button>)}
-    </div>
-    <div className="settings-content">
-      {activeTab === 'display' && <>
-        <div className="settings-display-preferences">
-          <label className="setting-row"><span><b>{t('settings.language.label')}</b></span><select aria-label={t('settings.language.label')} value={localePreference} onChange={(event) => void setLocalePreference(event.target.value as typeof localePreference)}><option value="auto">{t('common.automatic')}</option>{localeMetadata.map((locale) => <option key={locale.id} value={locale.id}>{locale.label}</option>)}</select></label>
-          <label className="setting-row"><span><b>{t('settings.launcher.visibility')}</b></span><select aria-label={t('settings.launcher.visibility')} value={launcherVisibility} onChange={(event) => updateLauncherVisibility(event.target.value as LauncherVisibility)}><option value="always">{t('settings.launcher.always')}</option><option value="downloading">{t('settings.launcher.downloading')}</option><option value="hidden">{t('settings.launcher.hidden')}</option></select></label>
-        </div>
-        <section className="theme-setting" aria-labelledby="theme-setting-title">
-          <header><span><b id="theme-setting-title">{t('settings.appearance')}</b></span></header>
-          <div className="theme-picker" role="radiogroup" aria-label={t('settings.appearance')}>
-            <button type="button" role="radio" aria-checked={themeMode === 'auto'} aria-label={t('settings.theme.followSystemAria')} className="theme-option theme-option-auto" onClick={() => updateThemeMode('auto')}>
-              <span className="theme-preview" aria-hidden="true"><i /><i /><i /></span>
-              <span><b>{t('settings.theme.followSystem')}</b></span>
-              <i className="theme-check" aria-hidden="true">✓</i>
-            </button>
-            {themeOptions.map((theme) => {
-              const themeLabel = t(({ 'clear-blue': 'settings.theme.clearBlue', mint: 'settings.theme.mint', 'warm-gold': 'settings.theme.warmGold', lavender: 'settings.theme.lavender', coral: 'settings.theme.coral', 'deep-ocean': 'settings.theme.deepOcean', 'night-violet': 'settings.theme.nightViolet' } as const)[theme.id]);
-              return <button key={theme.id} type="button" role="radio" aria-checked={themeMode === theme.id} aria-label={`${themeLabel}${t('settings.theme.suffix')}`} className="theme-option" onClick={() => updateThemeMode(theme.id)}>
-                <span className="theme-preview" aria-hidden="true">{theme.preview.map((color) => <i key={color} style={{ background: color }} />)}</span>
-                <span><b>{themeLabel}</b></span>
-                <i className="theme-check" aria-hidden="true">✓</i>
-              </button>;
-            })}
-          </div>
-        </section>
-        <form className="directory-settings" onSubmit={saveDownloadDirectory}>
-          <label><span><b>{t('settings.directory.label')}</b></span><input aria-label={t('settings.directory.label')} required value={downloadDirectory} placeholder="C:\\Users\\Username\\Downloads" onChange={(event) => setDownloadDirectory(event.target.value)} onBlur={(event) => commitDownloadDirectory(event.target.value)} /></label>
-          <button className="secondary" type="button" aria-label={t('settings.directory.browse')} onClick={() => void browseForDownloadDirectory()}>{t('settings.directory.browse')}</button>
-        </form>
-        <label className="setting-row"><span><b>{t('settings.transferredCleanup')}</b></span><input aria-label={t('settings.transferredCleanup')} type="checkbox" checked={deleteTransferredShareFilesAfterDownload} onChange={(event) => updateTransferredShareCleanup(event.target.checked)} /></label>
-        <label className="setting-row"><span><b>{t('settings.downloadNotifications')}</b></span><input aria-label={t('settings.downloadNotifications')} type="checkbox" checked={downloadStatusNotifications} onChange={(event) => updateDownloadStatusNotifications(event.target.checked)} /></label>
-        <label className="setting-row"><span><b>{t('settings.associateDownloadLinks')}</b></span><input aria-label={t('settings.associateDownloadLinks')} type="checkbox" checked={associateDownloadLinks} onChange={(event) => updateAssociateDownloadLinks(event.target.checked)} /></label>
-      </>}
-      {activeTab === 'network' && <>
-      <form className="proxy-settings" onSubmit={saveProxy}>
-        <div className="proxy-mode-options" role="radiogroup" aria-label={t('settings.proxy.mode')}>
-          {(['system', 'manual', 'direct'] as const).map(mode => <label key={mode}>
-            <input type="radio" name="proxy-mode" value={mode} checked={proxyMode(proxy) === mode} onChange={() => updateProxyMode(mode)} />
-            <span><b>{t(`settings.proxy.mode.${mode}`)}</b><small>{t(`settings.proxy.mode.${mode}Hint`)}</small></span>
-          </label>)}
-        </div>
-        {proxyMode(proxy) === 'manual' ? <fieldset>
-          <label><span>{t('settings.proxy.protocol')}</span><select aria-label={t('settings.proxy.protocol')} value={proxy.protocol} onChange={(event) => updateProxy('protocol', event.target.value as ProxyProtocol)}><option value="http">HTTP</option><option value="https">HTTPS</option></select></label>
-          <label className="proxy-host"><span>{t('settings.proxy.server')}</span><input aria-label={t('settings.proxy.server')} required value={proxy.host} placeholder="127.0.0.1" onChange={(event) => updateProxy('host', event.target.value)} /></label>
-          <label><span>{t('settings.proxy.port')}</span><input aria-label={t('settings.proxy.port')} required type="number" min="1" max="65535" value={proxy.port} onChange={(event) => updateProxy('port', Number(event.target.value))} /></label>
-          <label><span>{t('settings.proxy.usernameOptional')}</span><input aria-label={t('settings.proxy.usernameOptional')} value={proxy.username} autoComplete="off" onChange={(event) => updateProxy('username', event.target.value)} /></label>
-          <label><span>{t('settings.proxy.passwordOptional')}</span><input aria-label={t('settings.proxy.passwordOptional')} type="password" value={proxy.password} autoComplete="new-password" onChange={(event) => updateProxy('password', event.target.value)} /></label>
-          <button className="primary settings-inline-save" type="submit">{t('settings.proxy.save')}</button>
-        </fieldset> : <div className="proxy-mode-actions"><button className="primary settings-inline-save" type="submit">{t('settings.proxy.save')}</button></div>}
-        {saved && <div className="settings-actions"><span role="status">{t('settings.savedNewTasks')}</span></div>}
-      </form>
-      <form className="proxy-settings video-cookie-settings" onSubmit={event => { event.preventDefault(); void saveVideoCookieFile(videoCookieFile); }}>
-        <div className="setting-row"><span><b>{t('settings.videoCookies.title')}</b><small id="video-cookie-description">{t('settings.videoCookies.description')}</small></span></div>
-        <fieldset disabled={videoCookieBusy}>
-          <label><span>{t('settings.videoCookies.path')}</span><input aria-label={t('settings.videoCookies.path')} aria-describedby="video-cookie-description" autoComplete="off" spellCheck={false} value={videoCookieFile} placeholder={t('settings.videoCookies.placeholder')} onChange={event => { setVideoCookieFile(event.target.value); setVideoCookieStatus(null); }} /></label>
-          <div className="video-cookie-actions">
-            <button className="secondary" type="button" disabled={!browseVideoCookieFile} onClick={() => void chooseVideoCookieFile()}>{t('settings.videoCookies.choose')}</button>
-            <button className="secondary" type="button" disabled={!videoCookieFile && !savedVideoCookieFile} onClick={() => void saveVideoCookieFile('')}>{t('settings.videoCookies.clear')}</button>
-            <button className="primary settings-inline-save" type="submit">{t('settings.videoCookies.save')}</button>
-          </div>
-        </fieldset>
-        {videoCookieStatus && <div className="settings-actions"><span role="status" className={videoCookieStatus.kind}>{videoCookieStatus.message}</span></div>}
-      </form>
-      <form className="proxy-settings rate-limit-settings" onSubmit={saveRateLimits}>
-        <div className="setting-row rate-limit-heading"><span><b>{t('settings.rateLimit')}</b><small>{t('settings.unlimitedHint')}</small></span></div>
-        <fieldset>
-          <label><span>{t('settings.overallDownloadLimit')}</span><input aria-label={t('settings.overallDownloadLimit')} type="number" min="0" step="0.1" required value={rateLimitInputs.overallDownloadLimit} onChange={(event) => updateRateLimitInput('overallDownloadLimit', event.target.value)} onBlur={() => normalizeRateLimitInput('overallDownloadLimit')} /></label>
-          <label><span>{t('settings.p2pUploadLimit')}</span><input aria-label={t('settings.p2pUploadLimit')} type="number" min="0" step="0.1" required value={rateLimitInputs.p2pUploadLimit} onChange={(event) => updateRateLimitInput('p2pUploadLimit', event.target.value)} onBlur={() => normalizeRateLimitInput('p2pUploadLimit')} /></label>
-          <label><span>{t('settings.cloudUploadLimit')}</span><input aria-label={t('settings.cloudUploadLimit')} type="number" min="0" step="0.1" required value={rateLimitInputs.cloudUploadLimit} onChange={(event) => updateRateLimitInput('cloudUploadLimit', event.target.value)} onBlur={() => normalizeRateLimitInput('cloudUploadLimit')} /></label>
-          <button className="primary settings-inline-save" type="submit">{t('settings.rateLimit.save')}</button>
-        </fieldset>
-        {rateLimitStatus && <div className="settings-actions"><span role="status" className={rateLimitStatus.kind}>{rateLimitStatus.message}</span></div>}
-      </form>
-      <form className="proxy-settings aria2-settings" onSubmit={saveAria2}>
-        <div className="setting-row"><span><b>{t('settings.aria2.title')}</b></span></div>
-        <fieldset>
-          <label><span>{t('settings.aria2.rpcPort')}</span><input aria-label={t('settings.aria2.rpcPort')} required type="number" min="1024" max="65535" value={aria2.rpcPort} onChange={(event) => updateAria2('rpcPort', Number(event.target.value))} /></label>
-          <label className="aria2-token"><span>{t('settings.aria2.rpcTokenOptional')}</span><div className="secret-input"><input aria-label={t('settings.aria2.rpcToken')} type={showRpcToken ? 'text' : 'password'} autoComplete="new-password" value={aria2.rpcToken} onChange={(event) => updateAria2('rpcToken', event.target.value)} /><button type="button" aria-label={showRpcToken ? t('settings.aria2.hideToken') : t('settings.aria2.showToken')} title={showRpcToken ? t('settings.aria2.hideToken') : t('settings.aria2.showToken')} onClick={() => setShowRpcToken((visible) => !visible)}><PasswordVisibilityIcon visible={showRpcToken} /></button></div></label>
-          <label><span>{t('settings.aria2.maxTasks')}</span><input aria-label={t('settings.aria2.maxTasks')} required type="number" min="1" max="64" value={aria2.maxConcurrentDownloads} onChange={(event) => updateAria2('maxConcurrentDownloads', Number(event.target.value))} /></label>
-          <label><span>{t('settings.aria2.maxConnections')}</span><input aria-label={t('settings.aria2.maxConnections')} required type="number" min="1" max="16" value={aria2.maxConnectionsPerServer} onChange={(event) => updateAria2('maxConnectionsPerServer', Number(event.target.value))} /></label>
-          <label className="aria2-seed-ratio"><span>{t('settings.aria2.seedRatio')}</span><input aria-label={t('settings.aria2.seedRatio')} required type="number" min="0.1" max="1000" step="0.1" value={aria2.btSeedRatio} onChange={(event) => updateAria2('btSeedRatio', Number(event.target.value))} /></label>
-          <button className="primary settings-inline-save" type="submit">{t('settings.aria2.save')}</button>
-        </fieldset>
-        {aria2Status && <div className="settings-actions"><span role="status" className={aria2Status.kind}>{aria2Status.message}</span></div>}
-      </form>
-      </>}
-      {activeTab === 'advanced' && <>
-        <AgentAccessSettings initial={initial.agentAccess} onSave={configureAgentAccess} />
-        <section className="aria2-debug-settings proxy-settings">
-          <label className="setting-row"><span><b>{t('settings.debugLogging')}</b><small>{t('settings.debugLogging.description')}</small></span><input aria-label={t('settings.debugLogging')} type="checkbox" checked={aria2.debugLogging} onChange={(event) => void updateDebugLogging(event.target.checked)} /></label>
-          {aria2Status?.kind === 'error' && <div className="settings-actions"><span role="status" className="error">{aria2Status.message}</span></div>}
-        </section>
-        <form className="privacy-download-settings proxy-settings" onSubmit={(event) => void savePrivacyDownload(event)}>
-          <label className="setting-row"><span><b>{t('settings.privacy.enabled')}</b><small>{t('settings.privacy.description')}</small></span><input aria-label={t('settings.privacy.enabled')} type="checkbox" checked={privacyDownloadEnabled} onChange={(event) => void updatePrivacyDownload(event.target.checked)} /></label>
-          <fieldset className="privacy-password-fields" disabled={!privacyDownloadEnabled}>
-            {privacyPasswordConfigured && <label><span>{t('settings.privacy.currentPassword')}</span><input aria-label={t('settings.privacy.currentPassword')} type="password" autoComplete="current-password" value={privacyCurrentPassword} onChange={(event) => setPrivacyCurrentPassword(event.target.value)} /></label>}
-            <label><span>{t('settings.privacy.newPassword')}</span><input aria-label={t('settings.privacy.newPassword')} type="password" autoComplete="new-password" placeholder={privacyPasswordConfigured ? t('settings.privacy.keepPassword') : t('settings.privacy.passwordPlaceholder')} value={privacyNewPassword} onChange={(event) => setPrivacyNewPassword(event.target.value)} /></label>
-            {!privacyPasswordConfigured && <label><span>{t('settings.privacy.confirmPassword')}</span><input aria-label={t('settings.privacy.confirmPassword')} type="password" autoComplete="new-password" value={privacyPasswordConfirmation} onChange={(event) => setPrivacyPasswordConfirmation(event.target.value)} /></label>}
-          <button className="primary privacy-save-password" type="submit">{t('settings.privacy.savePassword')}</button>
-          </fieldset>
-          {privacyStatus && <div className="settings-actions"><span role="status" className={privacyStatus.kind}>{privacyStatus.message}</span></div>}
-        </form>
-        <section className="ai-settings">
-          <label className="setting-row"><span className="ai-settings-toggle-label"><b>{t('settings.ai.enabled')}</b>{aiModelError && <span role="status" className="error ai-model-error">{aiModelError}</span>}</span><input aria-label={t('settings.ai.enabled')} type="checkbox" checked={ai.enabled} onChange={(event) => setAi((current) => ({ ...current, enabled: event.target.checked }))} /></label>
-          <fieldset aria-busy={aiBusy}>
-            <label><span>{t('settings.ai.serviceAddress')}</span><input aria-label={t('settings.ai.serviceAddress')} required placeholder="https://api.openai.com/v1" value={ai.baseUrl} onChange={(event) => setAi((current) => ({ ...current, baseUrl: event.target.value }))} /></label>
-            <label><span>{t('settings.ai.apiKey')}</span><input aria-label={t('settings.ai.apiKey')} type="password" autoComplete="new-password" placeholder={ai.apiKeyConfigured ? t('settings.ai.apiKeyConfigured') : t('settings.ai.apiKeyPlaceholder')} value={aiApiKey} onChange={(event) => setAiApiKey(event.target.value)} /></label>
-            <label><span>{t('settings.ai.model')}</span><select ref={aiModelSelect} aria-label={t('settings.ai.model')} required value={ai.model} onPointerDown={() => void reloadAiModels()} onFocus={() => void reloadAiModels()} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') void reloadAiModels(); }} onChange={(event) => void selectAiModel(event.target.value)}><option value="">{t('settings.ai.selectModel')}</option>{ai.model && !aiModels.includes(ai.model) && <option value={ai.model}>{ai.model}</option>}{aiModels.map((model) => <option key={model} value={model}>{model}</option>)}</select></label>
-          </fieldset>
-          {!onNotice && aiStatus && <div className="settings-actions"><span role="status" className={aiStatus.kind}>{aiStatus.message}</span></div>}
-        </section>
-      </>}
+  return <section className="settings-panel vd-settings" aria-label={t('settings.title')}>
+    {!hideNavigation && <div className="settings-tabs" role="tablist" aria-label={t('settings.categories')}>{settingsCategories.map(key => <button key={key} role="tab" aria-selected={active === key} onClick={() => { setLocalCategory(key); onCategoryChange?.(key); }}>{t(`ui.settings.${key}`)}</button>)}</div>}
+    {!onNotice && <StatusRegion message={notice?.message} kind={notice?.kind} onDismiss={() => clearNotice()} />}
+    <div className="settings-content vd-settings-content">
+      <h2>{t(`ui.settings.${active}`)}</h2>
+      <div hidden={active !== 'general'}>
+        <SettingGroup title={t('ui.settings.appearance')}>
+          <div className="vd-setting-row"><SelectField label={t('settings.language.label')} value={localePreference} options={[{ value: 'auto', label: t('common.automatic') }, ...localeMetadata.map(locale => ({ value: locale.id, label: locale.label }))]} onChange={value => void setLocalePreference(value as typeof localePreference).catch(error => publish(t('ui.settings.chooseLanguageFailed', { reason: reasonText(error) }), 'error'))} /></div>
+          <div className="vd-setting-row"><span>{t('ui.settings.themeMode')}</span><div className="vd-setting-options" role="radiogroup" aria-label={t('ui.settings.themeMode')}><label><input type="radio" checked={themeMode === 'auto'} onChange={() => selectTheme('auto')} />{t('settings.theme.followSystem')}</label><label><input type="radio" checked={themeMode !== 'auto'} onChange={() => selectTheme(previousManualTheme.current)} />{t('ui.settings.manualTheme')}</label></div></div>
+          <div className="vd-setting-row"><span>{t('ui.settings.palette')}</span><div><div className="vd-theme-swatches" role="radiogroup" aria-label={t('settings.appearance')}>{themeOptions.map((theme, index) => <Tooltip key={theme.id} content={t(theme.labelKey)}><button type="button" role="radio" aria-label={t(theme.labelKey)} aria-checked={themeMode === theme.id} tabIndex={themeMode === theme.id || (themeMode === 'auto' && index === 0) ? 0 : -1} onClick={() => selectTheme(theme.id)} onKeyDown={event => { if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? themeOptions.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + themeOptions.length) % themeOptions.length; selectTheme(themeOptions[nextIndex].id); const buttons = event.currentTarget.closest('[role="radiogroup"]')?.querySelectorAll<HTMLButtonElement>('[role="radio"]'); buttons?.[nextIndex]?.focus(); }} data-theme-value={theme.id} style={{ '--swatch': theme.preview[2] } as React.CSSProperties}><span />{themeMode === theme.id && <i aria-hidden="true">✓</i>}</button></Tooltip>)}</div><small className="vd-palette-name">{themeMode === 'auto' ? t('settings.theme.followSystem') : t(themeOptions.find(theme => theme.id === themeMode)!.labelKey)}</small></div></div>
+        </SettingGroup>
+        <SettingGroup title={t('ui.settings.desktop')}><SettingsForm onSubmit={() => void saveGroup('desktop')} onInvalid={invalidForm}>
+          <div className="vd-setting-row"><span>{t('settings.launcher.visibility')}</span><div className="vd-setting-options" role="radiogroup" aria-label={t('settings.launcher.visibility')}>{(['always', 'downloading', 'hidden'] as LauncherVisibility[]).map(value => <label key={value}><input type="radio" name="launcher-visibility" checked={draft.launcherVisibility === value} onChange={() => edit('desktop', { launcherVisibility: value })} />{t(`settings.launcher.${value}`)}</label>)}</div></div>
+          <label className="vd-setting-toggle"><input type="checkbox" checked={draft.downloadStatusNotifications ?? true} onChange={event => edit('desktop', { downloadStatusNotifications: event.target.checked })} />{t('settings.downloadNotifications')}</label>{actions('desktop')}
+        </SettingsForm></SettingGroup>
+        <SettingGroup title={t('ui.settings.integration')} disclosure><SettingsForm onSubmit={() => void saveGroup('integration')}><label className="vd-setting-toggle"><input type="checkbox" checked={draft.associateDownloadLinks ?? true} onChange={event => edit('integration', { associateDownloadLinks: event.target.checked })} />{t('settings.associateDownloadLinks')}</label>{actions('integration')}</SettingsForm></SettingGroup>
+      </div>
+      <div hidden={active !== 'transfer'}>
+        <SettingGroup title={t('ui.settings.location')}>
+          <PathField label={t('settings.directory.label')} value={draft.downloadDirectory} onChange={value => { setDirectoryError(undefined); edit('directory', { downloadDirectory: value }); }} onCommit={value => { if (isDirty('directory')) void commitDirectory(value); }} error={directoryError} onBrowse={browseDirectory ? chooseDirectory : undefined} options={[{ label: t('ui.settings.defaultDirectory'), value: initial.downloadDirectory }, ...(initial.lastDownloadDirectory ? [{ label: t('ui.settings.lastDirectory'), value: initial.lastDownloadDirectory }] : [])]} />
+          <label className="vd-setting-toggle"><input type="checkbox" checked={draft.useLastDownloadDirectory ?? false} onChange={event => void saveGroup('directory', { useLastDownloadDirectory: event.target.checked })} />{t('ui.settings.useLast')}</label>
+          <p className="vd-setting-hint">{t(draft.useLastDownloadDirectory ? 'ui.settings.lastHint' : 'ui.settings.fixedHint')}</p>
+        </SettingGroup>
+        <SettingGroup title={t('ui.settings.concurrency')}><p className="vd-setting-hint">{t('ui.settings.concurrencyHint')}</p><SettingsForm onSubmit={() => void saveGroup('concurrency')} onInvalid={invalidForm}><div className="vd-setting-fields">{ariaField('maxConcurrentDownloads', 'concurrency', t('settings.aria2.maxTasks'), { min: 1, max: 64 })}{ariaField('maxConnectionsPerServer', 'concurrency', t('settings.aria2.maxConnections'), { min: 1, max: 16 })}</div>{actions('concurrency')}</SettingsForm></SettingGroup>
+        <SettingGroup title={t('ui.settings.bt')} disclosure><SettingsForm onSubmit={() => void saveGroup('bt')} onInvalid={invalidForm}><div className="vd-setting-fields">{ariaField('btSeedRatio', 'bt', t('settings.aria2.seedRatio'), { min: 0.1, max: 1000, step: 0.1 })}</div>{actions('bt')}</SettingsForm></SettingGroup>
+        <SettingGroup title={t('ui.settings.cloud')} disclosure><SettingsForm onSubmit={() => void saveGroup('cleanup')}><label className="vd-setting-toggle"><input type="checkbox" checked={draft.deleteTransferredShareFilesAfterDownload} onChange={event => edit('cleanup', { deleteTransferredShareFilesAfterDownload: event.target.checked })} />{t('settings.transferredCleanup')}</label>{actions('cleanup')}</SettingsForm></SettingGroup>
+      </div>
+      <div hidden={active !== 'network'}>
+        <SettingGroup title={t('ui.settings.bandwidth')}><p className="vd-setting-hint">{t('settings.unlimitedHint')}</p><SettingsForm onSubmit={() => void saveGroup('bandwidth')} onInvalid={invalidForm}><div className="vd-setting-fields vd-bandwidth-fields">{(['overallDownloadLimit', 'p2pUploadLimit', 'cloudUploadLimit'] as const).map(key => <SettingsField key={key} label={t(`settings.${key}`)} type="number" min="0" step="0.1" required value={rateInputs[key]} onChange={event => rateChange(key, event.target.value)} onBlur={() => setRateInputs(current => ({ ...current, [key]: Number(current[key] || 0).toFixed(1) }))} />)}</div>{actions('bandwidth')}</SettingsForm></SettingGroup>
+        <SettingGroup title={t('ui.settings.proxy')}><SettingsForm onSubmit={() => void saveGroup('proxy', { proxy: { ...draft.proxy, host: draft.proxy.host.trim(), username: draft.proxy.username.trim() } })} onInvalid={invalidForm}>
+          <div className="vd-setting-options" role="radiogroup" aria-label={t('settings.proxy.mode')}>{(['system', 'manual', 'direct'] as ProxyMode[]).map(mode => <label key={mode}><input type="radio" name="proxy-mode" checked={proxyMode(draft.proxy) === mode} onChange={() => edit('proxy', { proxy: withProxyMode(draft.proxy, mode) })} />{t(`settings.proxy.mode.${mode}`)}</label>)}</div><p className="vd-setting-hint">{t(`settings.proxy.mode.${proxyMode(draft.proxy)}Hint`)}</p>
+          <fieldset className="vd-setting-fields" disabled={proxyMode(draft.proxy) !== 'manual'} hidden={proxyMode(draft.proxy) !== 'manual'}>
+            <SelectField label={t('settings.proxy.protocol')} value={draft.proxy.protocol} options={[{ value: 'http', label: 'HTTP' }, { value: 'https', label: 'HTTPS' }]} onChange={value => edit('proxy', { proxy: { ...draft.proxy, protocol: value as ProxyProtocol } })} />
+            {field(t('settings.proxy.server'), draft.proxy.host, value => edit('proxy', { proxy: { ...draft.proxy, host: value } }), { required: true, placeholder: '127.0.0.1' })}
+            {field(t('settings.proxy.port'), draft.proxy.port, value => edit('proxy', { proxy: { ...draft.proxy, port: Number(value) } }), { type: 'number', min: 1, max: 65535, required: true })}
+            {field(t('settings.proxy.usernameOptional'), draft.proxy.username, value => edit('proxy', { proxy: { ...draft.proxy, username: value } }), { autoComplete: 'off' })}
+            {field(t('settings.proxy.passwordOptional'), draft.proxy.password, value => edit('proxy', { proxy: { ...draft.proxy, password: value } }), { type: 'password', autoComplete: 'new-password' })}
+          </fieldset>{actions('proxy')}
+        </SettingsForm></SettingGroup>
+      </div>
+      <div hidden={active !== 'advanced'}>
+        <SettingGroup title={t('settings.agent.title')} disclosure><AgentAccessSettings initial={initial.agentAccess} onSave={configureAgentAccess} onNotice={value => publish(value.message, value.kind)} /></SettingGroup>
+        <SettingGroup title={t('ui.settings.privacy')} disclosure><SettingsForm onSubmit={() => void savePrivacy()}><label className="vd-setting-toggle"><input type="checkbox" checked={privacyEnabled} disabled={privacyBusy} onChange={event => void togglePrivacy(event.target.checked)} />{t('settings.privacy.enabled')}</label><p className="vd-setting-hint">{t('settings.privacy.description')}</p><fieldset className="vd-setting-fields" disabled={!privacyEnabled || privacyBusy}>
+          {passwordConfigured && field(t('settings.privacy.currentPassword'), currentPassword, setCurrentPassword, { type: 'password', autoComplete: 'current-password' })}
+          {field(t('settings.privacy.newPassword'), newPassword, setNewPassword, { type: 'password', autoComplete: 'new-password', placeholder: passwordConfigured ? t('settings.privacy.keepPassword') : t('settings.privacy.passwordPlaceholder') })}
+          {!passwordConfigured && field(t('settings.privacy.confirmPassword'), confirmPassword, setConfirmPassword, { type: 'password', autoComplete: 'new-password' })}
+        </fieldset>{privacyError && <p className="vd-field-error" role="alert">{privacyError}</p>}<div className="vd-setting-actions"><button type="submit" className="secondary" disabled={!privacyEnabled || privacyBusy || !configurePrivacyDownload}>{t('settings.privacy.savePassword')}</button></div></SettingsForm></SettingGroup>
+        <SettingGroup title={t('ui.settings.video')} disclosure><SettingsForm onSubmit={() => void saveGroup('cookie', { videoCookieFile: draft.videoCookieFile?.trim() ?? '' })}><p className="vd-setting-hint">{t('settings.videoCookies.description')}</p><div className="vd-settings-path"><input aria-label={t('settings.videoCookies.path')} value={draft.videoCookieFile ?? ''} onChange={event => edit('cookie', { videoCookieFile: event.target.value })} placeholder={t('settings.videoCookies.placeholder')} /><button className="secondary" type="button" disabled={!browseVideoCookieFile} onClick={() => void chooseCookie()}>{t('settings.videoCookies.choose')}</button><button type="button" className="secondary" disabled={!draft.videoCookieFile} onClick={() => edit('cookie', { videoCookieFile: '' })}>{t('settings.videoCookies.clear')}</button></div>{actions('cookie')}</SettingsForm></SettingGroup>
+        <SettingGroup title={t('ui.settings.ai')} disclosure><SettingsForm onSubmit={() => void saveAi()} onInvalid={invalidForm}><label className="vd-setting-toggle"><input type="checkbox" checked={ai.enabled} onChange={event => changeAi({ enabled: event.target.checked })} />{t('settings.ai.enabled')}</label><p className="vd-setting-hint">{t('ui.settings.aiDisclosure')}</p><fieldset className="vd-setting-fields" disabled={!ai.enabled || aiBusy}>
+          {field(t('settings.ai.serviceAddress'), ai.baseUrl, value => changeAi({ baseUrl: value }), { required: true, type: 'url', placeholder: 'https://api.example.com/v1' })}
+          {field(t('settings.ai.apiKey'), aiKey, value => { setAiError({}); aiDirty.current = true; modelRequest.current += 1; setAiKey(value); }, { error: aiError.key, type: 'password', autoComplete: 'new-password', placeholder: ai.apiKeyConfigured ? t('settings.ai.apiKeyConfigured') : t('settings.ai.apiKeyPlaceholder') })}
+          <div><SelectField label={t('settings.ai.model')} value={ai.model} options={[{ value: '', label: t('settings.ai.selectModel') }, ...Array.from(new Set([...(ai.model ? [ai.model] : []), ...models])).map(value => ({ value, label: value }))]} onChange={value => changeAi({ model: value })} />{aiError.model && <p className="vd-field-error" role="alert">{aiError.model}</p>}</div><button className="secondary vd-model-loader" type="button" disabled={aiBusy || !loadAiModels} onClick={() => void fetchModels()}>{t('ui.settings.loadModels')}</button>
+        </fieldset><div className="vd-setting-actions"><button type="submit" className="secondary" disabled={aiBusy || !saveAiSettings}>{t('ui.settings.saveGroup', { group: t('ui.settings.ai') })}</button></div></SettingsForm></SettingGroup>
+        <SettingGroup title={t('ui.settings.rpc')} disclosure><SettingsForm onSubmit={() => void saveGroup('rpc', { aria2: { rpcToken: draft.aria2.rpcToken.trim() } })} onInvalid={invalidForm}><div className="vd-setting-fields">{ariaField('rpcPort', 'rpc', t('settings.aria2.rpcPort'), { min: 1024, max: 65535 })}<label><span>{t('settings.aria2.rpcTokenOptional')}</span><span className="vd-secret-control"><input aria-label={t('settings.aria2.rpcToken')} type={showRpcToken ? 'text' : 'password'} autoComplete="new-password" value={draft.aria2.rpcToken} onChange={event => edit('rpc', { aria2: { rpcToken: event.target.value } })} /><Tooltip content={showRpcToken ? t('settings.aria2.hideToken') : t('settings.aria2.showToken')}><button type="button" aria-label={showRpcToken ? t('settings.aria2.hideToken') : t('settings.aria2.showToken')} onClick={() => setShowRpcToken(value => !value)}><Eye visible={showRpcToken} /></button></Tooltip></span></label></div>{actions('rpc')}</SettingsForm></SettingGroup>
+        <SettingGroup title={t('ui.settings.diagnostics')} disclosure><SettingsForm onSubmit={() => void saveGroup('logging')}><label className="vd-setting-toggle"><input type="checkbox" checked={draft.aria2.debugLogging} onChange={event => edit('logging', { aria2: { debugLogging: event.target.checked } })} />{t('settings.debugLogging')}</label><p className="vd-setting-hint">{t('settings.debugLogging.description')}</p>{actions('logging')}</SettingsForm></SettingGroup>
+      </div>
     </div>
   </section>;
 }

@@ -34,6 +34,10 @@ pub enum ParseDownloadOutcome {
         provider: CloudProvider,
         url: String,
     },
+    AuthorizationRequired {
+        provider: CloudProvider,
+        reason: &'static str,
+    },
     AccessCodeRequired {
         provider: CloudProvider,
         message: &'static str,
@@ -497,7 +501,7 @@ pub(crate) fn download_submission_options_for_network(
         .map_err(|_| "设置锁不可用".to_string())?;
     let directory = destination_directory
         .map(str::to_owned)
-        .unwrap_or_else(|| settings.download_directory.clone());
+        .unwrap_or_else(|| settings.effective_download_directory().to_owned());
     let proxy = crate::network_proxy::task_route(&settings.proxy, network)?;
     drop(settings);
     Ok(UriSubmissionOptions {
@@ -648,6 +652,39 @@ pub(crate) fn parse_share_error_string(error: crate::cloud::QuarkError) -> Strin
     }
 }
 
+/// Only explicit account/session failures are resumable through authorization.
+/// Provider verification challenges and inaccessible shares keep their own errors.
+fn share_authorization_reason(error: &crate::cloud::QuarkError) -> Option<&'static str> {
+    use crate::cloud::QuarkError;
+    match error {
+        QuarkError::NotAuthorized => Some("not_authorized"),
+        QuarkError::AuthorizationExpired => Some("credentials_expired"),
+        QuarkError::WebAuthorizationRequired => Some("web_auth_required"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod share_authorization_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_session_failures_are_resumable_but_verification_is_not() {
+        use crate::cloud::QuarkError;
+        assert_eq!(share_authorization_reason(&QuarkError::NotAuthorized), Some("not_authorized"));
+        assert_eq!(share_authorization_reason(&QuarkError::AuthorizationExpired), Some("credentials_expired"));
+        assert_eq!(share_authorization_reason(&QuarkError::WebAuthorizationRequired), Some("web_auth_required"));
+        assert_eq!(share_authorization_reason(&QuarkError::CaptchaRequired), None);
+        assert_eq!(share_authorization_reason(&QuarkError::AccountMismatch), None);
+        let payload = serde_json::to_value(ParseDownloadOutcome::AuthorizationRequired {
+            provider: CloudProvider::Quark, reason: "credentials_expired",
+        }).unwrap();
+        assert_eq!(payload["kind"], "authorization_required");
+        assert_eq!(payload["provider"], "quark");
+        assert_eq!(payload["reason"], "credentials_expired");
+    }
+}
+
 /// The production preparation route after cloud-share handling. Keep ordinary
 /// task preparation here so UI acceptance exercises the same fallback as IPC.
 pub(crate) async fn prepare_non_share_download(
@@ -711,10 +748,16 @@ pub async fn parse_download(
                 url: page.into(),
             });
         }
-        return match crate::cloud::commands::inspect_cloud_share(app.clone(), candidate)
-            .await
-            .map_err(parse_share_error_string)?
-        {
+        let inspected = match crate::cloud::commands::inspect_cloud_share(app.clone(), candidate).await {
+            Ok(inspected) => inspected,
+            Err(error) => {
+                if let Some(reason) = share_authorization_reason(&error) {
+                    return Ok(ParseDownloadOutcome::AuthorizationRequired { provider, reason });
+                }
+                return Err(parse_share_error_string(error));
+            }
+        };
+        return match inspected {
             crate::cloud::share::ShareConfirmationOutcome::Confirmation(plan) => {
                 Ok(ParseDownloadOutcome::ShareConfirmation(plan))
             }
@@ -4131,6 +4174,12 @@ pub async fn update_settings(
     app: AppHandle,
 ) -> Result<AppSettings, String> {
     settings.download_directory = settings.download_directory.trim().to_string();
+    settings.last_download_directory = settings.last_download_directory.trim().to_string();
+    if !settings.last_download_directory.is_empty()
+        && !Path::new(&settings.last_download_directory).is_absolute()
+    {
+        return Err("上次下载目录必须是绝对路径".into());
+    }
     let download_directory = PathBuf::from(&settings.download_directory);
     if settings.download_directory.is_empty() || !download_directory.is_absolute() {
         return Err("下载目录必须是绝对路径".into());
@@ -4196,9 +4245,12 @@ pub async fn update_settings(
         .set_cloud_upload_limit(settings.cloud_upload_limit);
     {
         let mut current = state.settings.lock().map_err(|_| "设置锁不可用".to_string())?;
-        // The dedicated automation grant may change while engine/link settings
-        // await. A stale general settings form must never undo a revocation.
+        // Dedicated configuration commands may run while engine/link settings
+        // await. General settings must retain their latest confirmed values.
         settings.agent_access = current.agent_access.clone();
+        settings.ai = current.ai.clone();
+        settings.privacy_download_enabled = current.privacy_download_enabled;
+        settings.privacy_password_configured = current.privacy_password_configured;
         persist_settings(&state.settings_path, &settings)?;
         crate::network_proxy::publish_settings(&settings.proxy);
         *current = settings.clone();

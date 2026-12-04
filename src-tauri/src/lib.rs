@@ -523,6 +523,8 @@ pub fn run() -> i32 {
             settings.aria2.validate().map_err(std::io::Error::other)?;
             std::fs::write(&settings_path, serde_json::to_vec_pretty(&settings)?)?;
             let cloud_upload_limit = settings.cloud_upload_limit;
+            // The engine needs a stable startup directory. A remembered removable
+            // destination is applied per task, and must not prevent app startup.
             let destination = std::path::PathBuf::from(&settings.download_directory);
             std::fs::create_dir_all(&destination)?;
             let launch_config = Aria2LaunchConfig {

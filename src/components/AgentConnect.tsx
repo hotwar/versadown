@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from '../i18n';
 
 import { getAgentConnectionInfo } from '../lib/api';
@@ -7,6 +7,7 @@ export type { AgentConnectionInfo } from '../lib/types';
 
 interface AgentConnectProps {
   loadConnectionInfo?(lang: string): Promise<AgentConnectionInfo>;
+  onNotice?(notice: { kind: 'success' | 'error'; message: string }): void;
 }
 
 async function copyText(value: string) {
@@ -18,9 +19,11 @@ async function copyText(value: string) {
   await navigator.clipboard.writeText(value);
 }
 
-export function AgentConnect({ loadConnectionInfo = getAgentConnectionInfo }: AgentConnectProps) {
+export function AgentConnect({ loadConnectionInfo = getAgentConnectionInfo, onNotice }: AgentConnectProps) {
   const { t, locale } = useTranslation();
   const headingId = useId();
+  const noticeRef = useRef(onNotice);
+  noticeRef.current = onNotice;
   const [info, setInfo] = useState<AgentConnectionInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -36,9 +39,9 @@ export function AgentConnect({ loadConnectionInfo = getAgentConnectionInfo }: Ag
     setLoadFailed(false);
     setCopyStatus(null);
     void loadConnectionInfo(lang).then((result) => {
-      if (active) setInfo(result);
+      if (active) { setInfo(result); if (!result.executableExists) noticeRef.current?.({ kind: 'error', message: t('agentConnect.missingProgram') }); }
     }).catch(() => {
-      if (active) setLoadFailed(true);
+      if (active) { setLoadFailed(true); noticeRef.current?.({ kind: 'error', message: t('agentConnect.loadFailed') }); }
     }).finally(() => {
       if (active) setLoading(false);
     });
@@ -51,9 +54,9 @@ export function AgentConnect({ loadConnectionInfo = getAgentConnectionInfo }: Ag
     setCopyStatus(null);
     try {
       await copyText(kind === 'prompt' ? info.installationPrompt : info.configJson);
-      setCopyStatus(kind);
+      if (onNotice) onNotice({ kind: 'success', message: t(kind === 'prompt' ? 'agentConnect.copiedPrompt' : 'agentConnect.copiedJson') }); else setCopyStatus(kind);
     } catch {
-      setCopyStatus('error');
+      if (onNotice) onNotice({ kind: 'error', message: t('agentConnect.copyFailed') }); else setCopyStatus('error');
     } finally {
       setCopying(false);
     }
@@ -62,9 +65,9 @@ export function AgentConnect({ loadConnectionInfo = getAgentConnectionInfo }: Ag
   return <section className="agent-connect" aria-labelledby={headingId} aria-busy={loading || copying}>
     <h4 id={headingId}>{t('agentConnect.title')}</h4>
     <p className="agent-access-description">{t('agentConnect.description')}</p>
-    {loading && <p role="status">{t('agentConnect.loading')}</p>}
-    {loadFailed && <p role="alert" className="error">{t('agentConnect.loadFailed')}</p>}
-    {info && !info.executableExists && <p role="alert" className="error">{t('agentConnect.missingProgram')}</p>}
+    {loading && <p>{t('agentConnect.loading')}</p>}
+    {loadFailed && !onNotice && <p role="alert" className="error">{t('agentConnect.loadFailed')}</p>}
+    {info && !info.executableExists && !onNotice && <p role="alert" className="error">{t('agentConnect.missingProgram')}</p>}
     <div className="agent-access-actions">
       <button type="button" className="primary" disabled={loading || copying || !info?.executableExists} onClick={() => void copy('json')}>{t('agentConnect.copyJson')}</button>
       <button type="button" className="secondary" disabled={loading || copying || !info?.executableExists} onClick={() => void copy('prompt')}>{t('agentConnect.copyPrompt')}</button>

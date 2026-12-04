@@ -1,5 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
-import { readFileSync } from 'node:fs';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ParseConfirmDialog } from './ParseConfirmDialog';
 import { cloudCatalog } from '../test/cloudCatalog';
@@ -34,7 +33,7 @@ it('keeps discovered password masked until the user reveals it', async () => {
 
 it('labels BitTorrent confirmation choices as select-file semantics', () => {
   render(<ParseConfirmDialog result={{ ...result, isBitTorrent: true }} onConfirm={() => {}} onSelectionChange={() => {}} onClose={() => {}} />);
-  expect(screen.getByRole('heading', { name: '新建任务' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: '新建下载' })).toBeVisible();
   expect(screen.getAllByText('已选 2 / 2 个文件')).toHaveLength(2);
   expect(screen.getByRole('button', { name: /立即下载 2/ })).toBeVisible();
 });
@@ -44,8 +43,9 @@ it('offers a private download action only while privacy download is enabled', as
   const onConfirm = vi.fn();
   render(<ParseConfirmDialog result={result} privacyEnabled onConfirm={onConfirm} onSelectionChange={() => {}} onClose={() => {}} />);
 
-  expect(screen.getByRole('button', { name: /隐私下载 2/ })).toBeVisible();
-  await user.click(screen.getByRole('button', { name: /隐私下载 2/ }));
+  expect(screen.getByRole('checkbox', { name: '隐藏这些任务' })).toBeVisible();
+  await user.click(screen.getByRole('checkbox', { name: '隐藏这些任务' }));
+  await user.click(screen.getByRole('button', { name: /立即下载 2/ }));
   expect(onConfirm).toHaveBeenCalledWith(['a', 'b'], undefined, true);
 });
 
@@ -60,25 +60,16 @@ it('allows a direct single-file confirmation without parsed file metadata', asyn
     onClose={() => {}}
   />);
 
-  await user.click(screen.getByRole('button', { name: /隐私下载/ }));
+  await user.click(screen.getByRole('checkbox', { name: '隐藏这些任务' }));
+  await user.click(screen.getByRole('button', { name: /立即下载 1/ }));
 
   expect(onConfirm).toHaveBeenCalledWith([], undefined, true);
 });
 
-it('uses readable type for the confirmation download destination', () => {
-  const stylesheet = document.createElement('style');
-  stylesheet.textContent = readFileSync('src/styles.css', 'utf8');
-  document.head.appendChild(stylesheet);
-  try {
-    render(<ParseConfirmDialog result={result} downloadDirectory="D:\\" onConfirm={() => {}} onSelectionChange={() => {}} onClose={() => {}} />);
-
-    const destination = screen.getByRole('button', { name: '选择下载目录' });
-    expect(getComputedStyle(destination).fontSize).toBe('14px');
-    expect(getComputedStyle(destination.querySelector('strong')!).fontSize).toBe('14px');
-    expect(getComputedStyle(destination.querySelector('i')!).fontSize).toBe('14px');
-  } finally {
-    stylesheet.remove();
-  }
+it('offers an editable destination using the shared path field', () => {
+  render(<ParseConfirmDialog result={result} downloadDirectory="/Downloads" onConfirm={() => {}} onSelectionChange={() => {}} onClose={() => {}} />);
+  expect(screen.getByRole('textbox', { name: '下载到' })).toHaveValue('/Downloads');
+  expect(screen.getByRole('textbox', { name: '下载到' }).closest('.vd-path-field')).not.toBeNull();
 });
 
 it('offers a compact file-selection toolbar with select-all controls', async () => {
@@ -96,7 +87,7 @@ it('offers a compact file-selection toolbar with select-all controls', async () 
 it('keeps selection controls hidden while BitTorrent metadata is loading', () => {
   render(<ParseConfirmDialog result={{ ...result, resources: [], isBitTorrent: true }} onConfirm={() => {}} onSelectionChange={() => {}} onClose={() => {}} />);
 
-  expect(screen.getByText('正在获取文件信息…')).toBeVisible();
+  expect(screen.getAllByText('正在获取文件信息…')).toHaveLength(2);
   expect(screen.queryByRole('checkbox', { name: '全选文件' })).not.toBeInTheDocument();
 });
 
@@ -152,9 +143,46 @@ it('uses the torrent root as the title, hides the local path, formats byte sizes
   expect(screen.queryByText('D://合集/episode.mp4')).not.toBeInTheDocument();
   expect(screen.getByText('161.2 MB')).toBeVisible();
 
-  await user.click(screen.getByRole('button', { name: '选择下载目录' }));
+  await user.click(screen.getByRole('button', { name: '选择目录' }));
   expect(browseDirectory).toHaveBeenCalledWith('D:\\');
-  expect(await screen.findByText('E:\\Media')).toBeVisible();
+  expect(screen.getByRole('textbox', { name: '下载到' })).toHaveValue('E:\\Media');
   await user.click(screen.getByRole('button', { name: /立即下载 2/ }));
   expect(onConfirm).toHaveBeenCalledWith(['a', 'b'], 'E:\\Media');
+});
+
+
+it('keeps the real prepared selection and displays submission failure in its fixed feedback slot', async () => {
+  const onConfirm = vi.fn().mockRejectedValueOnce(new Error('Destination unavailable')).mockResolvedValueOnce(undefined);
+  render(<ParseConfirmDialog result={result} downloadDirectory="/Downloads" onConfirm={onConfirm} onSelectionChange={vi.fn()} onClose={vi.fn()} />);
+  await userEvent.click(screen.getByRole('button', { name: /立即下载 2/ }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Destination unavailable');
+  expect(screen.getByRole('checkbox', { name: '选择 part-01.zip' })).toBeChecked();
+  expect(screen.getByRole('checkbox', { name: '选择 part-02.zip' })).toBeChecked();
+  await userEvent.click(screen.getByRole('button', { name: /立即下载 2/ }));
+  expect(onConfirm).toHaveBeenNthCalledWith(2, ['a', 'b'], undefined);
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it('submits once and keeps fields fixed while allowing the window to close', async () => {
+  let finish!: () => void;
+  const onConfirm = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+  const onClose = vi.fn();
+  render(<ParseConfirmDialog result={result} privacyEnabled onConfirm={onConfirm} onSelectionChange={vi.fn()} onClose={onClose} />);
+  await userEvent.dblClick(screen.getByRole('button', { name: /立即下载 2/ }));
+  expect(onConfirm).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('checkbox', { name: '选择 part-01.zip' })).toBeDisabled();
+  expect(screen.getByRole('textbox', { name: '下载到' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '关闭确认窗口' })).toBeEnabled();
+  await userEvent.keyboard('{Escape}');
+  expect(onClose).toHaveBeenCalledOnce();
+  await act(async () => { finish(); });
+  expect(screen.getByRole('button', { name: /立即下载 2/ })).toBeEnabled();
+});
+
+
+it('asks for a file selection without implying that parsed metadata is still loading', () => {
+  render(<ParseConfirmDialog result={{ ...result, resources: result.resources.map(resource => ({ ...resource, selected: false })) }} onConfirm={vi.fn()} onSelectionChange={vi.fn()} onClose={vi.fn()} />);
+  expect(screen.getByRole('status')).toHaveTextContent('请选择要下载的文件');
+  expect(screen.queryByText('正在获取文件信息…')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /立即下载 0/ })).toBeDisabled();
 });

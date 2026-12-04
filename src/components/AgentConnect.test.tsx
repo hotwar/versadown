@@ -86,3 +86,12 @@ it('keeps copying disabled when loading fails and lets the user retry', async ()
   await user.click(screen.getByRole('button', { name: '重新检查' }));
   await waitFor(() => expect(screen.getByRole('button', { name: '复制 MCP JSON' })).toBeEnabled());
 });
+
+
+it('routes connection failures to the shared channel without a second local alert', async () => {
+  const onNotice = vi.fn();
+  render(<AgentConnect loadConnectionInfo={vi.fn().mockRejectedValue(new Error('offline'))} onNotice={onNotice} />);
+  await waitFor(() => expect(onNotice).toHaveBeenCalledWith({ kind: 'error', message: expect.stringContaining('无法读取接入信息') }));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '重新检查' })).toBeVisible();
+});

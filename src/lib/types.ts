@@ -161,6 +161,12 @@ export interface CloudShareAccessCodeRequired {
   message: string;
 }
 
+/** A resumable share parse; authorization does not create a download. */
+export interface CloudShareAuthorizationRequired {
+  provider: CloudShareProvider;
+  reason: 'not_authorized' | 'credentials_expired' | 'web_auth_required';
+}
+
 export interface BrowserShareOpened {
   provider: CloudShareProvider;
   /** The canonical share page the window shows; capture events name the same page. */
@@ -168,13 +174,14 @@ export interface BrowserShareOpened {
 }
 
 export type ParseDownloadResult =
-  | { task: QueueTask; confirmation?: never; shareAccessCodeRequired?: never; duplicate?: never; videos?: never; browserShare?: never }
-  | { confirmation: ParseResult; task?: never; shareAccessCodeRequired?: never; duplicate?: never; videos?: never; browserShare?: never }
-  | { shareAccessCodeRequired: CloudShareAccessCodeRequired; task?: never; confirmation?: never; duplicate?: never; videos?: never; browserShare?: never }
-  | { duplicate: DuplicateDownload; task?: never; confirmation?: never; shareAccessCodeRequired?: never; videos?: never; browserShare?: never }
-  | { videos: VideoPreview[]; task?: never; confirmation?: never; shareAccessCodeRequired?: never; duplicate?: never; browserShare?: never }
+  | { task: QueueTask; confirmation?: never; shareAccessCodeRequired?: never; duplicate?: never; videos?: never; browserShare?: never; shareAuthorizationRequired?: never }
+  | { confirmation: ParseResult; task?: never; shareAccessCodeRequired?: never; duplicate?: never; videos?: never; browserShare?: never; shareAuthorizationRequired?: never }
+  | { shareAccessCodeRequired: CloudShareAccessCodeRequired; task?: never; confirmation?: never; duplicate?: never; videos?: never; browserShare?: never; shareAuthorizationRequired?: never }
+  | { duplicate: DuplicateDownload; task?: never; confirmation?: never; shareAccessCodeRequired?: never; videos?: never; browserShare?: never; shareAuthorizationRequired?: never }
+  | { videos: VideoPreview[]; task?: never; confirmation?: never; shareAccessCodeRequired?: never; duplicate?: never; browserShare?: never; shareAuthorizationRequired?: never }
   /** A share that needs a browser capture after destination/privacy confirmation. */
-  | { browserShare: BrowserShareOpened; task?: never; confirmation?: never; shareAccessCodeRequired?: never; duplicate?: never; videos?: never };
+  | { browserShare: BrowserShareOpened; task?: never; confirmation?: never; shareAccessCodeRequired?: never; duplicate?: never; videos?: never; shareAuthorizationRequired?: never }
+  | { shareAuthorizationRequired: CloudShareAuthorizationRequired; task?: never; confirmation?: never; shareAccessCodeRequired?: never; duplicate?: never; videos?: never; browserShare?: never };
 
 export type ProxyProtocol = 'http' | 'https';
 export type LauncherVisibility = 'always' | 'downloading' | 'hidden';
@@ -245,7 +252,10 @@ export interface AgentAccessSettings {
 }
 
 export interface AppSettings {
+  /** Fixed default; creating a task never overwrites this value. */
   downloadDirectory: string;
+  lastDownloadDirectory?: string;
+  useLastDownloadDirectory?: boolean;
   launcherVisibility: LauncherVisibility;
   proxy: ProxySettings;
   videoCookieFile?: string;

@@ -312,8 +312,8 @@ button,input,textarea{font:inherit}button{color:inherit}
 .cloud-share-options .cloud-share-checkbox input[type="checkbox"]{flex:0 0 auto;margin:0}
 
 /* Typography stays regular by default; hierarchy comes from size, color, and spacing. */
-body *{font-weight:400!important}
-.brand h1,.speed-summary strong,.transfer-live .transfer-speed{font-weight:700!important}
+body:not(:has(.v009-workspace)) *{font-weight:400!important}
+body:not(:has(.v009-workspace)) :is(.brand h1,.speed-summary strong,.transfer-live .transfer-speed){font-weight:700!important}
 .cloud-provider-auths .cloud-manager{font-size:13px}.cloud-provider-auths .cloud-heading h2{font-size:18px}.cloud-provider-auths .cloud-manager button,.cloud-provider-auths .cloud-manager input{font-size:13px}.cloud-provider-auths .cloud-authorization-feedback,.cloud-provider-auths .cloud-operation-status{font-size:11px}.cloud-provider-auths .cloud-connected-account .cloud-account-name{font-size:13px}
 .cloud-operation-status{display:flex;align-items:center;justify-content:space-between;gap:12px}.cloud-authorization-continuation{flex:0 0 auto}
 .cloud-upload-status-content{display:grid;gap:6px;min-width:0;flex:1;overflow-wrap:anywhere}.cloud-upload-status-content p{margin:0}

@@ -3,9 +3,13 @@ import type { CloudAccount, CloudProvider, ProviderDescriptor } from '../lib/clo
 import { accountRecoveryAction, CloudManager, CloudManagerClient, errorMessage } from './CloudManager';
 import { useTranslation } from '../i18n';
 import { cloudProviderLabel } from '../i18n/cloudProviderLabel';
+import { CloudAuthorizationDialog } from './CloudAuthorizationDialog';
+import { Icon, StatusRegion, useFeedback } from '../ui';
 
 export interface CloudWorkspaceProps {
   client: CloudManagerClient;
+  authorizedAccount?: CloudAccount | null;
+  visible?: boolean;
   activePage: CloudWorkspacePage;
   onPageChange: Dispatch<SetStateAction<CloudWorkspacePage>>;
   onProvidersChange(providers: readonly ProviderDescriptor[]): void;
@@ -63,7 +67,7 @@ function saveProviderCardOrder(order: readonly CloudProvider[]) {
 
 type AccountRecoveryError = { action: 'retry' | 'expired' | 'web'; message: string };
 
-export function CloudWorkspace({ client, activePage, onPageChange, onProvidersChange, onDownloadTask, privacyDownloadEnabled = false }: CloudWorkspaceProps) {
+export function CloudWorkspace({ authorizedAccount, visible = true, client, activePage, onPageChange, onProvidersChange, onDownloadTask, privacyDownloadEnabled = false }: CloudWorkspaceProps) {
   const { t } = useTranslation();
   const [accounts, setAccounts] = useState<readonly CloudAccount[]>([]);
   const [catalog, setCatalog] = useState<readonly ProviderDescriptor[]>([]);
@@ -72,7 +76,11 @@ export function CloudWorkspace({ client, activePage, onPageChange, onProvidersCh
   const recoveringAccounts = loadingCatalog || pendingProviders.length > 0;
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
   const [accountErrors, setAccountErrors] = useState<Partial<Record<CloudProvider, AccountRecoveryError>>>({});
+  const [managedProvider, setManagedProvider] = useState<CloudProvider | null>(null);
+  useEffect(() => { if (!visible) setManagedProvider(null); }, [visible]);
+  const { feedback, publish, clear } = useFeedback();
   const recoveryGeneration = useRef(0);
+  const providerRevisions = useRef<Partial<Record<CloudProvider, number>>>({});
   const [visitedAccounts, setVisitedAccounts] = useState<ReadonlySet<string>>(() => new Set());
   const [providerCardOrder, setProviderCardOrder] = useState<readonly CloudProvider[]>(savedProviderCardOrder);
   const [providerCardPreviewOrder, setProviderCardPreviewOrder] = useState<readonly CloudProvider[] | null>(null);
@@ -96,7 +104,16 @@ export function CloudWorkspace({ client, activePage, onPageChange, onProvidersCh
 
   useEffect(() => () => { pendingProviderCardDrag.current?.preview?.remove(); }, []);
 
-  function acceptAccount(account: CloudAccount) {
+  function advanceProviderRevision(provider: CloudProvider) {
+    return providerRevisions.current[provider] = (providerRevisions.current[provider] ?? 0) + 1;
+  }
+
+  function acceptAccount(account: CloudAccount, source: 'authorization' | 'recovery' = 'authorization') {
+    if (source === 'authorization') {
+      // A new session is authoritative even when startup restoration is pending.
+      advanceProviderRevision(account.provider);
+      setPendingProviders(current => current.filter(provider => provider !== account.provider));
+    }
     setAccountErrors(current => {
       const next = { ...current };
       delete next[account.provider];
@@ -107,15 +124,19 @@ export function CloudWorkspace({ client, activePage, onPageChange, onProvidersCh
       : [...current, account]);
   }
 
+  useEffect(() => { if (authorizedAccount && catalog.some(item => item.provider === authorizedAccount.provider)) acceptAccount(authorizedAccount); }, [authorizedAccount, catalog]);
+
   async function restoreProvider(provider: CloudProvider, generation = recoveryGeneration.current) {
+    const revision = advanceProviderRevision(provider);
+    const isCurrent = () => generation === recoveryGeneration.current && revision === providerRevisions.current[provider];
     setPendingProviders(current => [...current, provider]);
     try {
       const account = await client.getCloudAccount(provider);
-      if (generation !== recoveryGeneration.current) return;
+      if (!isCurrent()) return;
       if (account.provider !== provider) throw new Error(t('cloud.authorization.providerMismatch'));
-      acceptAccount(account);
+      acceptAccount(account, 'recovery');
     } catch (error) {
-      if (generation !== recoveryGeneration.current) return;
+      if (!isCurrent()) return;
       const action = accountRecoveryAction(error);
       setAccountErrors(current => {
         const next = { ...current };
@@ -124,7 +145,7 @@ export function CloudWorkspace({ client, activePage, onPageChange, onProvidersCh
         return next;
       });
     } finally {
-      if (generation === recoveryGeneration.current) setPendingProviders(current => current.filter(item => item !== provider));
+      if (isCurrent()) setPendingProviders(current => current.filter(item => item !== provider));
     }
   }
 
@@ -154,6 +175,8 @@ export function CloudWorkspace({ client, activePage, onPageChange, onProvidersCh
   }, [client, onPageChange]);
 
   function removeAccount(provider: CloudProvider) {
+    advanceProviderRevision(provider);
+    setPendingProviders(current => current.filter(item => item !== provider));
     setAccounts((current) => current.filter((account) => account.provider !== provider));
     onPageChange(current => current === provider ? 'management' : current);
   }
@@ -255,43 +278,51 @@ export function CloudWorkspace({ client, activePage, onPageChange, onProvidersCh
     if (pending && pending.pointerId === event.pointerId) clearProviderCardDrag(pending);
   }
 
+  function reorderByKeyboard(provider: CloudProvider, direction: -1 | 1) {
+    const order = managementCatalog.map(item => item.provider), index = order.indexOf(provider), target = order[index + direction];
+    if (!target) return;
+    const next = reorderProviderCards(order, provider, target, direction > 0);
+    setProviderCardOrder(next);
+    saveProviderCardOrder(next);
+  }
+
+  const managedDescriptor = catalog.find(item => item.provider === managedProvider);
+  const firstRecoveryFailure = Object.values(accountErrors).find(failure => failure?.action === 'retry');
+  const statusMessage = recoveryError ? t('cloud.recoveryFailed', { detail: recoveryError }) : firstRecoveryFailure?.message ?? feedback?.message ?? (recoveringAccounts ? t('cloud.readingAccountStatus') : undefined);
+  const statusKind = recoveryError || firstRecoveryFailure ? 'error' : feedback?.kind ?? 'working';
+
   return <section className={`cloud-workspace${activePage === 'management' ? '' : ' cloud-workspace--files'}`} aria-label={t('cloud.workspace')}>
     {activePage === 'management' && <section className="cloud-management-panel" aria-label={t('cloud.management')}>
-      {recoveringAccounts && <div className="cloud-account-recovery" role="status" aria-label={t('cloud.readingAccountStatus')}><i aria-hidden="true" /><span>{t('cloud.readingAccountStatus')}…</span></div>}
-      {recoveryError && <p className="cloud-operation-status error" role="alert">{t('cloud.recoveryFailed', { detail: recoveryError })}</p>}
-      <div className="cloud-provider-auths" onPointerMove={updateProviderCardDrag} onPointerUp={finishProviderCardDrag} onPointerCancel={cancelProviderCardDrag}>{managementCatalog.map((descriptor) => {
+      <StatusRegion message={statusMessage} kind={statusKind} onDismiss={feedback ? () => clear() : undefined}/>
+      <div className="vd-cloud-account-title"><h2>{t('ui.cloud.accounts')}</h2></div>
+      <div className="vd-cloud-account-table" role="table" aria-label={t('ui.cloud.accountTable')}>
+      <div className="vd-cloud-account-row vd-cloud-account-columns" role="row"><span role="columnheader" aria-label={t('ui.cloud.sortAccounts')}/><span role="columnheader">{t('ui.cloud.provider')}</span><span role="columnheader">{t('ui.cloud.account')}</span><span role="columnheader">{t('ui.cloud.authorizationState')}</span><span role="columnheader">{t('ui.cloud.actions')}</span></div>
+      <div className="cloud-provider-auths" role="rowgroup" onPointerMove={updateProviderCardDrag} onPointerUp={finishProviderCardDrag} onPointerCancel={cancelProviderCardDrag}>{managementCatalog.map((descriptor) => {
         const { provider } = descriptor;
         const providerName = cloudProviderLabel(provider, t);
         const failure = accountErrors[provider];
         const pending = pendingProviders.includes(provider);
-        if (pending || failure?.action === 'retry') return <section key={provider} className={`cloud-manager cloud-authorization cloud-provider-${provider}`} aria-label={t('cloud.accountRecovery', { name: providerName })}>
-          <header className="cloud-heading"><h2>{t('cloud.providerDrive', { name: providerName })}</h2></header>
-          {pending ? <p role="status">{t('cloud.readingAccountStatus')}…</p> : <>
-            <p className="cloud-operation-status error" role="alert">{failure?.message}</p>
-            <button type="button" className="secondary" onClick={() => void restoreProvider(provider)}>{t('common.retryAction')}</button>
-          </>}
-        </section>;
         const account = accounts.find((item) => item.provider === provider);
-        return <CloudManager
-          key={`${provider}:${account?.id ?? 'unauthorized'}`}
-          descriptor={descriptor}
-          provider={provider}
-          client={client}
-          initialAccount={account ?? null}
-          recoveryAuthorization={failure?.action}
-          privacyDownloadEnabled={privacyDownloadEnabled}
-          authorizationOnly
-          restoreOnMount={false}
-          authorizationCardDrag={{
-            dragging: draggingProvider === provider,
-            dropTarget: dropTargetProvider === provider,
-            onPointerDown: (event) => beginProviderCardDrag(provider, event),
-          }}
-          onAccountAuthorized={acceptAccount}
-          onAccountLoggedOut={removeAccount}
-        />;
-      })}</div>
+        const state = pending ? 'working' : failure ? 'warning' : account ? 'success' : 'idle';
+        const stateLabel = pending ? t('ui.cloud.checking') : failure?.action === 'expired' ? t('ui.cloud.authorizationExpired') : failure ? t('ui.cloud.needsAttention') : account ? t('ui.cloud.authorized') : t('ui.cloud.notAuthorized');
+        const stateHint = pending ? t('cloud.readingAccountStatus') : failure?.message ?? (!account ? t('cloud.authorization.notAuthorized') : undefined);
+        return <div key={provider} role="row" data-cloud-provider={provider} className={`cloud-manager vd-cloud-account-row${draggingProvider === provider ? ' cloud-provider-dragging' : ''}${dropTargetProvider === provider ? ' cloud-provider-drop-target' : ''}`}>
+          <span role="cell"><span className="vd-cloud-reorder" role="button" tabIndex={0} aria-label={t('ui.cloud.reorderProvider', { name: providerName })} data-tooltip={t('ui.cloud.reorderHint')}
+            onPointerDown={event => beginProviderCardDrag(provider, event)} onKeyDown={event => { if (event.key === 'ArrowUp' || event.key === 'ArrowDown') { event.preventDefault(); reorderByKeyboard(provider, event.key === 'ArrowUp' ? -1 : 1); } }}>⠿</span></span>
+          <span role="cell" className="vd-cloud-provider-name"><Icon name="cloud" size={15}/>{providerName}</span>
+          <span role="cell" className="vd-cloud-account-name" title={account?.displayName}>{account?.displayName || '—'}</span>
+          <span role="cell" className="vd-cloud-account-state" data-state={state} data-tooltip={stateHint}>{stateLabel}</span>
+          <span role="cell" className="vd-cloud-account-actions">
+            {failure?.action === 'retry' ? <button type="button" className="vd-text-button" disabled={pending} onClick={() => void restoreProvider(provider)}>{t('common.retryAction')}</button> : <button type="button" className="vd-text-button" disabled={pending} onClick={() => setManagedProvider(provider)}>{account ? t('ui.cloud.manageAccount') : t('ui.cloud.authorize')}</button>}
+            {account && <button type="button" className="vd-icon-button" aria-label={t('ui.cloud.openDrive', { name: providerName })} data-tooltip={t('cloud.action.open')} onClick={() => onPageChange(provider)}><Icon name="folder" size={16}/></button>}
+          </span>
+        </div>;
+      })}</div></div>
     </section>}
+    {managedDescriptor && <CloudAuthorizationDialog descriptor={managedDescriptor} client={client} initialAccount={accounts.find(account => account.provider === managedProvider)}
+      recoveryAuthorization={accountErrors[managedDescriptor.provider]?.action === 'expired' ? 'expired' : accountErrors[managedDescriptor.provider]?.action === 'web' ? 'web' : undefined}
+      onClose={() => setManagedProvider(null)} onAuthorized={account => { acceptAccount(account); setManagedProvider(null); publish(t('ui.cloud.accountReady', { name: cloudProviderLabel(account.provider, t) }), 'success', { replace: true }); }}
+      onLoggedOut={provider => { removeAccount(provider); setManagedProvider(null); publish(t('ui.cloud.accountRemoved', { name: cloudProviderLabel(provider, t) }), 'success', { replace: true }); }}/>}
 
     {/* Keep visited account workspaces alive during navigation, including their
         in-flight upload callbacks and results. Removing/replacing an account
@@ -302,7 +333,7 @@ export function CloudWorkspace({ client, activePage, onPageChange, onProvidersCh
       provider={account.provider}
       client={client}
       initialAccount={account}
-      workspaceVisible={accountKey(account) === activeKey}
+      workspaceVisible={visible && accountKey(account) === activeKey}
       privacyDownloadEnabled={privacyDownloadEnabled}
       restoreOnMount={false}
       showSessionActions={false}

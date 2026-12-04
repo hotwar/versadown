@@ -14,6 +14,63 @@ function CloudWorkspace(props: Omit<CloudWorkspaceProps, 'activePage' | 'onPageC
 }
 import { cloudCatalog } from '../test/cloudCatalog';
 
+function providerRow(label: string) {
+  return within(screen.getByRole('table', { name: '网盘账号和授权状态' })).getByText(label).closest<HTMLElement>('[role="row"]')!;
+}
+async function findProviderRow(label: string) {
+  const table = await screen.findByRole('table', { name: '网盘账号和授权状态' });
+  return (await within(table).findByText(label)).closest<HTMLElement>('[role="row"]')!;
+}
+async function openAccount(label: string) {
+  const row = await findProviderRow(label);
+  const action = within(row).getByRole('button', { name: /^(授权|管理)$/ });
+  await waitFor(() => expect(action).toBeEnabled());
+  fireEvent.click(action);
+  return screen.findByRole('dialog', { name: `${label}账号授权` });
+}
+function accountOrder() {
+  return [...document.querySelectorAll<HTMLElement>('.cloud-provider-auths > [data-cloud-provider]')].map(row => row.dataset.cloudProvider);
+}
+
+it.each(['success', 'expired'] as const)('keeps fresh authorization when an older account recovery completes with %s', async outcome => {
+  const client = createClient({ pikpak: { id: 'p', displayName: 'other-account', provider: 'pikpak', authMethod: 'password' } });
+  let finishRecovery!: (account: TestAccount) => void, failRecovery!: (reason: unknown) => void;
+  const recovery = new Promise<TestAccount>((resolve, reject) => { finishRecovery = resolve; failRecovery = reject; });
+  client.getCloudProviderCatalog.mockResolvedValue([cloudCatalog[0], cloudCatalog[1]]);
+  client.getCloudAccount.mockImplementation(provider => provider === 'quark' ? recovery : Promise.resolve({ id: 'p', displayName: 'other-account', provider: 'pikpak', authMethod: 'password' }));
+  const view = render(<CloudWorkspace client={client}/>);
+  await waitFor(() => expect(client.getCloudAccount).toHaveBeenCalledWith('quark'));
+  const fresh = { id: 'new', displayName: 'new-account', provider: 'quark', authMethod: 'web' } as const;
+  view.rerender(<CloudWorkspace client={client} authorizedAccount={fresh}/>);
+  expect(await within(providerRow('夸克网盘')).findByText('new-account')).toBeVisible();
+  expect(within(providerRow('夸克网盘')).getByRole('button', { name: '管理' })).toBeEnabled();
+  await act(async () => {
+    if (outcome === 'success') finishRecovery({ id: 'old', displayName: 'old-account', provider: 'quark', authMethod: 'web' });
+    else failRecovery({ code: 'credentials_expired', message: 'old-session-expired' });
+  });
+  expect(within(providerRow('夸克网盘')).getByText('new-account')).toBeVisible();
+  expect(within(providerRow('夸克网盘')).getByRole('button', { name: '管理' })).toBeEnabled();
+  expect(within(providerRow('夸克网盘')).getByText('已授权', { exact: true })).toBeVisible();
+  expect(within(providerRow('PikPak 网盘')).getByText('other-account')).toBeVisible();
+  expect(screen.queryByText('old-account')).not.toBeInTheDocument();
+  expect(screen.queryByText('old-session-expired')).not.toBeInTheDocument();
+  expect(providerRow('夸克网盘')).not.toHaveTextContent('凭据已过期');
+});
+
+it('accepts a new account before the catalog arrives without being replaced by startup recovery', async () => {
+  const client = createClient();
+  let finishCatalog!: (catalog: readonly ProviderDescriptor[]) => void, finishRecovery!: (account: TestAccount) => void;
+  client.getCloudProviderCatalog.mockReturnValue(new Promise(resolve => { finishCatalog = resolve; }));
+  client.getCloudAccount.mockReturnValue(new Promise(resolve => { finishRecovery = resolve; }));
+  const fresh = { id: 'new', displayName: 'new-account', provider: 'quark', authMethod: 'web' } as const;
+  render(<CloudWorkspace client={client} authorizedAccount={fresh}/>);
+  await act(async () => { finishCatalog([cloudCatalog[0]]); });
+  expect(await within(providerRow('夸克网盘')).findByText('new-account')).toBeVisible();
+  await act(async () => { finishRecovery({ id: 'old', displayName: 'old-account', provider: 'quark', authMethod: 'web' }); });
+  expect(within(providerRow('夸克网盘')).getByText('new-account')).toBeVisible();
+  expect(screen.queryByText('old-account')).not.toBeInTheDocument();
+});
+
 it.each(['success', 'failure'] as const)('retains in-progress uploads across providers but clears the %s result on a later provider switch', async (outcome) => {
   const user = userEvent.setup();
   let finish!: (value: any) => void;
@@ -60,11 +117,11 @@ it.each(['success', 'failure'] as const)('retains in-progress uploads across pro
   expect(screen.queryByText(message)).not.toBeInTheDocument();
   expect(client.uploadCloudFiles).toHaveBeenCalledTimes(1);
   await user.click(screen.getByRole('button', { name: '我的网盘' }));
-  const card = screen.getByRole('region', { name: '夸克网盘账号授权' });
+  const card = await openAccount('夸克网盘');
   await user.click(within(card).getByRole('button', { name: '退出授权' }));
   await user.click(screen.getByRole('button', { name: '确认退出授权' }));
   await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
-  const authorization = screen.getByRole('region', { name: '夸克网盘账号授权' });
+  const authorization = await openAccount('夸克网盘');
   await user.click(within(authorization).getByRole('button', { name: '使用网页授权' }));
   await act(async () => { client.emitAuthorization({ id: 'different-account', displayName: 'other', provider: 'quark', authMethod: 'web' }); });
   await user.click(screen.getByRole('button', { name: '夸克网盘' }));
@@ -117,6 +174,7 @@ it('adds the authorized workspace immediately from the completion event', async 
   client.getCloudProviderCatalog.mockResolvedValue([cloudCatalog[0]]);
   client.getCloudAccount.mockRejectedValue({ code: 'web_auth_required', message: '请在官方网盘完成验证' });
   render(<CloudWorkspace client={client} />);
+  await openAccount('夸克网盘');
   fireEvent.click(await screen.findByRole('button', { name: '使用网页授权' }));
   await act(async () => {});
   await act(async () => { receive?.({ provider: 'quark', state: 'Ready', account: { id: 'q', displayName: 'alice', provider: 'quark', authMethod: 'web' } }); });
@@ -135,16 +193,16 @@ it('retries only the affected account after an inconclusive startup check withou
     : { code: 'credential_storage_error', message: '凭据存储暂不可用' }));
   render(<CloudWorkspace client={client} />);
   await screen.findByText('网页验证服务连接中断');
-  const quarkCard = screen.getByRole('region', { name: '夸克网盘账号恢复' });
-  const pikpakCard = screen.getByRole('region', { name: 'PikPak 网盘账号恢复' });
-  expect(within(pikpakCard).getByText('凭据存储暂不可用')).toBeVisible();
+  const quarkCard = providerRow('夸克网盘');
+  const pikpakCard = providerRow('PikPak 网盘');
+  expect(pikpakCard.querySelector('.vd-cloud-account-state')).toHaveAttribute('data-tooltip', '凭据存储暂不可用');
   expect(screen.queryByText('授权过期，请重新登录')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '使用网页授权' })).not.toBeInTheDocument();
   expect(screen.queryByLabelText('密码')).not.toBeInTheDocument();
   client.getCloudAccount.mockResolvedValueOnce({ id: 'q1', displayName: 'alice', provider: 'quark', authMethod: 'web' });
   await user.click(within(quarkCard).getByRole('button', { name: '重试' }));
   expect(await screen.findByRole('button', { name: '夸克网盘' })).toBeVisible();
-  expect(within(pikpakCard).getByText('凭据存储暂不可用')).toBeVisible();
+  expect(pikpakCard.querySelector('.vd-cloud-account-state')).toHaveAttribute('data-tooltip', '凭据存储暂不可用');
   expect(client.getCloudAccount).toHaveBeenCalledTimes(3);
   expect(client.getCloudAccount).toHaveBeenLastCalledWith('quark');
   expect(client.loginCloudWithPassword).not.toHaveBeenCalled();
@@ -156,7 +214,7 @@ it.each(['credentials_expired', 'web_auth_required'])('offers the specified auth
   client.getCloudProviderCatalog.mockResolvedValue([cloudCatalog[1]]);
   client.getCloudAccount.mockRejectedValue({ code });
   render(<CloudWorkspace client={client} />);
-  const card = await screen.findByRole('region', { name: 'PikPak 网盘账号授权' });
+  const card = await openAccount('PikPak 网盘');
   expect(within(card).getByRole('button', { name: '使用网页授权' })).toBeVisible();
   if (code === 'credentials_expired') {
     expect(within(card).getByText('授权过期，请重新登录')).toBeVisible();
@@ -180,8 +238,8 @@ it('renders the backend catalog order and labels', async () => {
   const client = createClient();
   client.getCloudProviderCatalog.mockResolvedValue([cloudCatalog[6], { ...cloudCatalog[0], displayName: '目录名称' }, cloudCatalog[2]]);
   render(<CloudWorkspace client={client as never} />);
-  await screen.findByRole('region', { name: '夸克网盘账号授权' });
-  expect(screen.getAllByRole('region').filter(region => region.getAttribute('aria-label')?.endsWith('账号授权')).map(region => region.getAttribute('aria-label'))).toEqual(['UC 网盘账号授权', '夸克网盘账号授权', '百度网盘账号授权']);
+  await findProviderRow('夸克网盘');
+  expect(accountOrder()).toEqual(['uc', 'quark', 'baidu']);
 });
 
 function createClient(accounts: Record<string, TestAccount | undefined> = {}) {
@@ -219,8 +277,8 @@ it('defaults to the cloud management page and lists every supported provider the
   expect(screen.getByRole('region', { name: '网盘管理' })).toBeVisible();
   expect(screen.queryByText('添加网盘')).not.toBeInTheDocument();
   expect(screen.queryByText(/成功连接后会生成独立的文件管理标签/)).not.toBeInTheDocument();
-  expect(screen.getByRole('region', { name: '夸克网盘账号授权' })).toBeVisible();
-  expect(screen.getByRole('region', { name: 'PikPak 网盘账号授权' })).toBeVisible();
+  expect(providerRow('夸克网盘')).toBeVisible();
+  expect(providerRow('PikPak 网盘')).toBeVisible();
   expect(screen.queryByRole('button', { name: '夸克网盘' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'PikPak 网盘' })).not.toBeInTheDocument();
   expect(screen.queryByRole('tree')).not.toBeInTheDocument();
@@ -233,14 +291,16 @@ it('keeps one provider workspace submenu after logout and login as a different a
   client.getCloudProviderCatalog.mockResolvedValue([cloudCatalog[0]]);
   client.completeCloudAuthorization.mockResolvedValue({ id: 'new', displayName: 'new-bob', provider: 'quark', authMethod: 'web' });
   render(<CloudWorkspace client={client} />);
-  await screen.findByText('· old-alice');
+  await screen.findByText('old-alice');
+  await openAccount('夸克网盘');
   await user.click(screen.getByRole('button', { name: '退出授权' }));
   await user.click(screen.getByRole('button', { name: '确认退出授权' }));
   await waitFor(() => expect(screen.queryByRole('button', { name: '夸克网盘' })).not.toBeInTheDocument());
+  await openAccount('夸克网盘');
   await user.click(screen.getByRole('button', { name: '使用网页授权' }));
   await user.click(screen.getByRole('button', { name: '我已完成授权' }));
-  expect(await screen.findByText('· new-bob')).toBeVisible();
-  expect(screen.queryByText('· old-alice')).not.toBeInTheDocument();
+  expect(await screen.findByText('new-bob')).toBeVisible();
+  expect(screen.queryByText('old-alice')).not.toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: '夸克网盘' })).toHaveLength(1);
   await user.click(screen.getByRole('button', { name: '夸克网盘' }));
   expect(await screen.findByRole('tree', { name: '夸克网盘文件' })).toBeVisible();
@@ -252,7 +312,7 @@ it('renders authorization cards for every newly supported cloud service', async 
   render(<CloudWorkspace client={client as never} />);
 
   for (const label of ['百度网盘', '天翼云盘', '阿里云盘', '迅雷网盘']) {
-    expect(await screen.findByRole('region', { name: `${label}账号授权` })).toBeVisible();
+    expect(await findProviderRow(label)).toBeVisible();
   }
   await waitFor(() => expect(client.getCloudAccount).toHaveBeenCalledTimes(8));
 });
@@ -265,7 +325,7 @@ it('signs in to MEGA with its own form, including a two-factor code, and browses
   };
   render(<CloudWorkspace client={client} />);
 
-  const card = await screen.findByRole('region', { name: 'MEGA账号授权' });
+  const card = await openAccount('MEGA');
   // No official web window and no generic username field: MEGA has its own form.
   expect(within(card).queryByRole('button', { name: '使用网页授权' })).not.toBeInTheDocument();
   expect(within(card).queryByLabelText('账号')).not.toBeInTheDocument();
@@ -276,7 +336,7 @@ it('signs in to MEGA with its own form, including a two-factor code, and browses
 
   expect(client.loginMega).toHaveBeenCalledWith({ email: 'me@example.com', password: 'secret', secondFactor: '123456' });
   expect(client.loginCloudWithPassword).not.toHaveBeenCalled();
-  expect(await screen.findByText('· me@example.com')).toBeVisible();
+  expect(await screen.findByText('me@example.com')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'MEGA' }));
   expect(await screen.findByRole('tree', { name: 'MEGA文件' })).toBeVisible();
   // Full management: upload, new folder, recycle bin, my shares and shared-with-me entries.
@@ -295,7 +355,7 @@ it('shows the localized MEGA failure and omits an empty two-factor code', async 
   };
   render(<CloudWorkspace client={client} />);
 
-  const card = await screen.findByRole('region', { name: 'MEGA账号授权' });
+  const card = await openAccount('MEGA');
   await user.type(within(card).getByLabelText('MEGA 邮箱'), 'me@example.com');
   await user.type(within(card).getByLabelText('密码'), 'secret');
   await user.click(within(card).getByRole('button', { name: '登录' }));
@@ -313,8 +373,8 @@ it('keeps account-less providers out of the drive cards, navigation and account 
   client.getCloudProviderCatalog.mockResolvedValue(cloudCatalog.map(descriptor => descriptor.provider === 'mega' ? { ...descriptor, account: false } : descriptor));
   render(<CloudWorkspace client={client as never} />);
 
-  await screen.findByRole('region', { name: '夸克网盘账号授权' });
-  expect(screen.queryByRole('region', { name: /MEGA/ })).not.toBeInTheDocument();
+  await findProviderRow('夸克网盘');
+  expect(document.querySelector('[data-cloud-provider=mega]')).not.toBeInTheDocument();
   await waitFor(() => expect(client.getCloudAccount).toHaveBeenCalledTimes(7));
   expect(client.getCloudAccount).not.toHaveBeenCalledWith('mega');
   expect(screen.queryByRole('button', { name: /MEGA/ })).not.toBeInTheDocument();
@@ -327,7 +387,7 @@ it('keeps the UC web authorization action available when the legacy capability e
     : Promise.resolve({ provider, web: true, password: provider === 'pikpak' || provider === 'baidu' || provider === 'tianyi', passwordLoginMode: provider === 'pikpak' || provider === 'baidu' || provider === 'tianyi' ? 'rustDirect' : provider === 'aliyun' || provider === 'xunlei' ? 'officialWebView' : 'none' }));
   render(<CloudWorkspace client={client as never} />);
 
-  const ucAuthorization = await screen.findByRole('region', { name: 'UC 网盘账号授权' });
+  const ucAuthorization = await openAccount('UC 网盘');
   expect(within(ucAuthorization).getByRole('button', { name: '使用网页授权' })).toBeEnabled();
   expect(within(ucAuthorization).queryByLabelText('UC账号')).not.toBeInTheDocument();
   expect(client.getCloudAuthorizationCapabilities).not.toHaveBeenCalled();
@@ -366,7 +426,7 @@ it('shows the management shell and completed recoveries while a provider remains
   render(<CloudWorkspace client={client} />);
 
   expect(screen.getByRole('button', { name: '我的网盘' })).toBeVisible();
-  expect(screen.getByRole('status', { name: '正在读取网盘账号状态' })).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent('正在读取网盘账号状态');
   expect(screen.queryByRole('button', { name: '使用网页授权' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '登录PikPak账号' })).not.toBeInTheDocument();
 
@@ -376,7 +436,7 @@ it('shows the management shell and completed recoveries while a provider remains
   resolvePikpak({ id: 'p-1', displayName: 'p-alice', provider: 'pikpak', authMethod: 'password' });
   await screen.findByRole('button', { name: 'PikPak 网盘' });
   expect(screen.getByRole('button', { name: 'PikPak 网盘' })).toBeVisible();
-  expect(screen.queryByRole('status', { name: '正在读取网盘账号状态' })).not.toBeInTheDocument();
+  expect(screen.queryByText('正在读取网盘账号状态')).not.toBeInTheDocument();
 });
 
 it('adds a provider submenu after priority password login and keeps account controls in management', async () => {
@@ -384,15 +444,16 @@ it('adds a provider submenu after priority password login and keeps account cont
   const client = createClient();
   render(<CloudWorkspace client={client} />);
 
-  const pikpakAuthorization = await screen.findByRole('region', { name: 'PikPak 网盘账号授权' });
+  const pikpakAuthorization = await openAccount('PikPak 网盘');
   await user.type(within(pikpakAuthorization).getByLabelText('账号'), 'alice');
   await user.type(within(pikpakAuthorization).getByLabelText('密码'), 'secret');
   await user.click(within(pikpakAuthorization).getByRole('button', { name: '登录' }));
 
   expect(await screen.findByRole('button', { name: 'PikPak 网盘' })).not.toHaveAttribute('aria-current');
   expect(screen.getByRole('button', { name: '我的网盘' })).toHaveAttribute('aria-current', 'page');
-  expect(screen.getByRole('button', { name: '已经登录' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: '退出登录' })).toBeVisible();
+  expect(providerRow('PikPak 网盘')).toHaveTextContent('已授权');
+  expect(within(providerRow('PikPak 网盘')).getByRole('button', { name: '管理' })).toBeVisible();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.queryByRole('tree')).not.toBeInTheDocument();
 
   await user.click(screen.getByRole('button', { name: 'PikPak 网盘' }));
@@ -406,16 +467,18 @@ it('adds a Quark file submenu after web authorization without moving authorizati
   const client = createClient();
   render(<CloudWorkspace client={client} />);
 
-  await user.click((await screen.findAllByRole('button', { name: '使用网页授权' }))[0]);
+  await openAccount('夸克网盘');
+  await user.click(screen.getByRole('button', { name: '使用网页授权' }));
   await user.click(screen.getByRole('button', { name: '我已完成授权' }));
 
   expect(await screen.findByRole('button', { name: '夸克网盘' })).not.toHaveAttribute('aria-current');
-  expect(screen.getByRole('button', { name: '已经完成授权' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: '退出授权' })).toBeVisible();
+  expect(providerRow('夸克网盘')).toHaveTextContent('已授权');
+  expect(within(providerRow('夸克网盘')).getByRole('button', { name: '管理' })).toBeVisible();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
   await user.click(screen.getByRole('button', { name: '夸克网盘' }));
   expect(await screen.findByRole('tree', { name: '夸克网盘文件' })).toBeVisible();
-  expect(screen.queryByText('已经完成授权')).not.toBeInTheDocument();
+  expect(screen.queryByRole('table', { name: '网盘账号和授权状态' })).not.toBeInTheDocument();
   expect(screen.queryByText('退出授权')).not.toBeInTheDocument();
 });
 
@@ -424,7 +487,7 @@ it('automatically adds the Aliyun workspace submenu after web authorization comp
   const client = createClient();
   render(<CloudWorkspace client={client as never} />);
 
-  const aliyunAuthorization = await screen.findByRole('region', { name: '阿里云盘账号授权' });
+  const aliyunAuthorization = await openAccount('阿里云盘');
   await user.click(within(aliyunAuthorization).getByRole('button', { name: '使用网页授权' }));
   await act(async () => { client.emitAuthorization({ id: 'ali', displayName: 'alice', provider: 'aliyun', authMethod: 'web' }); });
 
@@ -462,12 +525,13 @@ it('logs out from management, removes the provider submenu, and stays on managem
   render(<CloudWorkspace client={client} />);
 
   await screen.findByRole('button', { name: '夸克网盘' });
+  await openAccount('夸克网盘');
   await user.click(screen.getByRole('button', { name: '退出授权' }));
   await user.click(screen.getByRole('button', { name: '确认退出授权' }));
 
   await waitFor(() => expect(screen.queryByRole('button', { name: '夸克网盘' })).not.toBeInTheDocument());
   expect(screen.getByRole('button', { name: '我的网盘' })).toHaveAttribute('aria-current', 'page');
-  expect(screen.getByRole('region', { name: '夸克网盘账号授权' })).toBeVisible();
+  expect(providerRow('夸克网盘')).toBeVisible();
   expect(screen.queryByRole('tree')).not.toBeInTheDocument();
 });
 
@@ -478,6 +542,7 @@ it('returns to management if the removed provider is selected while logout is pe
   client.logoutCloud.mockReturnValue(new Promise<void>(resolve => { finishLogout = resolve; }));
   render(<CloudWorkspace client={client} />);
   const submenu = await screen.findByRole('button', { name: '夸克网盘' });
+  await openAccount('夸克网盘');
   await user.click(screen.getByRole('button', { name: '退出授权' }));
   await user.click(screen.getByRole('button', { name: '确认退出授权' }));
   await user.click(submenu);
@@ -505,12 +570,11 @@ it('follows the pointer with a provider card preview and saves its calculated in
   client.getCloudProviderCatalog.mockResolvedValue([cloudCatalog[0], cloudCatalog[1], cloudCatalog[2]]);
   const view = render(<CloudWorkspace client={client} />);
 
-  const quarkCard = await screen.findByRole('region', { name: '夸克网盘账号授权' });
-  const pikpakCard = screen.getByRole('region', { name: 'PikPak 网盘账号授权' });
-  const baiduCard = screen.getByRole('region', { name: '百度网盘账号授权' });
+  const quarkCard = await findProviderRow('夸克网盘');
+  const pikpakCard = providerRow('PikPak 网盘');
+  const baiduCard = providerRow('百度网盘');
   const grid = screen.getByRole('region', { name: '网盘管理' }).querySelector('.cloud-provider-auths')!;
-  const quarkHeader = within(quarkCard).getByRole('heading', { name: '夸克网盘' }).closest('header')!;
-  const infoButton = within(quarkCard).getByRole('button', { name: '查看夸克网盘信息' });
+  const quarkHeader = within(quarkCard).getByRole('button', { name: '调整夸克网盘顺序' });
   const rect = (left: number, top: number) => ({ top, bottom: top + 120, height: 120, left, right: left + 240, width: 240, x: left, y: top, toJSON: () => ({}) });
   vi.spyOn(quarkCard, 'getBoundingClientRect').mockReturnValue(rect(0, 0));
   vi.spyOn(baiduCard, 'getBoundingClientRect').mockReturnValue(rect(0, 160));
@@ -522,7 +586,7 @@ it('follows the pointer with a provider card preview and saves its calculated in
 
   const preview = document.querySelector<HTMLElement>('.cloud-provider-drag-preview');
   expect(preview).toHaveStyle({ left: '190px', top: '250px' });
-  expect(screen.getAllByRole('region').filter(region => region.getAttribute('aria-label')?.endsWith('账号授权')).map(region => region.getAttribute('aria-label'))).toEqual(['PikPak 网盘账号授权', '百度网盘账号授权', '夸克网盘账号授权']);
+  expect(accountOrder()).toEqual(['pikpak', 'baidu', 'quark']);
   expect(baiduCard).toHaveClass('cloud-provider-drop-target');
   expect(pikpakCard).not.toHaveClass('cloud-provider-drop-target');
 
@@ -530,12 +594,13 @@ it('follows the pointer with a provider card preview and saves its calculated in
   expect(document.querySelector('.cloud-provider-drag-preview')).not.toBeInTheDocument();
   expect(JSON.parse(window.localStorage.getItem(storageKey) ?? '[]')).toEqual(['pikpak', 'baidu', 'quark']);
   expect(pikpakCard).toBeVisible();
-  fireEvent.click(infoButton);
-  expect(within(quarkCard).getByText('官方网站')).toBeVisible();
+  const authorization = await openAccount('夸克网盘');
+  fireEvent.click(within(authorization).getByRole('button', { name: '查看夸克网盘信息' }));
+  expect(within(authorization).getByText('官方网站')).toBeVisible();
   view.unmount();
   render(<CloudWorkspace client={client} />);
-  await screen.findByRole('region', { name: '夸克网盘账号授权' });
-  expect(screen.getAllByRole('region').filter(region => region.getAttribute('aria-label')?.endsWith('账号授权')).map(region => region.getAttribute('aria-label'))).toEqual(['PikPak 网盘账号授权', '百度网盘账号授权', '夸克网盘账号授权']);
+  await findProviderRow('夸克网盘');
+  expect(accountOrder()).toEqual(['pikpak', 'baidu', 'quark']);
   window.localStorage.removeItem(storageKey);
   if (originalElementFromPoint) Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: originalElementFromPoint });
   else delete (document as Document & { elementFromPoint?: typeof document.elementFromPoint }).elementFromPoint;

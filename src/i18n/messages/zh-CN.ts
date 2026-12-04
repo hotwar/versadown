@@ -1,4 +1,14 @@
+import { cloudZhCN } from './ui-v009-cloud';
+import { downloadsZhCN } from './ui-v009-downloads';
+import { settingsZhCN } from './ui-v009-settings';
+import { foundationZhCN } from './ui-v009-foundation';
+import { workspaceZhCN } from './ui-v009-workspace';
 const messages = {
+  ...cloudZhCN,
+  ...downloadsZhCN,
+  ...settingsZhCN,
+  ...foundationZhCN,
+  ...workspaceZhCN,
   "agentInteraction.operation.add": "下载文件",
   "agentInteraction.operation.batch_add": "下载文件",
   "agentInteraction.operation.confirm": "下载文件",
@@ -378,11 +388,11 @@ const messages = {
   'search.noMatches': '没有匹配的下载任务',
   'navigation.expandSidebar': '展开侧边栏',
   'navigation.collapseSidebar': '收起侧边栏',
-  'privacy.lock': '锁定隐私任务',
-  'privacy.unlock': '解锁隐私任务',
-  'privacy.unlockTitle': '输入隐私密码解锁',
-  'privacy.unlocking': '正在解锁…',
-  'privacy.unlockAction': '解锁',
+  'privacy.lock': '隐藏隐私任务',
+  'privacy.unlock': '显示隐私任务',
+  'privacy.unlockTitle': '验证后显示隐私任务',
+  'privacy.unlocking': '正在验证…',
+  'privacy.unlockAction': '显示隐私任务',
   'privacy.passwordRequired': '请输入隐私模式密码',
   'duplicate.title': '检测到重复下载',
   'duplicate.active.text': '这个内容已经在下载队列中，不能重复创建任务。',
@@ -861,7 +871,7 @@ const messages = {
   'about.features.protocols.title': '多类型下载',
   'about.features.protocols.body': '统一处理常见下载链接、磁力链接、种子及网盘分享链接。',
   'about.features.privacy.title': '隐私下载',
-  'about.features.privacy.body': '通过密码保护私密任务，解锁后才显示任务内容；下载文件本身不会加密。',
+  'about.features.privacy.body': '隐藏私密任务记录，验证身份后显示；下载文件本身不会加密。',
   'about.features.cloud.title': '网盘管理',
   'about.features.cloud.body': '连接网盘账号，浏览文件并执行下载、上传等操作；具体功能以各网盘支持情况为准。',
   'about.features.smart.title': '智能下载',

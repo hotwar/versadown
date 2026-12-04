@@ -1,4 +1,14 @@
+import { cloudEn } from './ui-v009-cloud';
+import { downloadsEn } from './ui-v009-downloads';
+import { settingsEn } from './ui-v009-settings';
+import { foundationEn } from './ui-v009-foundation';
+import { workspaceEn } from './ui-v009-workspace';
 const messages = {
+  ...cloudEn,
+  ...downloadsEn,
+  ...settingsEn,
+  ...foundationEn,
+  ...workspaceEn,
   "agentInteraction.operation.add": "Download files",
   "agentInteraction.operation.batch_add": "Download files",
   "agentInteraction.operation.confirm": "Download files",
@@ -378,11 +388,11 @@ const messages = {
   'search.noMatches': 'No matching download tasks',
   'navigation.expandSidebar': 'Expand sidebar',
   'navigation.collapseSidebar': 'Collapse sidebar',
-  'privacy.lock': 'Lock private tasks',
-  'privacy.unlock': 'Unlock private tasks',
-  'privacy.unlockTitle': 'Enter password to unlock private tasks',
-  'privacy.unlocking': 'Unlocking…',
-  'privacy.unlockAction': 'Unlock',
+  'privacy.lock': 'Hide private tasks',
+  'privacy.unlock': 'Show private tasks',
+  'privacy.unlockTitle': 'Verify to show private tasks',
+  'privacy.unlocking': 'Verifying…',
+  'privacy.unlockAction': 'Show private tasks',
   'privacy.passwordRequired': 'Enter the privacy mode password',
   'duplicate.title': 'Duplicate download detected',
   'duplicate.active.text': 'This item is already in the download queue and cannot be added again.',
@@ -861,7 +871,7 @@ const messages = {
   'about.features.protocols.title': 'Multiple download types',
   'about.features.protocols.body': 'Handle common download URLs, magnet links, torrents, and cloud-drive share links in one place.',
   'about.features.privacy.title': 'Private downloads',
-  'about.features.privacy.body': 'Password-protect private tasks and reveal them only after unlocking. Downloaded files themselves are not encrypted.',
+  'about.features.privacy.body': 'Hide private task records and verify your password to show them. Downloaded files themselves are not encrypted.',
   'about.features.cloud.title': 'Cloud-drive management',
   'about.features.cloud.body': 'Connect cloud accounts to browse files and download or upload them, subject to each provider’s capabilities.',
   'about.features.smart.title': 'Smart downloads',

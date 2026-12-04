@@ -3,7 +3,6 @@ import { useTranslation } from '../i18n';
 import { formatBytes } from '../lib/downloadEvents';
 import type { VideoPreview } from '../lib/types';
 import { videoResolutionLabel } from '../lib/webVideo';
-import './VideoFormatCard.css';
 
 interface Props {
   video: VideoPreview;

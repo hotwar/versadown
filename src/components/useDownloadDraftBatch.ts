@@ -4,7 +4,7 @@ import { videoConfirmation } from '../lib/webVideo';
 import { t } from '../i18n';
 import { cloudProviderLabel } from '../i18n/cloudProviderLabel';
 
-export type DownloadDraftStatus = 'parsing' | 'ready' | 'access_code_required' | 'failed' | 'browser_share';
+export type DownloadDraftStatus = 'parsing' | 'ready' | 'access_code_required' | 'authorization_required' | 'failed' | 'browser_share';
 
 export interface DownloadDraftItem {
   id: string;
@@ -40,6 +40,8 @@ export interface DraftSubmissionFailure {
   id: string;
   message: string;
   resourceIds?: string[];
+  /** The browser owns the next step; retain the row without presenting an error. */
+  pending?: boolean;
 }
 
 type WorkItem = { id: string; generation: number; accessCodeRetry?: boolean; superseded?: string; videos?: VideoPreview[] };
@@ -107,6 +109,18 @@ export function selectedResourceIds(item: DownloadDraftItem): string[] {
     .map(resource => resource.id) ?? [];
 }
 
+/** A row is actionable only when its actual parse result is ready to submit. */
+export function isDraftReady(item: DownloadDraftItem): boolean {
+  return !item.submitted && (item.status === 'ready' || item.status === 'browser_share')
+    && !(item.result?.confirmation?.isBitTorrent && !item.result.confirmation.resources.length);
+}
+
+export function isDraftSubmittable(item: DownloadDraftItem): boolean {
+  if (!isDraftReady(item)) return false;
+  const resources = item.result?.confirmation?.resources;
+  return !resources?.length || resources.some(resource => resource.selected);
+}
+
 function withResources(item: DownloadDraftItem, resources: ConfirmResource[], selected: boolean): DownloadDraftItem {
   const confirmation = item.result!.confirmation!;
   return { ...item, selected, result: { confirmation: { ...confirmation, resources } } };
@@ -131,6 +145,7 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
   const queueRef = useRef<WorkItem[]>([]);
   const activeRef = useRef({ video: 0, ordinary: 0 });
   const sessionRef = useRef(0);
+  const appendSequenceRef = useRef(0);
   const consumedVideosRef = useRef(new WeakSet<VideoPreview[]>());
 
   const replaceItems = useCallback((update: (current: DownloadDraftItem[]) => DownloadDraftItem[]) => {
@@ -197,6 +212,9 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
           replaceItems(current => current.flatMap(candidate => {
             if (candidate.id !== work.id || candidate.generation !== work.generation) return [candidate];
             return prepared.map((next, index): DownloadDraftItem => {
+              if (next.shareAuthorizationRequired) {
+                return { ...candidate, result: next, status: 'authorization_required', error: undefined, note: undefined };
+              }
               if (next.shareAccessCodeRequired) {
                 return { ...candidate, result: next, status: 'access_code_required', error: next.shareAccessCodeRequired.message };
               }
@@ -242,6 +260,7 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
     ++sessionRef.current;
     const abandoned = itemsRef.current.filter(item => !item.submitted);
     itemsRef.current = [];
+    setItems([]);
     queueRef.current = [];
     const references = abandoned.flatMap(item => resultReferences(item.result));
     await Promise.allSettled([...new Set(references)].map(reference => discard(reference)));
@@ -251,14 +270,15 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
   discardAllRef.current = discardAll;
   useEffect(() => () => { void discardAllRef.current(); }, []);
 
-  const start = useCallback(async (input: string, videos?: VideoPreview[]) => {
-    void discardAll();
+  const start = useCallback(async (input: string, videos?: VideoPreview[], append = false) => {
+    if (!append) void discardAll();
     // Prepared previews transfer ownership once. Reopening or replaying an
     // effect must extract fresh IDs after the previous session released them.
     const preparedVideos = videos && !consumedVideosRef.current.has(videos) ? videos : undefined;
     if (preparedVideos) consumedVideosRef.current.add(preparedVideos);
     const session = sessionRef.current;
-    setItems([]);
+    const idPrefix = append ? `${session}-append-${++appendSequenceRef.current}` : `${session}`;
+    if (!append) setItems([]);
     if (!input.trim()) return;
     const ids = new Map<number, string>();
     const released = new Set<string>();
@@ -275,7 +295,7 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
         // each row independent and never restore a removed or queued row.
         if (id && (index < 0 || released.has(id))) continue;
         if (!id) {
-          id = `${session}-${position}`;
+          id = `${idPrefix}-${position}`;
           ids.set(position, id);
           index = next.length;
           next.push({ id, input: entry.input, status: 'parsing', selected: entry.valid,
@@ -313,6 +333,8 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
       finished = true;
     }
   }, [scan, discardAll, replaceItems]);
+
+  const append = useCallback((input: string, videos?: VideoPreview[]) => start(input, videos, true), [start]);
 
   const restart = useCallback((matches: (item: DownloadDraftItem) => boolean, probeVideo?: boolean, includeParsing = false) => {
     const works: WorkItem[] = [];
@@ -353,13 +375,13 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
   const resolveBrowserShare = useCallback((page: string) => {
     const before = itemsRef.current.length;
     replaceItems(current => current.filter(item => item.result?.browserShare?.page !== page));
-    return { removed: before - itemsRef.current.length, remaining: itemsRef.current.length };
+    return { removed: before - itemsRef.current.length, remaining: itemsRef.current.length, inputs: [...new Set(itemsRef.current.map(item => item.input))] };
   }, [replaceItems]);
 
   // The window was closed without a capture: keep the draft, point at the action.
   const markBrowserShareClosed = useCallback((page: string) => {
     replaceItems(current => current.map(item => item.result?.browserShare?.page === page
-      ? { ...item, note: t('cloud.browserShare.closed', { provider: cloudProviderLabel(item.result.browserShare.provider, t) }) }
+      ? { ...item, submitted: false, note: t('cloud.browserShare.closed', { provider: cloudProviderLabel(item.result.browserShare.provider, t) }) }
       : item));
   }, [replaceItems]);
 
@@ -420,6 +442,7 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
       if (!attempted.has(item.id)) return [item];
       const failure = rejected.get(item.id);
       if (!failure) return [];
+      if (failure.pending) return [{ ...item, submitted: true, error: undefined, note: failure.message }];
       const confirmation = item.result?.confirmation;
       if (!confirmation || !failure.resourceIds) return [{ ...item, submitted: false, error: failure.message }];
       const failedIds = new Set(failure.resourceIds);
@@ -432,13 +455,22 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
       }
       return [{ ...item, completedVideoSizes, submitted: false, error: failure.message, result: { confirmation: { ...confirmation, video, resources } } }];
     }));
+    return { remaining: itemsRef.current.length, inputs: [...new Set(itemsRef.current.map(item => item.input))] };
   }, [replaceItems]);
 
-  const canSubmit = useMemo(() => {
-    const selected = items.filter(item => item.selected);
-    return selected.length > 0 && selected.every(item => (item.status === 'ready' || item.status === 'browser_share')
-      && (!item.result?.confirmation?.resources.length || item.result.confirmation.resources.some(resource => resource.selected)));
-  }, [items]);
+  const selectedReadyItems = useMemo(() => items.filter(item => item.selected && isDraftSubmittable(item)), [items]);
+  const canSubmit = selectedReadyItems.length > 0;
+  const selectReadyItems = useCallback((selected: boolean) => {
+    replaceItems(current => current.map(item => {
+      // Keep selections for unresolved rows so a successful retry restores them.
+      if (item.submitted || (item.status !== 'ready' && item.status !== 'browser_share')) return item;
+      const resources = item.result?.confirmation?.resources;
+      if (item.result?.confirmation?.isBitTorrent && !resources?.length) return item;
+      if (resources?.length && !item.result?.confirmation?.video) return withResources(item, resources.map(resource => ({ ...resource, selected })), selected);
+      if (item.selected === selected) return item;
+      return toggledItem(item);
+    }));
+  }, [replaceItems]);
 
-  return { items, canSubmit, start, retry, reparse, remove, resolveBrowserShare, markBrowserShareClosed, toggleItem, setAccessCode, toggleExpanded, toggleResource, updateResources, markSubmitted, applySubmissionFailures, discardAll };
+  return { items, canSubmit, selectedReadyItems, selectReadyItems, start, append, retry, reparse, remove, resolveBrowserShare, markBrowserShareClosed, toggleItem, setAccessCode, toggleExpanded, toggleResource, updateResources, markSubmitted, applySubmissionFailures, discardAll };
 }

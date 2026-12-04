@@ -1,654 +1,178 @@
-import { readFileSync } from 'node:fs';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import { SettingsPanel } from './SettingsPanel';
 import { defaultSettings } from '../lib/api';
+import { t } from '../i18n';
 
-const initial = {
-  downloadDirectory: 'C:\\Users\\tester\\Downloads',
-  launcherVisibility: 'always' as const,
-  proxy: { enabled: false, protocol: 'http' as const, host: '', port: 7890, username: '', password: '' },
-  ai: { enabled: false, baseUrl: '', model: '', apiKeyConfigured: false },
-  magnetMetadata: { enabled: true, baseUrl: 'http://peer.aigutta.com:8080' },
-  aria2: { rpcPort: 6800, rpcToken: '', maxConcurrentDownloads: 20, maxConnectionsPerServer: 4, btSeedRatio: 1.5, debugLogging: false, overallDownloadLimit: 0, p2pUploadLimit: 1048576 },
-  deleteTransferredShareFilesAfterDownload: true,
-  cloudUploadLimit: 0
-};
+const initial = { ...defaultSettings, downloadDirectory: '/Downloads', lastDownloadDirectory: '/Last', proxy: { ...defaultSettings.proxy, host: 'proxy.test' }, aria2: { ...defaultSettings.aria2, p2pUploadLimit: 1048576 } };
+const saveButton = (group: string) => screen.getByRole('button', { name: t('ui.settings.saveGroup', { group }) });
+const openGroup = async (user: ReturnType<typeof userEvent.setup>, title: string) => { await user.click(screen.getByText(title, { selector: 'summary' })); };
 
-it('changes the interface theme from common settings', async () => {
+it('provides four settings categories and nine keyboard-operable palette choices', async () => {
   const user = userEvent.setup();
-  render(<SettingsPanel initial={initial} onChange={() => {}} />);
-
-  expect(screen.getAllByRole('radio', { name: /主题/ })).toHaveLength(8);
-  await user.click(screen.getByRole('radio', { name: '暖阳金主题' }));
-
-  expect(document.documentElement).toHaveAttribute('data-theme', 'warm-gold');
-  expect(screen.getByRole('radio', { name: '暖阳金主题' })).toHaveAttribute('aria-checked', 'true');
+  render(<SettingsPanel initial={initial} onChange={vi.fn()} />);
+  expect(screen.getAllByRole('tab')).toHaveLength(4);
+  const palette = screen.getByRole('radiogroup', { name: t('settings.appearance') });
+  const colors = within(palette).getAllByRole('radio');
+  expect(colors).toHaveLength(9);
+  await user.click(colors[3]);
+  expect(document.documentElement).toHaveAttribute('data-theme', 'orange');
+  await user.keyboard('{ArrowRight}');
+  expect(document.documentElement).toHaveAttribute('data-theme', 'red');
+  expect(colors[4]).toHaveFocus();
+  expect(screen.getByRole('combobox', { name: t('settings.language.label') })).toBeVisible();
+  await user.click(screen.getByRole('combobox', { name: t('settings.language.label') }));
+  expect(screen.getAllByRole('option')).toHaveLength(11);
 });
 
-it('separates settings into common, network, and advanced workspaces', async () => {
-  const user = userEvent.setup();
-  render(<SettingsPanel initial={initial} onChange={() => {}} />);
-
-  expect(screen.getByRole('tab', { name: '通用' })).toBeVisible();
-  expect(screen.getByRole('tab', { name: '网络' })).toBeVisible();
-  expect(screen.getByRole('tab', { name: '高级' })).toBeVisible();
-  expect(screen.getByRole('textbox', { name: '下载目录' })).toBeVisible();
-
-  await user.click(screen.getByRole('tab', { name: '网络' }));
-  expect(screen.getByRole('radiogroup', { name: '代理方式' })).toBeVisible();
-  expect(screen.queryByRole('textbox', { name: '下载目录' })).not.toBeInTheDocument();
-
-  await user.click(screen.getByRole('tab', { name: '高级' }));
-  expect(screen.queryByRole('checkbox', { name: '启用调试报告' })).not.toBeInTheDocument();
-  expect(screen.queryByText('隐私规则')).not.toBeInTheDocument();
-  expect(screen.getByRole('checkbox', { name: '打开日志调试' })).toBeVisible();
-  expect(screen.getByRole('checkbox', { name: '开启隐私下载' })).toBeVisible();
-  expect(screen.queryByRole('checkbox', { name: '启用磁链元数据服务' })).not.toBeInTheDocument();
-});
-
-it('keeps proxy, traffic caps, and aria2 configuration in separate network settings groups', async () => {
-  const user = userEvent.setup();
-  render(<SettingsPanel initial={initial} onChange={() => {}} />);
-  await user.click(screen.getByRole('tab', { name: '网络' }));
-
-  expect(screen.getByRole('radio', { name: /跟随系统/ })).toBeChecked();
-  const rateLimitForm = screen.getByText('限速设置').closest('form');
-  const aria2Form = screen.getByText('aria2 下载引擎').closest('form');
-  const overallDownloadLimit = screen.getByRole('spinbutton', { name: '整体下载限速（MiB/s）' });
-  const p2pUploadLimit = screen.getByRole('spinbutton', { name: 'P2P 上传限速（MiB/s）' });
-  const cloudUploadLimit = screen.getByRole('spinbutton', { name: '网盘上传限速（MiB/s）' });
-  const rateLimitFieldset = overallDownloadLimit.closest('fieldset');
-
-  expect(rateLimitForm).toContainElement(overallDownloadLimit);
-  expect(rateLimitForm).toHaveTextContent('限速设置（0为不限速）');
-  expect(rateLimitForm).toContainElement(p2pUploadLimit);
-  expect(rateLimitForm).toContainElement(cloudUploadLimit);
-  expect(p2pUploadLimit.closest('fieldset')).toBe(rateLimitFieldset);
-  expect(cloudUploadLimit.closest('fieldset')).toBe(rateLimitFieldset);
-  expect(screen.getByRole('button', { name: '保存限速设置' }).parentElement).toBe(rateLimitFieldset);
-  expect(aria2Form).not.toContainElement(overallDownloadLimit);
-  expect(aria2Form).not.toContainElement(p2pUploadLimit);
-  expect(aria2Form).not.toContainElement(cloudUploadLimit);
-});
-
-it('keeps rate limits and their save control inline while accepting one decimal place', async () => {
-  const user = userEvent.setup();
-  const onChange = vi.fn();
-  const stylesheet = document.createElement('style');
-  stylesheet.textContent = readFileSync('src/styles.css', 'utf8');
-  document.head.appendChild(stylesheet);
-  try {
-    render(<SettingsPanel initial={initial} onChange={onChange} />);
-    await user.click(screen.getByRole('tab', { name: '网络' }));
-
-    const overallDownloadLimit = screen.getByRole('spinbutton', { name: '整体下载限速（MiB/s）' });
-    const p2pUploadLimit = screen.getByRole('spinbutton', { name: 'P2P 上传限速（MiB/s）' });
-    const cloudUploadLimit = screen.getByRole('spinbutton', { name: '网盘上传限速（MiB/s）' });
-    const rateLimitFieldset = overallDownloadLimit.closest('fieldset')!;
-    expect(screen.getByRole('button', { name: '保存限速设置' }).parentElement).toBe(rateLimitFieldset);
-    expect(getComputedStyle(rateLimitFieldset).gridTemplateColumns).toBe('repeat(3, minmax(0, 1fr)) auto');
-    expect(overallDownloadLimit).toHaveAttribute('step', '0.1');
-    expect(p2pUploadLimit.value).toBe('1.0');
-    expect(cloudUploadLimit.value).toBe('0.0');
-
-    await user.clear(overallDownloadLimit);
-    await user.type(overallDownloadLimit, '2.56');
-    expect(overallDownloadLimit.value).toBe('2.5');
-    await user.click(screen.getByRole('button', { name: '保存限速设置' }));
-
-    expect(onChange).toHaveBeenLastCalledWith({
-      ...initial,
-      aria2: { ...initial.aria2, overallDownloadLimit: 2_621_440 },
-      cloudUploadLimit: 0
-    });
-  } finally {
-    stylesheet.remove();
-  }
-});
-
-it('shows the rate-limit helper and the privacy and aria2 diagnostic descriptions', async () => {
-  const user = userEvent.setup();
-  const { container } = render(<SettingsPanel initial={initial} onChange={() => {}} />);
-
-  expect(container.querySelectorAll('.settings-content small')).toHaveLength(0);
-  await user.click(screen.getByRole('tab', { name: '网络' }));
-  // Two helpers plus one description per proxy mode.
-  expect(container.querySelectorAll('.settings-content small')).toHaveLength(5);
-  expect(screen.getByText(/仅使用你选择的 Netscape cookies.txt 文件/)).toBeVisible();
-  expect(screen.getByText('（0为不限速）')).toBeVisible();
-  await user.click(screen.getByRole('tab', { name: '高级' }));
-  const descriptions = Array.from(container.querySelectorAll('.settings-content small'));
-  expect(descriptions.map(item => item.textContent)).toEqual(expect.arrayContaining([
-    expect.stringContaining('保存 aria2 引擎和本地 RPC 调试日志'),
-    '私密任务只会在本次应用会话解锁后显示；下载文件本身不会加密。'
-  ]));
-});
-
-it('saves a custom directory on blur without a separate save button', async () => {
-  const user = userEvent.setup();
-  const onChange = vi.fn();
+it('keeps desktop edits until its explicit save and preserves them across category navigation', async () => {
+  const user = userEvent.setup(), onChange = vi.fn().mockResolvedValue(undefined);
   render(<SettingsPanel initial={initial} onChange={onChange} />);
-
-  const directory = screen.getByRole('textbox', { name: '下载目录' });
-  await user.clear(directory);
-  await user.type(directory, 'D:\\Downloads\\Games');
-  await user.tab();
-
-  expect(onChange).toHaveBeenLastCalledWith({ ...initial, downloadDirectory: 'D:\\Downloads\\Games' });
-  expect(screen.queryByRole('button', { name: '保存下载目录' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('checkbox', { name: t('settings.downloadNotifications') }));
+  expect(onChange).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('tab', { name: t('ui.settings.network') }));
+  await user.click(screen.getByRole('tab', { name: t('ui.settings.general') }));
+  expect(screen.getByRole('checkbox', { name: t('settings.downloadNotifications') })).not.toBeChecked();
+  await user.click(saveButton(t('ui.settings.desktop')));
+  expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ downloadStatusNotifications: false }), expect.any(Object));
 });
 
-it('applies the download directory immediately after native folder selection', async () => {
-  const user = userEvent.setup();
-  const onChange = vi.fn();
-  render(<SettingsPanel initial={initial} onChange={onChange} browseDirectory={async () => 'E:\\Library'} />);
-
-  await user.click(screen.getByRole('button', { name: '浏览' }));
-
-  expect(screen.getByRole('textbox', { name: '下载目录' })).toHaveValue('E:\\Library');
-  expect(onChange).toHaveBeenLastCalledWith({ ...initial, downloadDirectory: 'E:\\Library' });
+it('can be controlled by sidebar navigation without duplicating tabs', () => {
+  const { rerender } = render(<SettingsPanel initial={initial} onChange={vi.fn()} hideNavigation category="transfer" />);
+  expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: t('settings.directory.label') })).toBeVisible();
+  rerender(<SettingsPanel initial={initial} onChange={vi.fn()} hideNavigation category="network" />);
+  expect(screen.queryByRole('textbox', { name: t('settings.directory.label') })).not.toBeInTheDocument();
+  expect(screen.getByRole('radiogroup', { name: t('settings.proxy.mode') })).toBeVisible();
 });
 
-it('offers an OpenAI-compatible AI analysis configuration in advanced settings', async () => {
-  const user = userEvent.setup();
-  render(<SettingsPanel initial={initial} onChange={() => {}} />);
-
-  await user.click(screen.getByRole('tab', { name: '高级' }));
-
-  expect(screen.getByRole('checkbox', { name: '启用 AI 智能分析' })).toBeVisible();
-  expect(screen.getByRole('textbox', { name: '服务地址' })).toBeVisible();
-  expect(screen.getByLabelText('API Key')).toHaveAttribute('type', 'password');
-  expect(screen.getByRole('combobox', { name: '模型' })).toBeVisible();
-  expect(screen.queryByRole('button', { name: '获取可用模型' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: '保存 AI 配置' })).not.toBeInTheDocument();
+it('saves directory commits and last-location policy without replacing the remembered path', async () => {
+  const user = userEvent.setup(), onChange = vi.fn().mockResolvedValue(undefined);
+  render(<SettingsPanel initial={initial} category="transfer" onChange={onChange} browseDirectory={async () => '/Picked'} />);
+  const directory = screen.getByRole('textbox', { name: t('settings.directory.label') });
+  await user.clear(directory); await user.type(directory, '/Fixed'); await user.click(screen.getByRole('heading', { name: t('ui.settings.location') }));
+  await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ downloadDirectory: '/Fixed', lastDownloadDirectory: '/Last' }), expect.any(Object)));
+  await user.click(screen.getByRole('checkbox', { name: t('ui.settings.useLast') }));
+  await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ downloadDirectory: '/Fixed', useLastDownloadDirectory: true }), expect.any(Object)));
+  await user.click(screen.getByRole('button', { name: t('ui.chooseDirectory') }));
+  await waitFor(() => expect(directory).toHaveValue('/Picked'));
+  expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ downloadDirectory: '/Picked', lastDownloadDirectory: '/Last' }), expect.any(Object));
 });
 
-it('lets network settings save buttons wrap long translated labels', async () => {
-  const user = userEvent.setup();
-  const stylesheet = document.createElement('style');
-  stylesheet.textContent = readFileSync('src/styles.css', 'utf8');
-  document.head.appendChild(stylesheet);
-  try {
-    const { container } = render(<SettingsPanel initial={initial} onChange={() => {}} />);
-    await user.click(screen.getAllByRole('tab')[1]);
-
-    const saveButtons = container.querySelectorAll<HTMLButtonElement>('.settings-inline-save');
-    expect(saveButtons).toHaveLength(4);
-    for (const button of saveButtons) {
-      expect(getComputedStyle(button).whiteSpace).toBe('normal');
-      expect(getComputedStyle(button).height).toBe('auto');
-      expect(getComputedStyle(button).minHeight).toBe('38px');
-    }
-  } finally {
-    stylesheet.remove();
-  }
+it('keeps an invalid directory editable with its error at the field', async () => {
+  const user = userEvent.setup(), onChange = vi.fn().mockRejectedValue(new Error('目录不可写'));
+  render(<SettingsPanel initial={initial} category="transfer" onChange={onChange} />);
+  const directory = screen.getByRole('textbox', { name: t('settings.directory.label') });
+  await user.clear(directory); await user.type(directory, '/NotWritable'); await user.click(screen.getByRole('heading', { name: t('ui.settings.location') }));
+  await waitFor(() => expect(directory).toHaveAccessibleDescription('目录不可写'));
+  expect(directory).toHaveValue('/NotWritable');
+  expect(directory).toHaveAttribute('aria-invalid', 'true');
 });
 
-it('allows the privacy download description to wrap inside its settings card', async () => {
-  const user = userEvent.setup();
-  const stylesheet = document.createElement('style');
-  stylesheet.textContent = readFileSync('src/styles.css', 'utf8');
-  document.head.appendChild(stylesheet);
-  try {
-    const { container } = render(<SettingsPanel initial={initial} onChange={() => {}} />);
-    await user.click(screen.getAllByRole('tab')[2]);
-
-    const description = container.querySelector<HTMLElement>('.privacy-download-settings .setting-row small')!;
-    expect(description).toBeVisible();
-    expect(getComputedStyle(description).whiteSpace).toBe('normal');
-    expect(getComputedStyle(description).maxWidth).toBe('480px');
-  } finally {
-    stylesheet.remove();
-  }
+it('saves bandwidth in bytes while leaving unsaved proxy settings out of the request', async () => {
+  const user = userEvent.setup(), onChange = vi.fn().mockResolvedValue(undefined);
+  render(<SettingsPanel initial={initial} category="network" onChange={onChange} />);
+  await user.click(screen.getByRole('radio', { name: t('settings.proxy.mode.manual') }));
+  const host = screen.getByRole('textbox', { name: t('settings.proxy.server') });
+  await user.clear(host); await user.type(host, 'unsaved.test');
+  const limit = screen.getByRole('spinbutton', { name: t('settings.overallDownloadLimit') });
+  await user.clear(limit); await user.type(limit, '2.56');
+  expect(limit).toHaveValue(2.5);
+  await user.click(saveButton(t('ui.settings.bandwidth')));
+  expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ proxy: initial.proxy, aria2: expect.objectContaining({ overallDownloadLimit: 2621440 }) }), expect.any(Object));
+  expect(host).toHaveValue('unsaved.test');
 });
 
-it('saves the download status notification preference from common settings', async () => {
-  const user = userEvent.setup();
-  const onChange = vi.fn();
-  render(<SettingsPanel initial={{ ...initial, downloadStatusNotifications: true }} onChange={onChange} />);
-
-  const notificationToggle = screen.getByRole('checkbox', { name: '下载状态变动通知' });
-  expect(notificationToggle).toBeChecked();
-  await user.click(notificationToggle);
-
-  expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ downloadStatusNotifications: false }));
-  expect(notificationToggle).not.toBeChecked();
+it.each(['direct', 'system'] as const)('saves %s proxy mode and keeps the manual address for later', async mode => {
+  const user = userEvent.setup(), onChange = vi.fn().mockResolvedValue(undefined);
+  render(<SettingsPanel initial={{ ...initial, proxy: { ...initial.proxy, enabled: true } }} category="network" onChange={onChange} />);
+  await user.click(screen.getByRole('radio', { name: t(`settings.proxy.mode.${mode}`) }));
+  expect(screen.queryByRole('textbox', { name: t('settings.proxy.server') })).not.toBeInTheDocument();
+  await user.click(saveButton(t('ui.settings.proxy')));
+  expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ proxy: { ...initial.proxy, enabled: false, direct: mode === 'direct' } }), expect.any(Object));
 });
 
-it('turns browser link association off and back on from common settings', async () => {
-  const user = userEvent.setup();
-  const onChange = vi.fn().mockResolvedValue(undefined);
-  render(<SettingsPanel initial={{ ...initial, associateDownloadLinks: true }} onChange={onChange} />);
-
-  const toggle = screen.getByRole('checkbox', { name: '关联磁力、迅雷和电驴链接' });
-  expect(toggle).toBeChecked();
-  await user.click(toggle);
-
-  expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ associateDownloadLinks: false }));
-  expect(toggle).not.toBeChecked();
-  await user.click(toggle);
-  expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ associateDownloadLinks: true }));
+it('reports backend failures in the fixed channel without announcing successful save', async () => {
+  const user = userEvent.setup(), onNotice = vi.fn();
+  render(<SettingsPanel initial={initial} category="network" onChange={vi.fn().mockRejectedValue(new Error('连接被拒绝'))} onNotice={onNotice} />);
+  await user.click(saveButton(t('ui.settings.proxy')));
+  await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith({ kind: 'error', message: expect.stringContaining('连接被拒绝') }));
+  expect(onNotice).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'success' }));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
-it('restores the link association toggle and reports why it could not be changed', async () => {
-  const user = userEvent.setup();
-  const onNotice = vi.fn();
-  const onChange = vi.fn().mockRejectedValue(new Error('无法设置默认程序：xdg-mime 退出码 1'));
-  render(<SettingsPanel initial={{ ...initial, associateDownloadLinks: false }} onChange={onChange} onNotice={onNotice} />);
-
-  const toggle = screen.getByRole('checkbox', { name: '关联磁力、迅雷和电驴链接' });
-  await user.click(toggle);
-
-  await waitFor(() => expect(toggle).not.toBeChecked());
-  expect(onNotice).toHaveBeenCalledWith({ kind: 'error', message: '无法设置默认程序：xdg-mime 退出码 1' });
+it('validates numeric fields inline before calling the backend', async () => {
+  const user = userEvent.setup(), onChange = vi.fn();
+  render(<SettingsPanel initial={initial} category="transfer" onChange={onChange} />);
+  const count = screen.getByRole('spinbutton', { name: t('settings.aria2.maxTasks') });
+  fireEvent.change(count, { target: { value: '65' } });
+  await user.click(saveButton(t('ui.settings.concurrency')));
+  expect(onChange).not.toHaveBeenCalled();
+  expect(count).toHaveAttribute('aria-invalid', 'true');
+  expect(count).toHaveAccessibleDescription(t('ui.settings.maximumValue', { value: 64 }));
+  expect(count).toHaveFocus();
+  fireEvent.change(count, { target: { value: '5' } });
+  expect(count).not.toHaveAttribute('aria-invalid');
 });
 
-it('refreshes models when its selector is opened and saves the complete AI configuration on selection', async () => {
-  const user = userEvent.setup();
-  const loadAiModels = vi.fn().mockResolvedValue(['gpt-4.1-mini', 'gpt-5-mini']);
-  const saveAiSettings = vi.fn().mockResolvedValue({ enabled: true, baseUrl: 'https://gateway.example.test/v1', model: 'gpt-5-mini', apiKeyConfigured: true });
-  render(<SettingsPanel initial={initial} onChange={() => {}} loadAiModels={loadAiModels} saveAiSettings={saveAiSettings} />);
-
-  await user.click(screen.getByRole('tab', { name: '高级' }));
-  await user.click(screen.getByRole('checkbox', { name: '启用 AI 智能分析' }));
-  await user.type(screen.getByRole('textbox', { name: '服务地址' }), 'https://gateway.example.test/v1');
-  await user.type(screen.getByLabelText('API Key'), 'sk-local-secret');
-  const model = screen.getByRole('combobox', { name: '模型' });
-  fireEvent.pointerDown(model);
-  expect(await screen.findByRole('option', { name: 'gpt-5-mini' })).toBeVisible();
-  expect(loadAiModels).toHaveBeenCalledWith({ enabled: true, baseUrl: 'https://gateway.example.test/v1', model: '', apiKey: 'sk-local-secret' });
-
-  await user.selectOptions(model, 'gpt-5-mini');
-  expect(saveAiSettings).toHaveBeenCalledWith({ enabled: true, baseUrl: 'https://gateway.example.test/v1', model: 'gpt-5-mini', apiKey: 'sk-local-secret' });
+it('loads AI models only on request and saves only after explicit confirmation', async () => {
+  const user = userEvent.setup(), loadAiModels = vi.fn().mockResolvedValue(['model-a', 'model-b']);
+  const saveAiSettings = vi.fn().mockResolvedValue({ enabled: true, baseUrl: 'https://gateway.test/v1', model: 'model-b', apiKeyConfigured: true });
+  render(<SettingsPanel initial={initial} category="advanced" onChange={vi.fn()} loadAiModels={loadAiModels} saveAiSettings={saveAiSettings} />);
+  await openGroup(user, t('ui.settings.ai'));
+  await user.click(screen.getByRole('checkbox', { name: t('settings.ai.enabled') }));
+  await user.type(screen.getByRole('textbox', { name: t('settings.ai.serviceAddress') }), 'https://gateway.test/v1');
+  await user.type(screen.getByLabelText(t('settings.ai.apiKey')), 'local-secret');
+  await user.click(screen.getByRole('combobox', { name: t('settings.ai.model') }));
+  expect(loadAiModels).not.toHaveBeenCalled();
+  await user.keyboard('{Escape}');
+  await user.click(screen.getByRole('button', { name: t('ui.settings.loadModels') }));
+  await user.click(screen.getByRole('combobox', { name: t('settings.ai.model') }));
+  await user.click(screen.getByRole('option', { name: 'model-b' }));
+  expect(saveAiSettings).not.toHaveBeenCalled();
+  await user.click(saveButton(t('ui.settings.ai')));
+  expect(saveAiSettings).toHaveBeenCalledWith({ enabled: true, baseUrl: 'https://gateway.test/v1', model: 'model-b', apiKey: 'local-secret' });
 });
 
-it('shows the returned model-list error when the selector cannot load models', async () => {
-  const user = userEvent.setup();
-  const onNotice = vi.fn();
-  render(<SettingsPanel initial={initial} onChange={() => {}} loadAiModels={vi.fn().mockRejectedValue(new Error('AI 服务返回 HTTP 401：invalid api key'))} onNotice={onNotice} />);
-
-  await user.click(screen.getByRole('tab', { name: '高级' }));
-  await user.type(screen.getByRole('textbox', { name: '服务地址' }), 'https://gateway.example.test/v1');
-  await user.type(screen.getByLabelText('API Key'), 'bad-key');
-  const model = screen.getByRole('combobox', { name: '模型' });
-  await user.click(model);
-
-  const error = await screen.findByRole('status');
-  expect(error).toHaveTextContent('无法获取模型列表，可能是服务地址或 API Key 不正确：AI 服务返回 HTTP 401：invalid api key');
-  expect(error.closest('.ai-settings')).not.toBeNull();
-  expect(error.compareDocumentPosition(model) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(model).not.toHaveFocus();
-  expect(onNotice).not.toHaveBeenCalled();
+it('retains draft cookie paths and never saves them with another group', async () => {
+  const user = userEvent.setup(), onChange = vi.fn().mockResolvedValue(undefined), browseVideoCookieFile = vi.fn().mockResolvedValue('/cookies/new.txt');
+  render(<SettingsPanel initial={{ ...initial, videoCookieFile: '/cookies/saved.txt' }} category="advanced" onChange={onChange} browseVideoCookieFile={browseVideoCookieFile} />);
+  await openGroup(user, t('ui.settings.video'));
+  await user.click(screen.getByRole('button', { name: t('settings.videoCookies.choose') }));
+  expect(onChange).not.toHaveBeenCalled();
+  await openGroup(user, t('ui.settings.diagnostics'));
+  await user.click(saveButton(t('ui.settings.diagnostics')));
+  expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ videoCookieFile: '/cookies/saved.txt' }), expect.any(Object));
+  expect(screen.getByRole('textbox', { name: t('settings.videoCookies.path') })).toHaveValue('/cookies/new.txt');
+  await user.click(saveButton(t('ui.settings.video')));
+  expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ videoCookieFile: '/cookies/new.txt' }), expect.any(Object));
 });
 
-it('enables cleanup for application-created transfer files by default', () => {
-  render(<SettingsPanel initial={defaultSettings} onChange={() => {}} />);
-
-  expect(screen.getByLabelText('下载完成后自动删除转存文件')).toBeChecked();
-  expect(screen.queryByText('仅删除本应用为下载创建的转存文件，不会删除您的其他网盘文件。')).not.toBeInTheDocument();
-});
-
-it('defaults to twenty concurrent tasks and four connections while preserving an explicit eight', async () => {
-  const user = userEvent.setup();
-  expect(defaultSettings.aria2.maxConnectionsPerServer).toBe(4);
-  expect(defaultSettings.aria2.maxConcurrentDownloads).toBe(20);
-
-  render(<SettingsPanel initial={{ ...defaultSettings, aria2: { ...defaultSettings.aria2, maxConnectionsPerServer: 8 } }} onChange={() => {}} />);
-  await user.click(screen.getByRole('tab', { name: '网络' }));
-
-  expect(screen.getByRole('spinbutton', { name: '单任务并发连接数' })).toHaveValue(8);
-});
-
-it('asks for and confirms a new password when privacy has no existing password', async () => {
-  const user = userEvent.setup();
-  const configurePrivacyDownload = vi.fn().mockResolvedValue({ ...initial, privacyDownloadEnabled: true, privacyPasswordConfigured: true });
-  render(<SettingsPanel initial={initial} onChange={() => {}} configurePrivacyDownload={configurePrivacyDownload} />);
-
-  await user.click(screen.getByRole('tab', { name: '高级' }));
-  await user.click(screen.getByRole('checkbox', { name: '开启隐私下载' }));
-  await user.type(screen.getByLabelText('设置新密码'), 'private-pass');
-  await user.type(screen.getByLabelText('确认新密码'), 'private-pass');
-  await user.click(screen.getByRole('button', { name: '保存密码' }));
-
+it('retains the privacy password workflow while keeping internal metadata settings hidden', async () => {
+  const user = userEvent.setup(), configurePrivacyDownload = vi.fn().mockResolvedValue({ ...initial, privacyDownloadEnabled: true, privacyPasswordConfigured: true });
+  render(<SettingsPanel initial={initial} category="advanced" onChange={vi.fn()} configurePrivacyDownload={configurePrivacyDownload} />);
+  await openGroup(user, t('ui.settings.privacy'));
+  await user.click(screen.getByRole('checkbox', { name: t('settings.privacy.enabled') }));
+  await user.type(screen.getByLabelText(t('settings.privacy.newPassword')), 'private-pass');
+  await user.type(screen.getByLabelText(t('settings.privacy.confirmPassword')), 'private-pass');
+  await user.click(screen.getByRole('button', { name: t('settings.privacy.savePassword') }));
   expect(configurePrivacyDownload).toHaveBeenCalledWith(true, undefined, 'private-pass');
-  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  expect(screen.queryByText('启用磁链元数据服务')).not.toBeInTheDocument();
 });
 
-it('requires the old password before replacing an existing privacy password', async () => {
-  const user = userEvent.setup();
-  const configurePrivacyDownload = vi.fn().mockResolvedValue({ ...initial, privacyDownloadEnabled: true, privacyPasswordConfigured: true });
-  render(<SettingsPanel initial={{ ...initial, privacyDownloadEnabled: true, privacyPasswordConfigured: true }} onChange={() => {}} configurePrivacyDownload={configurePrivacyDownload} />);
-
-  await user.click(screen.getByRole('tab', { name: '高级' }));
-  await user.type(screen.getByLabelText('输入旧密码'), 'old-pass');
-  await user.type(screen.getByLabelText('设置新密码'), 'new-pass');
-  await user.click(screen.getByRole('button', { name: '保存密码' }));
-
-  expect(screen.queryByLabelText('确认新密码')).not.toBeInTheDocument();
-  expect(configurePrivacyDownload).toHaveBeenCalledWith(true, 'old-pass', 'new-pass');
-});
-
-it('keeps privacy password controls disabled after debug logging refreshes a configured password', async () => {
-  const user = userEvent.setup();
-  const { rerender } = render(<SettingsPanel initial={{ ...initial, privacyDownloadEnabled: false, privacyPasswordConfigured: false }} onChange={() => {}} />);
-
-  await user.click(screen.getByRole('tab', { name: '高级' }));
-  await user.click(screen.getByRole('checkbox', { name: '打开日志调试' }));
-  rerender(<SettingsPanel initial={{ ...initial, aria2: { ...initial.aria2, debugLogging: true }, privacyDownloadEnabled: false, privacyPasswordConfigured: true }} onChange={() => {}} />);
-
-  expect(screen.getByLabelText('输入旧密码')).toBeDisabled();
-  expect(screen.getByLabelText('设置新密码')).toBeDisabled();
-  expect(screen.getByRole('button', { name: '保存密码' })).toBeDisabled();
-});
-
-it('uses compact aligned controls and consistent cards across settings tabs', async () => {
-  const user = userEvent.setup();
-  const stylesheet = document.createElement('style');
-  stylesheet.textContent = readFileSync('src/styles.css', 'utf8');
-  document.head.appendChild(stylesheet);
-  try {
-    render(<SettingsPanel initial={{ ...initial, privacyDownloadEnabled: true, privacyPasswordConfigured: true }} onChange={() => {}} />);
-
-    const cleanupToggle = screen.getByRole('checkbox', { name: '下载完成后自动删除转存文件' });
-    expect(getComputedStyle(cleanupToggle).width).toBe('18px');
-
-    const theme = screen.getByRole('region', { name: '界面主题' });
-    const directory = screen.getByRole('textbox', { name: '下载目录' }).closest('form');
-    expect(Number.parseFloat(getComputedStyle(directory!).marginTop)).toBeGreaterThan(0);
-    expect(getComputedStyle(theme).borderRadius).toBe(getComputedStyle(directory!).borderRadius);
-
-    await user.click(screen.getByRole('tab', { name: '网络' }));
-    await user.click(screen.getByRole('radio', { name: /手动/ }));
-    expect(getComputedStyle(screen.getByRole('radio', { name: /手动/ })).height).not.toBe('38px');
-    const proxyFieldset = screen.getByLabelText('密码（可选）').closest('fieldset');
-    expect(screen.getByRole('button', { name: '保存代理设置' }).parentElement).toBe(proxyFieldset);
-    expect(Array.from(proxyFieldset!.children).slice(-3)).toEqual([
-      screen.getByRole('textbox', { name: '用户名（可选）' }).closest('label'),
-      screen.getByLabelText('密码（可选）').closest('label'),
-      screen.getByRole('button', { name: '保存代理设置' }),
-    ]);
-    const aria2Fieldset = screen.getByRole('spinbutton', { name: 'BT 分享率' }).closest('fieldset');
-    expect(screen.getByRole('button', { name: '保存 aria2 设置' }).parentElement).toBe(aria2Fieldset);
-    expect(getComputedStyle(aria2Fieldset!).gridTemplateColumns).toBe('repeat(3,minmax(0,1fr)) auto');
-    expect(Array.from(aria2Fieldset!.children).slice(-2)).toEqual([
-      screen.getByRole('spinbutton', { name: 'BT 分享率' }).closest('label'),
-      screen.getByRole('button', { name: '保存 aria2 设置' }),
-    ]);
-
-    await user.click(screen.getByRole('tab', { name: '高级' }));
-    const privacyToggle = screen.getByRole('checkbox', { name: '开启隐私下载' });
-    expect(getComputedStyle(privacyToggle).width).toBe('18px');
-    expect(getComputedStyle(privacyToggle).height).toBe('18px');
-    const privacyDescription = screen.getByText(/私密任务只会/);
-    expect(getComputedStyle(privacyDescription).whiteSpace).toBe('normal');
-    expect(getComputedStyle(privacyDescription).maxWidth).toBe('480px');
-    const oldPassword = screen.getByLabelText('输入旧密码');
-    const newPassword = screen.getByLabelText('设置新密码');
-    const savePassword = screen.getByRole('button', { name: '保存密码' });
-    expect(oldPassword.parentElement?.parentElement).toBe(newPassword.parentElement?.parentElement);
-    expect(savePassword.parentElement).toBe(oldPassword.parentElement?.parentElement);
-    expect(getComputedStyle(oldPassword).width).toBe(getComputedStyle(newPassword).width);
-  } finally {
-    stylesheet.remove();
-  }
-});
-
-it('uses the shared settings form treatment for privacy password inputs', async () => {
-  const user = userEvent.setup();
-  render(<SettingsPanel initial={{ ...initial, privacyDownloadEnabled: true, privacyPasswordConfigured: true }} onChange={() => {}} />);
-
-  await user.click(screen.getByRole('tab', { name: '高级' }));
-  expect(screen.getByLabelText('输入旧密码').closest('form')).toHaveClass('proxy-settings');
-  expect(screen.getByLabelText('设置新密码').closest('form')).toHaveClass('proxy-settings');
-});
-
-it('does not expose internal magnet metadata service settings', async () => {
-  const user = userEvent.setup();
-  render(<SettingsPanel initial={initial} onChange={() => {}} />);
-
-  await user.click(screen.getByRole('tab', { name: '高级' }));
-  expect(screen.queryByRole('checkbox', { name: '启用磁链元数据服务' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('textbox', { name: '磁链元数据服务地址' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: '保存磁链服务' })).not.toBeInTheDocument();
-});
-
-it('lets users restore a hidden floating ball from the main settings', async () => {
-  const user = userEvent.setup();
-  const onChange = vi.fn();
-  render(<SettingsPanel initial={{ ...initial, launcherVisibility: 'hidden' }} onChange={onChange} />);
-
-  await user.selectOptions(screen.getByRole('combobox', { name: '悬浮球显示' }), 'always');
-
-  expect(onChange).toHaveBeenLastCalledWith({ ...initial, launcherVisibility: 'always' });
-});
-
-it('opens the cookie picker only on request and saves the selected file', async () => {
-  const user = userEvent.setup();
-  const onChange = vi.fn().mockResolvedValue(undefined);
-  const browseVideoCookieFile = vi.fn().mockResolvedValue('C:\\Cookies\\video-session.txt');
-  render(<SettingsPanel initial={initial} onChange={onChange} browseVideoCookieFile={browseVideoCookieFile} />);
-  await user.click(screen.getByRole('tab', { name: '网络' }));
-
-  expect(browseVideoCookieFile).not.toHaveBeenCalled();
-  expect(onChange).not.toHaveBeenCalled();
-  expect(screen.getByRole('textbox', { name: 'Cookie 文件路径' })).toHaveValue('');
-  await user.click(screen.getByRole('button', { name: '选择 Cookie 文件' }));
-
-  await waitFor(() => expect(onChange).toHaveBeenLastCalledWith({ ...initial, videoCookieFile: 'C:\\Cookies\\video-session.txt' }));
-  expect(browseVideoCookieFile).toHaveBeenCalledWith('');
-  expect(screen.getByRole('textbox', { name: 'Cookie 文件路径' })).toHaveValue('C:\\Cookies\\video-session.txt');
-  await user.click(screen.getByRole('button', { name: '保存限速设置' }));
-  expect(onChange).toHaveBeenLastCalledWith({ ...initial, videoCookieFile: 'C:\\Cookies\\video-session.txt' });
-
-  await user.click(screen.getByRole('button', { name: '清除 Cookie 配置' }));
-  await waitFor(() => expect(onChange).toHaveBeenLastCalledWith({ ...initial, videoCookieFile: '' }));
-  expect(screen.getByRole('textbox', { name: 'Cookie 文件路径' })).toHaveValue('');
-});
-
-it('preserves saved cookies when the picker is cancelled or another setting is saved', async () => {
-  const user = userEvent.setup();
-  const configured = { ...initial, videoCookieFile: 'C:\\Cookies\\saved.txt' };
-  const onChange = vi.fn().mockResolvedValue(undefined);
-  const browseVideoCookieFile = vi.fn().mockResolvedValue(null);
-  render(<SettingsPanel initial={configured} onChange={onChange} browseVideoCookieFile={browseVideoCookieFile} />);
-  await user.click(screen.getByRole('tab', { name: '网络' }));
-  await user.click(screen.getByRole('button', { name: '选择 Cookie 文件' }));
-  expect(browseVideoCookieFile).toHaveBeenCalledWith(configured.videoCookieFile);
-  expect(onChange).not.toHaveBeenCalled();
-
-  const input = screen.getByRole('textbox', { name: 'Cookie 文件路径' });
-  await user.clear(input);
-  await user.type(input, '  D:\\Cookies\\draft.cookie  ');
-  await user.click(screen.getByRole('button', { name: '保存 aria2 设置' }));
-  expect(onChange).toHaveBeenLastCalledWith(configured);
-  await user.click(screen.getByRole('button', { name: '保存 Cookie 设置' }));
-  await waitFor(() => expect(onChange).toHaveBeenLastCalledWith({ ...initial, videoCookieFile: 'D:\\Cookies\\draft.cookie' }));
-  expect(input).toHaveValue('D:\\Cookies\\draft.cookie');
-});
-
-it('reports a rejected cookie file without replacing the saved configuration', async () => {
-  const user = userEvent.setup();
-  const configured = { ...initial, videoCookieFile: 'C:\\Cookies\\saved.txt' };
-  const onChange = vi.fn().mockRejectedValueOnce('video.error.cookieFile').mockResolvedValue(undefined);
-  render(<SettingsPanel initial={configured} onChange={onChange} />);
-  await user.click(screen.getByRole('tab', { name: '网络' }));
-  const input = screen.getByRole('textbox', { name: 'Cookie 文件路径' });
-  await user.clear(input);
-  await user.type(input, 'C:\\Cookies\\invalid.txt');
-  await user.click(screen.getByRole('button', { name: '保存 Cookie 设置' }));
-  expect(await screen.findByRole('status')).toHaveTextContent('Cookie 文件无法读取或不是 Netscape cookies.txt 格式');
-  await user.click(screen.getByRole('button', { name: '保存限速设置' }));
-  expect(onChange).toHaveBeenLastCalledWith(configured);
-});
-
-it('saves an authenticated HTTPS proxy for aria2 downloads', async () => {
-  const user = userEvent.setup();
-  const onChange = vi.fn();
-  render(<SettingsPanel initial={initial} onChange={onChange} />);
-  await user.click(screen.getByRole('tab', { name: '网络' }));
-
-  await user.click(screen.getByRole('radio', { name: /手动/ }));
-  await user.selectOptions(screen.getByRole('combobox', { name: '协议' }), 'https');
-  await user.clear(screen.getByRole('textbox', { name: '服务器' }));
-  await user.type(screen.getByRole('textbox', { name: '服务器' }), '127.0.0.1');
-  await user.clear(screen.getByRole('spinbutton', { name: '端口' }));
-  await user.type(screen.getByRole('spinbutton', { name: '端口' }), '1080');
-  await user.type(screen.getByRole('textbox', { name: '用户名（可选）' }), 'alice');
-  await user.type(screen.getByLabelText('密码（可选）'), 'secret');
-  await user.click(screen.getByRole('button', { name: '保存代理设置' }));
-
-  expect(onChange).toHaveBeenLastCalledWith({
-    downloadDirectory: 'C:\\Users\\tester\\Downloads',
-    launcherVisibility: 'always',
-    proxy: { enabled: true, direct: false, protocol: 'https', host: '127.0.0.1', port: 1080, username: 'alice', password: 'secret' },
-    ai: { enabled: false, baseUrl: '', model: '', apiKeyConfigured: false },
-    magnetMetadata: { enabled: true, baseUrl: 'http://peer.aigutta.com:8080' },
-    aria2: { rpcPort: 6800, rpcToken: '', maxConcurrentDownloads: 20, maxConnectionsPerServer: 4, btSeedRatio: 1.5, debugLogging: false, overallDownloadLimit: 0, p2pUploadLimit: 1048576 },
-    deleteTransferredShareFilesAfterDownload: true,
-    cloudUploadLimit: 0
-  });
-});
-
-it('saves aria2 RPC and engine settings from the network settings', async () => {
-  const user = userEvent.setup();
-  const onChange = vi.fn();
-  render(<SettingsPanel initial={initial} onChange={onChange} />);
-  await user.click(screen.getByRole('tab', { name: '网络' }));
-
-  await user.clear(screen.getByRole('spinbutton', { name: 'RPC 端口' }));
-  await user.type(screen.getByRole('spinbutton', { name: 'RPC 端口' }), '16800');
-  await user.type(screen.getByLabelText('aria2 RPC Token'), 'local-token');
-  await user.clear(screen.getByRole('spinbutton', { name: '最大并发任务数' }));
-  await user.type(screen.getByRole('spinbutton', { name: '最大并发任务数' }), '3');
-  await user.clear(screen.getByRole('spinbutton', { name: '单任务并发连接数' }));
-  await user.type(screen.getByRole('spinbutton', { name: '单任务并发连接数' }), '4');
-  await user.clear(screen.getByRole('spinbutton', { name: 'BT 分享率' }));
-  await user.type(screen.getByRole('spinbutton', { name: 'BT 分享率' }), '1.5');
-  await user.click(screen.getByRole('button', { name: '保存 aria2 设置' }));
-
-  expect(onChange).toHaveBeenLastCalledWith({
-    ...initial,
-    aria2: {
-      rpcPort: 16800,
-      rpcToken: 'local-token',
-      maxConcurrentDownloads: 3,
-      maxConnectionsPerServer: 4,
-      btSeedRatio: 1.5,
-      debugLogging: false,
-      overallDownloadLimit: 0,
-      p2pUploadLimit: 1048576
-    }
-  });
-});
-
-it('toggles visibility for the optional aria2 RPC Token', async () => {
-  const user = userEvent.setup();
-  render(<SettingsPanel initial={{ ...initial, aria2: { ...initial.aria2, rpcToken: 'local-token' } }} onChange={vi.fn()} />);
-  await user.click(screen.getByRole('tab', { name: '网络' }));
-
-  const token = screen.getByLabelText('aria2 RPC Token');
-  expect(token).toHaveAttribute('type', 'password');
-  await user.click(screen.getByRole('button', { name: '显示 RPC Token' }));
+it('keeps RPC and diagnostic saves independent and toggles RPC token visibility', async () => {
+  const user = userEvent.setup(), onChange = vi.fn().mockResolvedValue(undefined);
+  render(<SettingsPanel initial={initial} category="advanced" onChange={onChange} />);
+  await openGroup(user, t('ui.settings.rpc'));
+  const token = screen.getByLabelText(t('settings.aria2.rpcToken'));
+  await user.type(token, 'draft-token');
+  await user.click(screen.getByRole('button', { name: t('settings.aria2.showToken') }));
   expect(token).toHaveAttribute('type', 'text');
-  await user.click(screen.getByRole('button', { name: '隐藏 RPC Token' }));
-  expect(token).toHaveAttribute('type', 'password');
-});
-
-it('saves aria2 debug logging immediately from advanced settings', async () => {
-  const user = userEvent.setup();
-  const onChange = vi.fn();
-  render(<SettingsPanel initial={initial} onChange={onChange} />);
-
-  await user.click(screen.getByRole('tab', { name: '高级' }));
-  await user.click(screen.getByRole('checkbox', { name: '打开日志调试' }));
-
-  expect(onChange).toHaveBeenLastCalledWith({
-    ...initial,
-    aria2: { ...initial.aria2, debugLogging: true }
-  });
-  expect(screen.queryByRole('button', { name: '保存日志设置' })).not.toBeInTheDocument();
-});
-
-it('saves the standalone rate limits in bytes per second', async () => {
-  const user = userEvent.setup();
-  const onChange = vi.fn();
-  render(<SettingsPanel initial={initial} onChange={onChange} />);
-  await user.click(screen.getByRole('tab', { name: '网络' }));
-
-  await user.clear(screen.getByRole('spinbutton', { name: '整体下载限速（MiB/s）' }));
-  await user.type(screen.getByRole('spinbutton', { name: '整体下载限速（MiB/s）' }), '2.5');
-  await user.clear(screen.getByRole('spinbutton', { name: 'P2P 上传限速（MiB/s）' }));
-  await user.type(screen.getByRole('spinbutton', { name: 'P2P 上传限速（MiB/s）' }), '1.5');
-  await user.clear(screen.getByRole('spinbutton', { name: '网盘上传限速（MiB/s）' }));
-  await user.type(screen.getByRole('spinbutton', { name: '网盘上传限速（MiB/s）' }), '3');
-  await user.click(screen.getByRole('button', { name: '保存限速设置' }));
-
-  expect(onChange).toHaveBeenLastCalledWith({
-    ...initial,
-    aria2: {
-      ...initial.aria2,
-      overallDownloadLimit: 2_621_440,
-      p2pUploadLimit: 1_572_864
-    },
-    cloudUploadLimit: 3_145_728
-  });
-});
-
-it('shows the native aria2 error instead of claiming a failed configuration was applied', async () => {
-  const user = userEvent.setup();
-  const onChange = vi.fn().mockRejectedValue(new Error('aria2 RPC 端口 16800 已被占用'));
-  render(<SettingsPanel initial={{ ...initial, aria2: { ...initial.aria2, rpcToken: 'local-token' } }} onChange={onChange} />);
-  await user.click(screen.getByRole('tab', { name: '网络' }));
-  await user.click(screen.getByRole('button', { name: '保存 aria2 设置' }));
-
-  expect(await screen.findByRole('status')).toHaveTextContent('aria2 RPC 端口 16800 已被占用');
-  expect(screen.queryByText('已保存并立即应用')).not.toBeInTheDocument();
-});
-
-describe('proxy mode', () => {
-  const manualAddress = { protocol: 'http' as const, host: '127.0.0.1', port: 10808, username: 'alice', password: 'secret' };
-
-  it('offers three modes and shows the address fields only for the manual mode', async () => {
-    const user = userEvent.setup();
-    render(<SettingsPanel initial={initial} onChange={() => {}} />);
-    await user.click(screen.getByRole('tab', { name: '网络' }));
-
-    const group = screen.getByRole('radiogroup', { name: '代理方式' });
-    expect(within(group).getAllByRole('radio')).toHaveLength(3);
-    expect(group).toHaveTextContent('将使用系统或环境变量中的代理（如已设置）');
-    expect(group).toHaveTextContent('不使用任何代理，国内网站被代理拦截时可选此项');
-    expect(screen.queryByRole('textbox', { name: '服务器' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '保存代理设置' })).toBeVisible();
-
-    await user.click(screen.getByRole('radio', { name: /手动/ }));
-    for (const name of ['服务器', '用户名（可选）']) expect(screen.getByRole('textbox', { name })).toBeVisible();
-    expect(screen.getByRole('spinbutton', { name: '端口' })).toBeVisible();
-    expect(screen.getByLabelText('密码（可选）')).toBeVisible();
-
-    await user.click(screen.getByRole('radio', { name: /直连/ }));
-    expect(screen.queryByRole('textbox', { name: '服务器' })).not.toBeInTheDocument();
-  });
-
-  it('reads a settings file written before the direct mode existed as manual', async () => {
-    const user = userEvent.setup();
-    render(<SettingsPanel initial={{ ...initial, proxy: { enabled: true, ...manualAddress } }} onChange={() => {}} />);
-    await user.click(screen.getByRole('tab', { name: '网络' }));
-    expect(screen.getByRole('radio', { name: /手动/ })).toBeChecked();
-    expect(screen.getByRole('textbox', { name: '服务器' })).toHaveValue('127.0.0.1');
-  });
-
-  it.each([
-    ['直连', { enabled: false, direct: true }],
-    ['跟随系统', { enabled: false, direct: false }],
-  ])('saves the %s mode and keeps the manual address for later', async (label, flags) => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    render(<SettingsPanel initial={{ ...initial, proxy: { enabled: true, direct: false, ...manualAddress } }} onChange={onChange} />);
-    await user.click(screen.getByRole('tab', { name: '网络' }));
-    await user.click(screen.getByRole('radio', { name: new RegExp(label) }));
-    await user.click(screen.getByRole('button', { name: '保存代理设置' }));
-    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ proxy: { ...manualAddress, ...flags } }));
-  });
+  await openGroup(user, t('ui.settings.diagnostics'));
+  await user.click(screen.getByRole('checkbox', { name: t('settings.debugLogging') }));
+  await user.click(saveButton(t('ui.settings.diagnostics')));
+  expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ aria2: expect.objectContaining({ debugLogging: true, rpcToken: initial.aria2.rpcToken }) }), expect.any(Object));
+  await user.click(saveButton(t('ui.settings.rpc')));
+  expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ aria2: expect.objectContaining({ debugLogging: true, rpcToken: 'draft-token' }) }), expect.any(Object));
 });

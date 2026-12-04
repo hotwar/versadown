@@ -1,0 +1,66 @@
+/* v009 settings composition. Shared controls/material tokens live in src/ui. */
+.settings-panel.vd-settings { display:flex; flex-direction:column; height:100%; min-height:0; padding:0; border:0; border-radius:0; background:transparent; box-shadow:none; color:var(--vd-text); }
+.vd-settings .settings-tabs { flex:none; display:flex; gap:12px; margin:0 26px; border-bottom:1px solid var(--vd-line); }
+.vd-settings .settings-tabs button { padding:9px 0; border:0; border-bottom:2px solid transparent; border-radius:0; background:none; color:var(--vd-muted); }
+.vd-settings .settings-tabs button[aria-selected=true] { color:var(--vd-accent); border-bottom-color:var(--vd-accent); }
+.vd-settings .vd-settings-content { flex:1; min-height:0; overflow:auto; padding:16px 26px 30px; background:transparent; }
+.vd-settings .vd-settings-content > h2 { margin:0 0 14px; font-size:16px; font-weight:600; line-height:1.4; }
+.vd-settings .vd-settings-content > div { max-width:760px; }
+.vd-settings [hidden] { display:none !important; }
+.vd-settings .vd-setting-group { margin:0 0 18px; padding:0 0 18px; border:0; border-bottom:1px solid var(--vd-line); border-radius:0; background:transparent; box-shadow:none; }
+.vd-settings .vd-setting-group > h3 { margin:0 0 12px; font-size:13px; font-weight:600; line-height:1.5; }
+.vd-settings .vd-setting-group > summary { display:list-item; cursor:pointer; list-style:none; position:relative; padding:0 24px 0 0; font-size:13px; line-height:20px; font-weight:600; }
+.vd-settings .vd-setting-group > summary::-webkit-details-marker { display:none; }
+.vd-settings .vd-setting-group > summary::after { content:''; position:absolute; right:4px; top:5px; width:7px; height:7px; border-right:1px solid var(--vd-muted); border-bottom:1px solid var(--vd-muted); transform:rotate(45deg); }
+.vd-settings .vd-setting-group[open] > summary { margin-bottom:14px; }
+.vd-settings .vd-setting-group[open] > summary::after { transform:rotate(225deg); top:8px; }
+.vd-settings .vd-setting-row { display:flex; align-items:center; gap:14px; min-height:34px; margin:0 0 10px; }
+.vd-settings .vd-setting-row > span:first-child { flex:0 0 112px; max-width:34%; text-align:right; }
+.vd-settings .vd-setting-options { display:flex; align-items:center; flex-wrap:wrap; gap:12px; }
+.vd-settings .vd-setting-options label, .vd-settings .vd-setting-toggle { display:flex; align-items:center; gap:6px; font-size:13px; font-weight:400; }
+.vd-settings .vd-setting-toggle { margin:10px 0; }
+.vd-settings input[type=checkbox], .vd-settings input[type=radio] { accent-color:var(--vd-accent); width:16px; height:16px; margin:0; flex:none; }
+.vd-settings .vd-setting-hint { margin:6px 0 10px; color:var(--vd-muted); font-size:12px; line-height:1.5; }
+.vd-settings .vd-setting-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:0; padding:0; border:0; min-width:0; }
+.vd-settings .vd-bandwidth-fields { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.vd-settings .vd-setting-fields > label, .vd-settings .vd-setting-field { display:flex; flex-direction:column; align-items:stretch; gap:6px; min-width:0; color:var(--vd-text); font-size:13px; }
+.vd-settings input:not([type=checkbox],[type=radio]), .vd-settings select { height:34px; min-height:34px; min-width:0; width:100%; padding:0 10px; border:1px solid var(--vd-line); border-radius:8px; color:var(--vd-text); background:var(--vd-control-surface); box-shadow:var(--vd-control-inset); font:inherit; }
+.vd-settings input:focus-visible, .vd-settings select:focus-visible { outline:2px solid var(--vd-accent); outline-offset:2px; }
+.vd-settings .vd-setting-actions { display:flex; align-items:center; gap:10px; margin-top:12px; }
+.vd-settings .vd-setting-actions button, .vd-settings .vd-settings-path button, .vd-settings .vd-model-loader { min-height:32px; width:auto; padding:5px 12px; border:1px solid var(--vd-line); border-radius:8px; background:var(--vd-glass-fill); color:var(--vd-text); box-shadow:var(--vd-glass-shadow); font:inherit; white-space:normal; }
+.vd-settings .vd-setting-draft-status { color:var(--vd-muted); font-size:12px; }
+.vd-settings .vd-settings-path { display:flex; flex-wrap:wrap; gap:8px; }
+.vd-settings .vd-settings-path > input { flex:1 1 220px; }
+.vd-settings .vd-model-loader { align-self:end; justify-self:start; }
+.vd-settings .vd-field-error { color:var(--vd-danger); font-size:12px; margin:6px 0; overflow-wrap:anywhere; }
+.vd-settings [aria-invalid=true] { border-color:var(--vd-danger) !important; }
+.vd-settings .vd-theme-swatches { display:flex; gap:4px; flex-wrap:wrap; }
+.vd-settings .vd-theme-swatches button { position:relative; display:grid; place-items:center; width:25px; height:27px; min-width:25px; padding:0; border:1px solid transparent; border-radius:6px; background:transparent; color:var(--vd-text); box-shadow:none; }
+.vd-settings .vd-theme-swatches button > span { width:15px; height:15px; border-radius:50%; border:1px solid #0002; background:var(--swatch); box-shadow:inset 0 1px 2px #fff7,0 1px 2px #0002; }
+.vd-settings .vd-theme-swatches button[aria-checked=true] { border-color:var(--vd-line); background:var(--vd-active); }
+.vd-settings .vd-theme-swatches button > i { position:absolute; font-style:normal; font-size:10px; line-height:1; color:var(--vd-text); }
+.vd-settings .vd-palette-name { display:block; margin:4px 0 0 3px; color:var(--vd-muted); font-size:12px; }
+.vd-settings .vd-secret-control { display:flex; position:relative; }
+.vd-settings .vd-secret-control input { padding-right:38px; }
+.vd-settings .vd-secret-control button { position:absolute; inset:1px 1px 1px auto; width:32px; display:grid; place-items:center; border:0; border-radius:8px; background:transparent; color:var(--vd-muted); padding:0; }
+.vd-settings .vd-secret-control svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.75; }
+.vd-settings .agent-access, .vd-settings .agent-connect { background:transparent; border:0; border-radius:0; padding:0; box-shadow:none; }
+.vd-settings .agent-access > h3 { display:none; }
+.vd-settings .agent-access .setting-row { background:transparent; border:0; border-radius:0; padding:6px 0; }
+.vd-settings .agent-access .setting-row b { font-weight:400; }
+.vd-settings .agent-access .setting-row small, .vd-settings .agent-access-description { color:var(--vd-muted); font-size:12px; }
+.vd-settings .agent-access-fields { border:0; padding:0; margin:0; }
+.vd-settings .agent-access-actions, .vd-settings .agent-access-save { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+@media (pointer:coarse) { .vd-settings .vd-theme-swatches button { min-width:44px; min-height:44px; } }
+
+.vd-settings .vd-setting-row > .vd-select-field { display:flex; align-items:center; gap:14px; flex:1; }
+.vd-settings .vd-setting-row > .vd-select-field > label { flex:0 0 112px; margin:0; text-align:right; font-weight:400; }
+.vd-settings .vd-setting-field > label { margin:0; font-weight:400; }
+.vd-settings .vd-theme-swatches [data-theme-value=silver] { --swatch:#c3d2de !important; }
+.vd-settings .vd-theme-swatches [data-theme-value=orange] { --swatch:#ed6b29 !important; }
+.vd-settings .vd-theme-swatches [data-theme-value=red] { --swatch:#ce3a46 !important; }
+.vd-settings .vd-theme-swatches [data-theme-value=graphite] { --swatch:#555d65 !important; }
+.vd-settings .vd-theme-swatches [data-theme-value=black] { --swatch:#181b1e !important; }
+
+.view-panel > .settings-panel.vd-settings .vd-settings-content { padding-left:0; padding-right:0; }
+.view-panel > .settings-panel.vd-settings .settings-tabs { margin-left:0; margin-right:0; }

@@ -182,7 +182,8 @@ it('prepares at most four items concurrently and publishes fast results before s
   });
   await waitFor(() => expect(prepare).toHaveBeenCalledTimes(5));
   expect(maxActive).toBe(4);
-  expect(result.current.canSubmit).toBe(false);
+  expect(result.current.canSubmit).toBe(true);
+  expect(result.current.selectedReadyItems).toHaveLength(3);
   act(() => result.current.toggleItem(result.current.items[0].id));
   act(() => result.current.toggleItem(result.current.items[4].id));
   expect(result.current.canSubmit).toBe(true);
@@ -268,7 +269,7 @@ it('keeps access-code state on one item, retries it, and discards only unsubmitt
   await act(async () => { await result.current.discardAll(); });
   expect(discard).toHaveBeenCalledWith('cloud-share://baidu/plan/file');
 
-  act(() => result.current.markSubmitted([result.current.items[0].id]));
+  expect(result.current.items).toEqual([]);
   await act(async () => { await result.current.discardAll(); });
   expect(discard).toHaveBeenCalledTimes(1);
 });
@@ -656,10 +657,10 @@ it('removes only the draft of the share that was taken over, leaving other draft
 
   let outcome = { removed: 0, remaining: 0 };
   act(() => { outcome = result.current.resolveBrowserShare('https://gofile.io/d/Other'); });
-  expect(outcome).toEqual({ removed: 0, remaining: 2 });
+  expect(outcome).toMatchObject({ removed: 0, remaining: 2, inputs: [GOFILE_PAGE, 'https://example.test/a.iso'] });
 
   act(() => { outcome = result.current.resolveBrowserShare(GOFILE_PAGE); });
-  expect(outcome).toEqual({ removed: 1, remaining: 1 });
+  expect(outcome).toMatchObject({ removed: 1, remaining: 1, inputs: ['https://example.test/a.iso'] });
   expect(result.current.items.map(item => item.input)).toEqual(['https://example.test/a.iso']);
   expect(result.current.canSubmit).toBe(true);
 });
@@ -671,4 +672,47 @@ it('keeps the draft when its window closes without a capture and says how to con
   act(() => result.current.markBrowserShareClosed(GOFILE_PAGE));
   expect(result.current.items[0]).toMatchObject({ status: 'browser_share', note: expect.stringContaining('新建任务') });
   expect(result.current.items[1].note).toBeUndefined();
+});
+
+it('keeps authorization separate from parse failure and preserves other ready items', async () => {
+  const prepare = vi.fn().mockResolvedValueOnce({ shareAuthorizationRequired: { provider: 'quark', reason: 'credentials_expired' } }).mockResolvedValueOnce(ready('file'));
+  const { result } = renderHook(() => useDownloadDraftBatch({ scan: async () => [
+    { input: 'share', valid: true, kind: 'cloud_share' }, { input: 'file', valid: true, kind: 'direct' },
+  ], prepare, discard: vi.fn() }));
+  await act(async () => { await result.current.start('share\nfile'); });
+  expect(result.current.items[0]).toMatchObject({ status: 'authorization_required', selected: true, error: undefined });
+  expect(result.current.selectedReadyItems.map(item => item.input)).toEqual(['file']);
+  expect(result.current.canSubmit).toBe(true);
+});
+
+it('appends incoming links without replacing unresolved drafts or resource selections', async () => {
+  const pending = deferred<ParseDownloadResult>();
+  const prepare = vi.fn((input: string) => input === 'pending' ? pending.promise : Promise.resolve(ready(input)));
+  const discard = vi.fn();
+  const { result } = renderHook(() => useDownloadDraftBatch({ scan: async input => [{ input, valid: true, kind: 'direct' }], prepare, discard }));
+  await act(async () => { await result.current.start('pending'); });
+  const originalId = result.current.items[0].id;
+  await act(async () => { await result.current.append('fast'); });
+  expect(result.current.items.map(item => item.input)).toEqual(['pending', 'fast']);
+  expect(result.current.items[0].id).toBe(originalId);
+  expect(result.current.selectedReadyItems.map(item => item.input)).toEqual(['fast']);
+  await act(async () => { pending.resolve(ready('pending')); });
+  expect(result.current.selectedReadyItems).toHaveLength(2);
+  expect(discard).not.toHaveBeenCalled();
+});
+
+it('retains a browser-owned pending row without enabling duplicate submission until it closes', async () => {
+  const page = 'https://gofile.io/d/example';
+  const { result } = renderHook(() => useDownloadDraftBatch({ scan: async () => [{ input: page, valid: true, kind: 'cloud_share' }],
+    prepare: async () => ({ browserShare: { provider: 'gofile', page } }), discard: vi.fn() }));
+  await act(async () => { await result.current.start(page); });
+  const selected = result.current.selectedReadyItems;
+  act(() => {
+    result.current.markSubmitted(selected.map(item => item.id));
+    result.current.applySubmissionFailures(selected, [{ id: selected[0].id, message: 'Browser opened', pending: true }]);
+  });
+  expect(result.current.items[0]).toMatchObject({ submitted: true, error: undefined, note: 'Browser opened' });
+  expect(result.current.canSubmit).toBe(false);
+  act(() => result.current.markBrowserShareClosed(page));
+  expect(result.current.canSubmit).toBe(true);
 });

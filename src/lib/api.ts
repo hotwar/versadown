@@ -89,7 +89,13 @@ type NativeBrowserShareOutcome = {
   url: string;
 };
 
-type NativeParseOutcome = NativeTaskParseOutcome | NativeShareConfirmationOutcome | NativeAccessCodeRequiredOutcome | NativeBrowserShareOutcome | { kind: 'web_video'; videos: VideoPreview[] };
+type NativeAuthorizationRequiredOutcome = {
+  kind: 'authorization_required';
+  provider: CloudShareAccessCodeRequired['provider'];
+  reason: 'not_authorized' | 'credentials_expired' | 'web_auth_required';
+};
+
+type NativeParseOutcome = NativeAuthorizationRequiredOutcome | NativeTaskParseOutcome | NativeShareConfirmationOutcome | NativeAccessCodeRequiredOutcome | NativeBrowserShareOutcome | { kind: 'web_video'; videos: VideoPreview[] };
 
 function duplicateResult(result: NativeTaskOutcome): TaskActionResult {
   const { duplicate, queueTask, ...task } = result;
@@ -114,6 +120,7 @@ export async function parseDownload(input: string, accessCode?: string, requireC
       if (shareFailure) throw new Error(shareFailure);
       throw error;
     });
+  if (result.kind === 'authorization_required') return { shareAuthorizationRequired: { provider: result.provider, reason: result.reason } };
   if (result.kind === 'web_video') return { videos: result.videos };
   if (result.kind === 'browser_share') {
     return { browserShare: { provider: result.provider, page: result.url } };
@@ -327,6 +334,8 @@ export async function getDownloadGlobalStat(): Promise<DownloadGlobalStat> {
 
 export const defaultSettings: AppSettings = {
   downloadDirectory: '',
+  lastDownloadDirectory: '',
+  useLastDownloadDirectory: false,
   launcherVisibility: 'always',
   proxy: { enabled: false, direct: false, protocol: 'http', host: '', port: 7890, username: '', password: '' },
   ai: { enabled: false, baseUrl: '', model: '', apiKeyConfigured: false },

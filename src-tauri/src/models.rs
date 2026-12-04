@@ -141,6 +141,8 @@ pub enum LauncherVisibility {
 #[serde(default, rename_all = "camelCase")]
 pub struct AppSettings {
     pub download_directory: String,
+    pub last_download_directory: String,
+    pub use_last_download_directory: bool,
     pub launcher_visibility: LauncherVisibility,
     pub proxy: ProxySettings,
     /// Optional, explicitly selected Netscape cookie file for webpage videos.
@@ -177,10 +179,23 @@ const fn default_associate_download_links() -> bool {
     true
 }
 
+impl AppSettings {
+    /// Shared default for GUI, cloud and Agent submissions. Explicit task paths win.
+    pub fn effective_download_directory(&self) -> &str {
+        if self.use_last_download_directory && !self.last_download_directory.trim().is_empty() {
+            self.last_download_directory.trim()
+        } else {
+            self.download_directory.trim()
+        }
+    }
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             download_directory: String::new(),
+            last_download_directory: String::new(),
+            use_last_download_directory: false,
             launcher_visibility: LauncherVisibility::default(),
             proxy: ProxySettings::default(),
             video_cookie_file: String::new(),
@@ -539,6 +554,30 @@ impl NewCloudDirectoryGroupItem {
 #[cfg(test)]
 mod tests {
     use super::{AppSettings, Aria2Settings};
+
+    #[test]
+    fn download_directory_policy_round_trips_without_overwriting_fixed_default() {
+        let settings = AppSettings {
+            download_directory: "/fixed".into(),
+            last_download_directory: "/last".into(),
+            use_last_download_directory: true,
+            ..Default::default()
+        };
+        let decoded: AppSettings =
+            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(decoded.download_directory, "/fixed");
+        assert_eq!(decoded.effective_download_directory(), "/last");
+        assert_eq!(
+            AppSettings { use_last_download_directory: false, ..decoded.clone() }
+                .effective_download_directory(),
+            "/fixed"
+        );
+        assert_eq!(
+            AppSettings { last_download_directory: String::new(), ..decoded }
+                .effective_download_directory(),
+            "/fixed"
+        );
+    }
 
     #[test]
     fn aria2_defaults_include_twenty_concurrent_tasks_and_four_connections() {
