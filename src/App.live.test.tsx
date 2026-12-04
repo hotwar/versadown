@@ -1078,9 +1078,17 @@ it('places the privacy unlock modal above the global search surface', async () =
 
 it('places every application modal backdrop above the global search surface', async () => {
   const stylesheet = document.createElement('style');
-  stylesheet.textContent = ['src/styles.css', 'src/styles/shared-controls.css', 'src/styles/workspace.css', 'src/styles/queue-workspace.css'].map(path => readFileSync(path, 'utf8')).join('\n');
+  stylesheet.textContent = [
+    'src/styles.css',
+    'src/styles/design-tokens.css',
+    'src/styles/shared-controls.css',
+    'src/styles/workspace.css',
+    'src/styles/download-composer.css',
+    'src/styles/queue-workspace.css',
+    'src/styles/cloud-workspace.css',
+  ].map(path => readFileSync(path, 'utf8')).join('\n');
   document.head.appendChild(stylesheet);
-  const modalBackdrops = ['modal-backdrop new-download-backdrop', 'cloud-confirm-backdrop'].map((className) => {
+  const modalBackdrops = ['vd-modal-backdrop', 'modal-backdrop new-download-backdrop', 'cloud-confirm-backdrop'].map((className) => {
     const backdrop = document.createElement('div');
     backdrop.className = className;
     document.body.appendChild(backdrop);
@@ -1091,8 +1099,17 @@ it('places every application modal backdrop above the global search surface', as
     const searchSurface = screen.getByRole('button', { name: '搜索任务' }).closest('.workspace-header');
 
     expect(searchSurface).not.toBeNull();
+    // jsdom returns var(--token) as written instead of resolving the CSS value.
+    const stackingLevel = (element: Element) => {
+      const value = getComputedStyle(element).zIndex;
+      const token = /^var\((--[\w-]+)\)$/.exec(value)?.[1];
+      const resolved = token ? getComputedStyle(document.documentElement).getPropertyValue(token).trim() : value;
+      expect(resolved).toMatch(/^-?\d+$/);
+      return Number(resolved);
+    };
+    const searchLevel = stackingLevel(searchSurface!);
     for (const backdrop of modalBackdrops) {
-      expect(Number(getComputedStyle(backdrop).zIndex)).toBeGreaterThan(Number(getComputedStyle(searchSurface!).zIndex));
+      expect(stackingLevel(backdrop)).toBeGreaterThan(searchLevel);
     }
   } finally {
     modalBackdrops.forEach((backdrop) => backdrop.remove());
