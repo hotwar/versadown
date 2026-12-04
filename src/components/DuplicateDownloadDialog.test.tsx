@@ -26,6 +26,7 @@ it('clearly explains that a completed record has no files and requires a new dow
     <DuplicateDownloadDialog
       task={{ id: 'task-1', name: 'fixture.mkv', kind: 'file', status: 'completed', progress: 100 }}
       state="completed_files_missing"
+      onShowExisting={() => {}}
       onOpenDirectory={() => {}}
       onResolve={() => {}}
       onRestartMissing={onRestartMissing}
@@ -45,6 +46,7 @@ it('only exposes overwrite after explaining that a safe resume is unavailable', 
     <DuplicateDownloadDialog
       task={{ id: 'task-1', name: 'fixture.mkv', kind: 'file', status: 'failed', progress: 28 }}
       state="overwrite_required"
+      onShowExisting={() => {}}
       onOpenDirectory={() => {}}
       onResolve={() => {}}
       onRestartMissing={() => {}}
@@ -62,6 +64,7 @@ it('keeps duplicate-download resolution open when its backdrop is clicked', () =
     <DuplicateDownloadDialog
       task={{ id: 'task-1', name: 'fixture.mkv', kind: 'file', status: 'failed', progress: 28 }}
       state="overwrite_required"
+      onShowExisting={() => {}}
       onOpenDirectory={() => {}}
       onResolve={() => {}}
       onRestartMissing={() => {}}
@@ -79,6 +82,7 @@ it('keeps the existing-task primary action colored while hovered', () => {
     <DuplicateDownloadDialog
       task={{ id: 'task-1', name: 'fixture.mkv', kind: 'file', status: 'downloading', progress: 28 }}
       state="existing_active"
+      onShowExisting={() => {}}
       onOpenDirectory={() => {}}
       onResolve={() => {}}
       onRestartMissing={() => {}}
@@ -97,6 +101,7 @@ it('keeps the overwrite action colored while hovered', () => {
     <DuplicateDownloadDialog
       task={{ id: 'task-1', name: 'fixture.mkv', kind: 'file', status: 'failed', progress: 28 }}
       state="overwrite_required"
+      onShowExisting={() => {}}
       onOpenDirectory={() => {}}
       onResolve={() => {}}
       onRestartMissing={() => {}}
@@ -115,7 +120,7 @@ it('closes only the upper duplicate dialog on Escape and restores the composer f
     const [duplicate, setDuplicate] = useState(false);
     return <Dialog open title="新建下载" onClose={closeComposer}>
       <button onClick={() => setDuplicate(true)}>创建下载</button>
-      {duplicate && <DuplicateDownloadDialog task={{ id: 'task', name: 'fixture.mkv', kind: 'file', status: 'paused', progress: 28 }} state="resume_available" onOpenDirectory={() => {}} onResolve={() => {}} onRestartMissing={() => {}} onClose={() => setDuplicate(false)}/>}
+      {duplicate && <DuplicateDownloadDialog task={{ id: 'task', name: 'fixture.mkv', kind: 'file', status: 'paused', progress: 28 }} state="resume_available" onShowExisting={() => {}} onOpenDirectory={() => {}} onResolve={() => {}} onRestartMissing={() => {}} onClose={() => setDuplicate(false)}/>}
     </Dialog>;
   }
   render(<Composer/>);
@@ -133,7 +138,7 @@ it('closes only the upper duplicate dialog on Escape and restores the composer f
 
 it('keeps a pending resolution open and displays its error inside the duplicate dialog', async () => {
   const user = userEvent.setup(), onClose = vi.fn(), onResolve = vi.fn();
-  const props = { task: { id: 'task', name: 'fixture.mkv', kind: 'file', status: 'paused', progress: 28 } as const, state: 'resume_available' as const, onOpenDirectory: vi.fn(), onResolve, onRestartMissing: vi.fn(), onClose };
+  const props = { task: { id: 'task', name: 'fixture.mkv', kind: 'file', status: 'paused', progress: 28 } as const, state: 'resume_available' as const, onShowExisting: vi.fn(), onOpenDirectory: vi.fn(), onResolve, onRestartMissing: vi.fn(), onClose };
   const { rerender } = render(<DuplicateDownloadDialog {...props} busy/>);
   expect(screen.getByRole('button', { name: '继续下载' })).toBeDisabled();
   expect(screen.getByRole('button', { name: '取消' })).toBeDisabled();

@@ -340,13 +340,7 @@ export function App() {
   const [newActiveTaskIds, setNewActiveTaskIds] = useState<string[]>([]);
   const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
   const selectedTaskId = selectedTaskIds.at(-1) ?? null;
-  const setSelectedTaskId = (next: string | null | ((current: string | null) => string | null)) => {
-    setSelectedTaskIds((current) => {
-      const currentId = current.at(-1) ?? null;
-      const nextId = typeof next === 'function' ? next(currentId) : next;
-      return nextId ? [nextId] : [];
-    });
-  };
+  const setSelectedTaskId = (id: string | null) => setSelectedTaskIds(id ? [id] : []);
   const [confirmation, setConfirmation] = useState<ParseResult | null>(null);
   const [duplicateQueue, setDuplicateQueue] = useState<DuplicateDownload[]>([]);
   const [resolvingDuplicateId, setResolvingDuplicateId] = useState<string | null>(null);
@@ -436,9 +430,10 @@ export function App() {
   }, [resolvedThemeId]);
   // The tray menu is drawn natively: hand it the localized text now and after each language change.
   useEffect(() => startNativeMenuLabelSync(), []);
+  const nativeWindowsFrame = isTauriRuntime() && navigator.platform.startsWith('Win');
   useEffect(() => {
-    if (isTauriRuntime()) return installMainWindowFrame(getCurrentWindow());
-  }, []);
+    if (isTauriRuntime() && !nativeWindowsFrame) return installMainWindowFrame(getCurrentWindow());
+  }, [nativeWindowsFrame]);
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const mainWindow = getCurrentWindow();
@@ -1226,7 +1221,7 @@ export function App() {
     const result = probeVideo !== undefined
       ? await parseDownload(input, accessCode, probeVideo || (settings.privacyDownloadEnabled ?? false), probeVideo)
       : await parseDownload(input, accessCode, settings.privacyDownloadEnabled ?? false);
-    if (result.task) { addNewDownloadTask(result.task); setSelectedTaskId(result.task.id); }
+    if (result.task) addNewDownloadTask(result.task);
     if (result.videos) {
       setNewDownloadInput(input);
       setPreparedVideos(result.videos);
@@ -1238,7 +1233,6 @@ export function App() {
     }
     if (result.duplicate) {
       applyTaskProjection(result.duplicate.task);
-      setSelectedTaskId(result.duplicate.task.id);
       enqueueDuplicate(result.duplicate);
     }
     if (result.browserShare || result.shareAuthorizationRequired || result.shareAccessCodeRequired) {
@@ -1259,7 +1253,6 @@ export function App() {
       const updated = await resolveDuplicateDownload(taskId, action);
       if (updated) {
         applyTaskProjection(updated);
-        setSelectedTaskId(updated.id);
       }
       setDuplicateQueue((current) => current[0]?.task.id === taskId ? current.slice(1) : current);
     } catch (error) {
@@ -1303,7 +1296,6 @@ export function App() {
         const failed = await submitVideoFormats(activeConfirmation.video, selectedIds, effectiveDirectory, privateDownload, task => {
           addNewDownloadTask(task);
           rememberDownloadDirectory(effectiveDirectory);
-          if (activeGeneration.current === generation) setSelectedTaskId(task.id);
         });
         if (activeGeneration.current !== generation) return;
         if (failed.length) {
@@ -1328,16 +1320,7 @@ export function App() {
         rememberDownloadDirectory(effectiveDirectory);
         if (createdTaskId || activeGeneration.current !== requestGeneration) return;
         createdTaskId = task.id;
-        setHeaderPanel(null);
-        setSearchInput('');
-        setView('downloads');
-        setDownloadTab('active');
-        setSelectedTaskId(task.id);
-        window.setTimeout(() => {
-          Array.from(document.querySelectorAll<HTMLElement>('[data-task-id]'))
-            .find((element) => element.dataset.taskId === task.id)
-            ?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
-        }, 0);
+        revealQueueTask(task.id);
       };
       try {
         const result = await confirmCloudShareDownload(planSource, selectedIds, effectiveDirectory, privateDownload, onCreated);
@@ -1381,7 +1364,6 @@ export function App() {
     addNewDownloadTask(confirmed);
     rememberDownloadDirectory(effectiveDirectory);
     if (activeGeneration.current === generationAtSubmit) {
-      setSelectedTaskId(confirmed.id);
       setActiveConfirmation(null);
     }
   }
@@ -1458,7 +1440,6 @@ export function App() {
       if (result.duplicate) {
         const projection = result.queueTask ?? result.duplicate.task;
         applyTaskProjection(projection);
-        setSelectedTaskId(id);
         enqueueDuplicate(result.duplicate);
       } else if (result.queueTask) {
         applyTaskProjection(result.queueTask);
@@ -1656,14 +1637,18 @@ export function App() {
   }
 
   function selectSearchResult(task: QueueTask) {
-    setView('downloads');
-    setDownloadTab(taskTabForSearchResult(task));
     setSelectedTaskId(task.id);
+    revealQueueTask(task.id, taskTabForSearchResult(task));
+  }
+
+  function revealQueueTask(id: string, tab: TaskListTab = 'active') {
     setHeaderPanel(null);
     setSearchInput('');
+    setView('downloads');
+    setDownloadTab(tab);
     window.setTimeout(() => {
       Array.from(document.querySelectorAll<HTMLElement>('[data-task-id]'))
-        .find((element) => element.dataset.taskId === task.id)
+        .find((element) => element.dataset.taskId === id)
         ?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
     }, 0);
   }
@@ -1682,13 +1667,11 @@ export function App() {
     if (outcome?.duplicate) {
       const task = outcome.queueTask ?? outcome.duplicate.task;
       applyTaskProjection(task);
-      setSelectedTaskId(outcome.duplicate.task.id);
       enqueueDuplicate(outcome.duplicate);
       return;
     }
     if (outcome?.queueTask) {
       addNewDownloadTask(outcome.queueTask);
-      setSelectedTaskId(outcome.queueTask.id);
       return;
     }
     const task = outcome?.task ?? value;
@@ -1696,7 +1679,6 @@ export function App() {
       throw new Error(t('download.error.invalidCloudResponse'));
     }
     addNewDownloadTask(task);
-    setSelectedTaskId(task.id);
   }
 
   async function submitPreparedBatch(
@@ -1707,26 +1689,16 @@ export function App() {
     network: TaskNetwork = 'follow',
   ) {
     let firstCreated = false;
-    let directoryRemembered = false;
-    const accepted = new Set<string>();
     const acceptCreated = (task: QueueTask, newlyCreated = true) => {
-      if (newlyCreated) addNewDownloadTask(task);
-      else applyTaskProjection(task);
-      if (newlyCreated && !directoryRemembered) { directoryRemembered = true; rememberDownloadDirectory(destinationDirectory); }
-      if (accepted.has(task.id)) return;
-      accepted.add(task.id);
+      if (!newlyCreated) {
+        applyTaskProjection(task);
+        return;
+      }
+      addNewDownloadTask(task);
       if (firstCreated) return;
       firstCreated = true;
-      setHeaderPanel(null);
-      setSearchInput('');
-      setView('downloads');
-      setDownloadTab('active');
-      setSelectedTaskId(task.id);
-      window.setTimeout(() => {
-        Array.from(document.querySelectorAll<HTMLElement>('[data-task-id]'))
-          .find((element) => element.dataset.taskId === task.id)
-          ?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
-      }, 0);
+      rememberDownloadDirectory(destinationDirectory);
+      revealQueueTask(task.id);
     };
 
     const outcomes = await Promise.allSettled(items.map(async (item) => {
@@ -1808,7 +1780,7 @@ export function App() {
   const pageTitle = view === 'downloads' ? t('ui.workspace.tasks') : view === 'settings' ? t('navigation.settings') : view === 'about' ? t('navigation.about') : cloudPage === 'management' ? t('cloud.myDrives') : cloudProviderLabel(cloudPage, t);
   const categories = ['general', 'transfer', 'network', 'advanced'] as const;
   return (
-    <TooltipProvider><main className="app-shell v009-workspace" style={{ WebkitUserSelect: 'none', userSelect: 'none' }}>
+    <TooltipProvider><main className={`app-shell v009-workspace${nativeWindowsFrame ? ' native-windows-frame' : ''}`} style={{ WebkitUserSelect: 'none', userSelect: 'none' }}>
       <aside className="workspace-sidebar">
         <div className="brand" data-tauri-drag-region={nativeWindowDrag ? undefined : 'deep'}>
           <div className="brand-mark" aria-hidden="true"><BrandMark /></div><strong>VersaDown</strong>
@@ -1876,7 +1848,7 @@ export function App() {
             }))} onFileSelection={selectTaskFile} onFileCancel={cancelTaskFile} />
           </section>
         </section>}
-        <section className="view-panel" hidden={view !== 'cloud'}><CloudWorkspace visible={view === 'cloud'} authorizedAccount={authorizedAccount} client={cloudClient} activePage={cloudPage} onPageChange={setCloudPage} onProvidersChange={setAuthorizedCloudProviders} onDownloadTask={acceptCloudDownload} privacyDownloadEnabled={settings.privacyDownloadEnabled ?? false} /></section>
+        <section className="view-panel" hidden={view !== 'cloud'}><CloudWorkspace visible={view === 'cloud'} authorizedAccount={authorizedAccount} client={cloudClient} activePage={cloudPage} onPageChange={setCloudPage} onProvidersChange={setAuthorizedCloudProviders} onDownloadTask={acceptCloudDownload} onOpenNetworkSettings={() => { setSettingsCategory('network'); setSettingsExpanded(true); setView('settings'); }} privacyDownloadEnabled={settings.privacyDownloadEnabled ?? false} /></section>
         <section hidden={view !== 'settings'} className="view-panel settings-view-panel"><SettingsPanel category={settingsCategory} onCategoryChange={setSettingsCategory} hideNavigation initial={settings} onChange={saveSettings} browseDirectory={browseDownloadDirectory} browseVideoCookieFile={browseVideoCookieFile} saveAiSettings={saveAiConfiguration} loadAiModels={listAiModels} onNotice={setNotice} configurePrivacyDownload={savePrivacyConfiguration} configureAgentAccess={saveAgentConfiguration} /></section>
         {view === 'about' && <section className="view-panel about-view-panel" aria-label={t('about.title')}><button type="button" className="replay-guide" onClick={() => { setGuideVisible(true); setView('downloads'); }}>{t('ui.workspace.guideReplay')}</button><AboutPanel hideFeedback icon={resolvedTheme === 'dark' ? darkMintIcon : mintWhiteIcon} update={appUpdate} checkStatus={appUpdateStatus} openUpdateFailed={openUpdateFailed} onCheckUpdate={() => { void checkUpdates(); }} onOpenUpdate={(update) => { void openAppUpdate(update); }} /></section>}
         </div>
@@ -1900,6 +1872,11 @@ export function App() {
         busy={resolvingDuplicateId === duplicate.task.id}
         error={duplicateError}
         state={duplicate.state}
+        onShowExisting={() => {
+          const task = findQueueTask(tasksRef.current, duplicate.task.id) ?? duplicate.task;
+          dismissDuplicate(duplicate.task.id);
+          revealQueueTask(task.id, taskTabForSearchResult(task));
+        }}
         onOpenDirectory={() => void openDuplicateDirectory()}
         onResolve={(action) => void resolveDuplicate(action)}
         onRestartMissing={() => void resolveDuplicate('restart_missing')}

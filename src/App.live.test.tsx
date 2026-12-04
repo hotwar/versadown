@@ -682,8 +682,8 @@ it('opens a unified task window and parses a typed download link immediately', a
   await user.click(within(dialog).getByRole('button', { name: '创建下载' }));
 
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建下载' })).not.toBeInTheDocument());
-  const clearSelection = screen.queryByRole('button', { name: '取消选择' });
-  if (clearSelection) await user.click(clearSelection);
+  expect(screen.queryByRole('button', { name: '取消选择' })).not.toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: '选择collection' })).not.toBeChecked();
   expect(screen.getByRole('tab', { name: /下载中/ })).toHaveAttribute('aria-selected', 'true');
   expect(state.parse).toHaveBeenCalledWith('magnet:?xt=urn:btih:abc', undefined, true);
 });
@@ -1549,10 +1549,33 @@ it('keeps one batch dialog until all selected tasks settle and retains every acc
   expect(within(dialog).getByRole('button', { name: '正在提交下载任务…' })).toBeDisabled();
   await act(async () => { second.resolve({ id: 'second-task', name: 'second.zip', kind: 'file', status: 'queued', progress: 0 }); });
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建下载' })).not.toBeInTheDocument());
-  await user.click(screen.getByRole('button', { name: '取消选择' }));
+  expect(screen.queryByRole('button', { name: '取消选择' })).not.toBeInTheDocument();
   expect(screen.getByRole('tab', { name: /下载中/ })).toHaveAttribute('aria-selected', 'true');
   expect(screen.getByTitle('first.zip')).toBeVisible();
   expect(screen.getByTitle('second.zip')).toBeVisible();
+  expect(screen.getByRole('checkbox', { name: '选择first.zip' })).not.toBeChecked();
+  expect(screen.getByRole('checkbox', { name: '选择second.zip' })).not.toBeChecked();
+});
+
+it('preserves a manual queue selection when the same download is submitted again', async () => {
+  const user = userEvent.setup();
+  const task: QueueTask = { id: 'same-file', name: 'repeat.zip', kind: 'file', status: 'downloading', progress: 10 };
+  const url = 'https://example.test/repeat.zip';
+  state.list.mockResolvedValue([oldTask, task]);
+  state.parse.mockResolvedValue({ duplicate: { task, state: 'existing_active' } });
+  render(<App />);
+  const manualChoice = await screen.findByRole('checkbox', { name: `选择${oldTask.name}` });
+  await user.click(manualChoice);
+
+  await waitFor(() => expect(state.listeners.get('launcher-parse')).toBeDefined());
+  await act(async () => { state.listeners.get('launcher-parse')?.({ payload: url }); });
+  const duplicate = await screen.findByRole('dialog', { name: '检测到重复下载' });
+  expect(screen.getByRole('checkbox', { name: '选择repeat.zip' })).not.toBeChecked();
+  expect(manualChoice).toBeChecked();
+  await user.click(within(duplicate).getByRole('button', { name: '查看现有任务' }));
+  expect(screen.queryByRole('dialog', { name: '检测到重复下载' })).not.toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: '选择repeat.zip' })).not.toBeChecked();
+  expect(manualChoice).toBeChecked();
 });
 
 it('queues normal share results and presents duplicate results in FIFO order', async () => {
@@ -1586,7 +1609,7 @@ it('queues normal share results and presents duplicate results in FIFO order', a
   await waitFor(() => expect(screen.getByRole('dialog', { name: '检测到重复下载' })).toHaveTextContent('second-existing.bin'));
 });
 
-it('selects an acknowledged share root immediately and closes confirmation after the batch settles', async () => {
+it('reveals an acknowledged share root without checking it and closes confirmation after the batch settles', async () => {
   const submission = deferred<{ outcomes: never[]; failures: never[] }>();
   state.parse.mockResolvedValueOnce({ confirmation: {
     taskId: 'cloud-share://pikpak/early-plan', title: '原始分享目录', requiresConfirmation: true,
@@ -1603,7 +1626,7 @@ it('selects an acknowledged share root immediately and closes confirmation after
   await act(async () => { created?.({ id: 'early-root', name: '原始分享目录', kind: 'folder', status: 'queued', progress: 0 }); });
   expect(screen.getByRole('dialog', { name: '确认下载内容' })).toBeVisible();
   const row = within(screen.getByRole('table', { name: '下载队列' })).getByTitle('原始分享目录').closest('article');
-  expect(row).toHaveAttribute('aria-selected', 'true');
+  expect(row).toHaveAttribute('aria-selected', 'false');
   await act(async () => { submission.resolve({ outcomes: [], failures: [] }); });
   expect(screen.queryByRole('dialog', { name: '确认下载内容' })).not.toBeInTheDocument();
 });

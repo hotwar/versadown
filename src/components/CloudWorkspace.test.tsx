@@ -23,7 +23,7 @@ async function findProviderRow(label: string) {
 }
 async function openAccount(label: string) {
   const row = await findProviderRow(label);
-  const action = within(row).getByRole('button', { name: /^(授权|管理)$/ });
+  const action = within(row).getByRole('button', { name: /^(授权|重新授权|管理)$/ });
   await waitFor(() => expect(action).toBeEnabled());
   fireEvent.click(action);
   return screen.findByRole('dialog', { name: `${label}账号授权` });
@@ -188,9 +188,10 @@ it('retries only the affected account after an inconclusive startup check withou
     ? new Error('网页验证服务连接中断')
     : { code: 'credential_storage_error', message: '凭据存储暂不可用' }));
   render(<CloudWorkspace client={client} />);
-  await screen.findByText('网页验证服务连接中断');
+  await screen.findAllByText('检查失败');
   const quarkCard = providerRow('夸克网盘');
   const pikpakCard = providerRow('PikPak 网盘');
+  expect(quarkCard.querySelector('.vd-cloud-account-state')).toHaveAttribute('data-tooltip', '网页验证服务连接中断');
   expect(pikpakCard.querySelector('.vd-cloud-account-state')).toHaveAttribute('data-tooltip', '凭据存储暂不可用');
   expect(screen.queryByText('授权过期，请重新登录')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '使用网页授权' })).not.toBeInTheDocument();
@@ -225,9 +226,36 @@ it.each(['cloud.session.maintenanceDeferred', '网盘请求失败：cloud.sessio
   client.getCloudProviderCatalog.mockResolvedValue([cloudCatalog[1]]);
   client.getCloudAccount.mockRejectedValue({ code: 'provider_error', message });
   render(<CloudWorkspace client={client} />);
-  expect(await screen.findByRole('alert')).toHaveTextContent('网盘暂时无法更新登录状态，请稍后重试。');
+  expect(await screen.findByText('检查失败')).toHaveAttribute('data-tooltip', '网盘暂时无法更新登录状态，请稍后重试。');
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: '重试' })).toBeVisible();
   expect(screen.queryByLabelText('密码')).not.toBeInTheDocument();
+});
+
+it('keeps startup connection failures on their account rows and reports explicit retries', async () => {
+  const user = userEvent.setup();
+  const client = createClient();
+  const openNetworkSettings = vi.fn();
+  client.getCloudProviderCatalog.mockResolvedValue([cloudCatalog[0], cloudCatalog[2]]);
+  client.getCloudAccount.mockRejectedValue({ code: 'network_error', message: '网络请求失败：连接超时' });
+
+  const view = render(<CloudWorkspace client={client} onOpenNetworkSettings={openNetworkSettings} />);
+  await waitFor(() => expect(screen.getAllByText('连接失败')).toHaveLength(2));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  const baidu = within(providerRow('百度网盘'));
+  expect(baidu.getByText('连接失败')).toHaveAttribute('data-tooltip', expect.stringContaining('连接超时'));
+  await user.click(baidu.getByRole('button', { name: '重试' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('无法连接百度网盘，请检查网络或代理设置后重试。');
+  expect(client.getCloudAccount).toHaveBeenLastCalledWith('baidu');
+  await user.click(screen.getByRole('button', { name: '网络设置' }));
+  expect(openNetworkSettings).toHaveBeenCalledOnce();
+  await user.click(baidu.getByRole('button', { name: '重新授权' }));
+  expect(await screen.findByRole('dialog', { name: '百度网盘账号授权' })).toBeVisible();
+
+  view.unmount();
+  render(<CloudWorkspace client={client} />);
+  await waitFor(() => expect(screen.getAllByText('连接失败')).toHaveLength(2));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
 it('renders the backend catalog order and labels', async () => {

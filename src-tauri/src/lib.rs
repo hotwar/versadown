@@ -61,6 +61,8 @@ mod web_video;
 mod webview_memory;
 mod window_icon;
 #[cfg(windows)]
+mod window_frame_windows;
+#[cfg(windows)]
 mod window_interaction;
 mod window_lifecycle;
 mod xunlei_native;

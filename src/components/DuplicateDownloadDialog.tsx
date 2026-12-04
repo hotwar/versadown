@@ -8,6 +8,7 @@ interface DuplicateDownloadDialogProps {
   state: DuplicateDownloadState;
   error?: string;
   busy?: boolean;
+  onShowExisting(): void;
   onOpenDirectory(): void;
   onResolve(action: 'resume' | 'overwrite'): void;
   onRestartMissing(): void;
@@ -37,13 +38,13 @@ const content: Record<DuplicateDownloadState, { text: string; action: string }> 
   },
 } satisfies Record<DuplicateDownloadState, { text: string; action: string }>;
 
-export function DuplicateDownloadDialog({ task, state, error, busy = false, onOpenDirectory, onResolve, onRestartMissing, onClose }: DuplicateDownloadDialogProps) {
+export function DuplicateDownloadDialog({ task, state, error, busy = false, onShowExisting, onOpenDirectory, onResolve, onRestartMissing, onClose }: DuplicateDownloadDialogProps) {
   const { t } = useTranslation();
   const closeRef = useRef<HTMLButtonElement>(null);
   const details = content[state];
   const performAction = () => {
     if (busy) return;
-    if (state === 'existing_active') onClose();
+    if (state === 'existing_active') onShowExisting();
     else if (state === 'completed_files_present') onOpenDirectory();
     else if (state === 'completed_files_missing') onRestartMissing();
     else onResolve(state === 'resume_available' ? 'resume' : 'overwrite');

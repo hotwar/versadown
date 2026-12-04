@@ -1,11 +1,14 @@
 html:has(.v009-workspace) { --vd-frame-radius: var(--vd-radius-window); background: transparent; }
 html[data-window-expanded]:has(.v009-workspace) { --vd-frame-radius: 0px; }
+html:has(.native-windows-frame) { --vd-frame-radius: 0px; }
 body:has(.v009-workspace), #root:has(.v009-workspace) { min-width: 960px; min-height: 640px; }
 /* Clip the entire window, including dialogs and tooltips rendered through portals. */
 body:has(.v009-workspace) { background: transparent; clip-path: inset(0 round var(--vd-frame-radius)); }
+body:has(.native-windows-frame) { clip-path: none; }
 [hidden] { display: none !important; }
 .v009-workspace { position: relative; display: grid; grid-template-columns: 170px minmax(0,1fr); min-width: 960px; min-height: 640px; width: 100vw; height: 100vh; padding: 0; gap: 0; overflow: hidden; background: linear-gradient(var(--vd-window-surface), var(--vd-window-surface)), var(--vd-canvas); color: var(--vd-text); font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; border: 0; border-radius: var(--vd-frame-radius); }
 .v009-workspace::after { content: ''; position: absolute; inset: 0; z-index: 4; pointer-events: none; border: 1px solid var(--vd-window-edge); border-radius: inherit; }
+.native-windows-frame::after { content: none; }
 .v009-workspace::before { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 128px 230px at 4% 61%, rgb(var(--vd-light-rgb) / .70), transparent 82%), radial-gradient(ellipse 130px 170px at 13% 91%, rgb(var(--vd-light-hot-rgb) / .7), transparent 82%); opacity: var(--vd-light-strength); }
 .workspace-sidebar { position: relative; display: flex; min-width: 0; min-height: 0; flex-direction: column; background: var(--vd-nav-surface); border-right: 1px solid var(--vd-shine); backdrop-filter: blur(22px) saturate(118%); }
 .v009-workspace .brand { display: flex; align-items: center; gap: 9px; height: 100px; min-height: 100px; margin: 0 13px 0 19px; padding-top: 16px; width: auto; flex: none; }

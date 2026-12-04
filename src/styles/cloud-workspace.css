@@ -6,7 +6,7 @@
 .vd-cloud-account-title h2 { margin: 0; font-size: 13px; font-weight: 620; }
 .vd-cloud-account-table { min-height: 0; overflow: auto; }
 .cloud-provider-auths { display: block; padding: 0; margin: 0; }
-.vd-cloud-account-row { display: grid; grid-template-columns: 32px minmax(92px, 1fr) minmax(92px, 1.35fr) minmax(78px, .8fr) 102px; align-items: center; gap: 7px; min-height: 42px; padding: 0 7px 0 0; border: 0; border-bottom: 1px solid var(--vd-list-line); border-radius: 0; background: transparent; box-shadow: none; font-size: 12px; }
+.vd-cloud-account-row { display: grid; grid-template-columns: 32px minmax(92px, 1fr) minmax(92px, 1.35fr) minmax(78px, .8fr) 134px; align-items: center; gap: 7px; min-height: 42px; padding: 0 7px 0 0; border: 0; border-bottom: 1px solid var(--vd-list-line); border-radius: 0; background: transparent; box-shadow: none; font-size: 12px; }
 .vd-cloud-account-row > [role="cell"] { min-width: 0; overflow-wrap: anywhere; }
 .vd-cloud-account-columns { position: sticky; top: 0; z-index: 1; min-height: 34px; background: var(--vd-main-surface); color: var(--vd-muted); font-size: 11px; }
 .vd-cloud-provider-name { display: flex; align-items: center; gap: 6px; }

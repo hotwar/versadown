@@ -87,6 +87,9 @@ jobs:
         run: node --test scripts/build-linux-release.test.mjs
       - name: Check native download and window behavior
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --test engine_binary --test aria2_live --test parser_policy --test window_config --test window_lifecycle --test engine_runtime --test ftp_download --test cloud_provider_contract --test cloud_baidu --test aria2_bt --test magnet_metadata
+      - name: Check Windows main window clipping
+        if: runner.os == 'Windows'
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib window_frame_windows::tests
       - name: Check native menu labels and launcher actions
         run: |
           cargo test --locked --manifest-path src-tauri/Cargo.toml --lib native_menu_labels::tests
