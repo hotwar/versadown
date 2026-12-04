@@ -38,7 +38,7 @@ import { cloudProviderLabel } from './i18n/cloudProviderLabel';
 import { installWindowResizePerformanceMode } from './lib/windowResizePerformance';
 import { connectWindowInteraction, createWindowInteraction, supportsNativeWindowDrag, type WindowInteractionSnapshot } from './lib/windowInteraction';
 import { applyStoredTaskOrder, mergeVisibleTaskOrder } from './lib/taskOrder';
-import { applyMainWindowDpiSizing } from './lib/mainWindow';
+import { applyMainWindowDpiSizing, installMainWindowFrame } from './lib/mainWindow';
 import { taskTransferBytes } from './lib/taskMetrics';
 import { settleTaskOperations } from './lib/taskBatch';
 import { t, useTranslation } from './i18n';
@@ -436,6 +436,9 @@ export function App() {
   }, [resolvedThemeId]);
   // The tray menu is drawn natively: hand it the localized text now and after each language change.
   useEffect(() => startNativeMenuLabelSync(), []);
+  useEffect(() => {
+    if (isTauriRuntime()) return installMainWindowFrame(getCurrentWindow());
+  }, []);
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const mainWindow = getCurrentWindow();

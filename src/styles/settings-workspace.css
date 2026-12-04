@@ -20,6 +20,7 @@
 .vd-settings .vd-setting-group > summary:focus-visible { outline:2px solid var(--vd-accent); outline-offset:2px; }
 .vd-settings .vd-setting-row { display:grid; grid-template-columns:min(112px,34%) minmax(0,1fr); align-items:center; gap:5px 14px; min-height:41px; }
 .vd-settings .vd-setting-row > span:first-child { text-align:right; }
+.vd-settings .vd-setting-choice { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; min-width:0; }
 .vd-settings .vd-setting-options { display:flex; align-items:center; flex-wrap:wrap; gap:2px 14px; }
 .vd-settings .vd-setting-toggle { display:flex; align-items:center; gap:6px; font-size:13px; font-weight:400; }
 .vd-settings .vd-setting-toggle { align-items:flex-start; gap:8px; min-height:36px; width:fit-content; max-width:100%; margin:0; padding:8px 0; }
