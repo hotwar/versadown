@@ -72,3 +72,11 @@ Chrome 960×640 实测四类设置无横向溢出，13 个保存按钮背景/文
 按后续反馈，BT 标签改为与内容左边缘对齐，取消固定右对齐标签列；设置内 radio 保留 HTML 原生选择语义，圆形与选中圆点由共享 CSS 绘制在固定 16px 占位内，距文字 6px。Chrome 原生外观未复现裁剪，改用明确绘制边界消除不同 WebView 的原生外观尺寸差异；本次未在原生 WebView 中运行。Agent 三个区块各保留一条简短说明，补充信息进入既有 Tooltip，删除保存旁及网盘重复说明；去除 Agent 内部分组和授权行的横线，以标题与留白分组。
 
 这次只改展示与文案，未重新构建或运行业务测试。已通过中英文 960×640 浏览器布局、radio 点击文字及方向键切换检查；BT 标签和内容均从 x=196 起排，内容宽与滚动宽均为 738px，Agent 内部边框为 0px。截图与测量位于 `artifacts/ui-v009-settings-polish/`（Git 忽略），`git diff --check` 通过。
+
+### 系统托盘剪影
+
+按 `materials/v001-brand-tray/index.html` 的素材接入独立托盘资源：macOS 使用 36×36 黑色模板，按当前 tray-icon 实现显示为 18×18pt，由系统适配菜单栏明暗；Windows、Linux 固定使用 32×32 白色剪影。PNG 与源素材逐字节一致，保留透明双折线；`tauri::include_image!` 在编译时嵌入，不新增依赖或运行时文件路径。
+
+托盘资源集中在 `src-tauri/src/tray_icon.rs`，创建时设置平台模板属性。删除窗口主题更新中的托盘重绘，防止切换配色覆盖剪影或清除 macOS 模板标记。窗口和安装包图标继续使用原有资源。
+
+Rust 定向验证：`cargo test --lib icon --offline` 6 项通过，`cargo test --lib launcher::tests::tray_uses_platform_artwork_independently_of_the_window_theme --offline` 1 项通过（使用工作树的 ASCII 路径别名和本地 Cargo 缓存）。覆盖两份素材的尺寸、实色像素、透明双折线、当前平台选择、窗口图标及主题更新隔离。`git diff --check` 通过；未构建客户端或安装包，三平台托盘实机显示仍待原生验收。

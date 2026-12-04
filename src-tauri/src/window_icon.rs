@@ -127,7 +127,7 @@ fn palette_for(theme: &str) -> Palette {
             Rgb::new(220, 208, 244),
         ),
         // The bundled mint SVG is used verbatim for the default theme so
-        // launch, taskbar, tray and the main-window mark share its exact
+        // launch, taskbar and the main-window mark share its exact
         // source color stops.  An invalid persisted value follows that same
         // default, matching the CSS fallback.
         _ => Palette {
@@ -281,16 +281,6 @@ pub(crate) fn rasterize_icon(theme: &str) -> Vec<u8> {
     pixels
 }
 
-pub(crate) fn icon_image(theme: &str) -> tauri::image::Image<'static> {
-    tauri::image::Image::new_owned(rasterize_icon(theme), ICON_SIZE, ICON_SIZE)
-}
-
-fn sync_tray_icon(app: &AppHandle, theme: &str) {
-    if let Some(tray) = app.tray_by_id(crate::launcher::TRAY_ID) {
-        let _ = tray.set_icon(Some(icon_image(theme)));
-    }
-}
-
 #[cfg(windows)]
 fn set_windows_taskbar_icon(
     app: &AppHandle,
@@ -360,7 +350,6 @@ pub fn set_main_window_icon(app: AppHandle, theme: String) -> Result<(), String>
         .map_err(|error| error.to_string())?;
     #[cfg(windows)]
     set_windows_taskbar_icon(&app, &window, &rgba)?;
-    sync_tray_icon(&app, &theme);
     Ok(())
 }
 
@@ -377,7 +366,7 @@ mod tests {
     }
 
     #[test]
-    fn tray_raster_keeps_the_visible_mark_nearly_full_height() {
+    fn window_raster_keeps_the_visible_mark_nearly_full_height() {
         let icon = rasterize_icon("mint");
         let opaque = icon
             .chunks_exact(4)
@@ -392,11 +381,11 @@ mod tests {
         let max_x = opaque.iter().map(|(x, _)| *x).max().unwrap();
         assert!(
             max_y - min_y >= 250,
-            "tray artwork must fill its icon height"
+            "window artwork must fill its icon height"
         );
         assert!(
             max_x - min_x >= 220,
-            "tray artwork must not retain export-side padding"
+            "window artwork must not retain export-side padding"
         );
     }
 

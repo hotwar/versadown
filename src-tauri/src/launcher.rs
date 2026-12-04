@@ -202,10 +202,8 @@ pub fn setup_manager_tray(app: &AppHandle) -> Result<(), String> {
     )
     .map_err(|error| error.to_string())?;
     TrayIconBuilder::with_id(TRAY_ID)
-        // The packaged icon includes intentional export padding for window
-        // and installer use.  A system-tray slot is much smaller, so use the
-        // tight raster shared with the taskbar instead.
-        .icon(crate::window_icon::icon_image("mint"))
+        .icon(crate::tray_icon::image())
+        .icon_as_template(crate::tray_icon::IS_TEMPLATE)
         .tooltip(&labels.tooltip)
         .menu(&menu)
         .show_menu_on_left_click(cfg!(target_os = "macos"))
@@ -474,11 +472,13 @@ mod tests {
     }
 
     #[test]
-    fn tray_uses_the_tight_runtime_icon_instead_of_the_padded_bundle_icon() {
-        let source = include_str!("launcher.rs");
-        assert!(source.contains(".icon(crate::window_icon::icon_image(\"mint\"))"));
-        let implementation = source.split("#[cfg(test)]").next().unwrap();
+    fn tray_uses_platform_artwork_independently_of_the_window_theme() {
+        let implementation = include_str!("launcher.rs").split("#[cfg(test)]").next().unwrap();
+        assert!(implementation.contains(".icon(crate::tray_icon::image())"));
+        assert!(implementation.contains(".icon_as_template(crate::tray_icon::IS_TEMPLATE)"));
         assert!(!implementation.contains("default_window_icon()"));
+        let theme_updates = include_str!("window_icon.rs").split("#[cfg(test)]").next().unwrap();
+        assert!(!theme_updates.contains("tray_by_id"));
     }
 }
 

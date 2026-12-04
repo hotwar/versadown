@@ -55,6 +55,7 @@ mod processing;
 mod store;
 mod startup;
 mod startup_error;
+mod tray_icon;
 mod update;
 mod web_video;
 mod webview_memory;
