@@ -4,6 +4,7 @@ export { BrandMark } from './BrandMark';
 export { PathField, type PathFieldProps } from './PathField';
 export { InputPicker, type InputPickerProps } from './InputPicker';
 export { SelectField, type SelectFieldProps } from './SelectField';
+export { RadioOption } from './RadioOption';
 export { StatusRegion, useFeedback, type Feedback, type FeedbackAction, type FeedbackKind } from './feedback';
 export { Tooltip, TooltipProvider } from './Tooltip';
 export type { FieldOption } from './OptionPopover';

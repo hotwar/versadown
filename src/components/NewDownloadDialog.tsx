@@ -1,4 +1,4 @@
-import { FormEvent, ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { FormEvent, ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { isTauriRuntime, listPersistedTasks } from '../lib/api';
 import { formatBytes } from '../lib/downloadEvents';
 import { CloudShareProvider, ConfirmResource, ParseDownloadResult, ScanDownloadProgress, ScanDownloadResult, TaskNetwork, VideoPreview } from '../lib/types';
@@ -7,7 +7,7 @@ import { VideoFormatCard } from './VideoFormatCard';
 import { canExpandDownloadDraft, isDraftReady, DownloadDraftItem, DraftSubmissionFailure, useDownloadDraftBatch } from './useDownloadDraftBatch';
 import { t, useTranslation } from '../i18n';
 import { cloudProviderLabel } from '../i18n/cloudProviderLabel';
-import { Icon, PathField, StatusRegion, useDialogFocus } from '../ui';
+import { Icon, PathField, RadioOption, StatusRegion, useDialogFocus } from '../ui';
 import type { BrowserShareSignal } from '../lib/browserShare';
 
 export type NewDownloadDialogPlacement = 'launcher' | 'modal' | 'header';
@@ -325,6 +325,7 @@ function BatchNewDownloadDialog({
   manualProxyAvailable = false,
 }: NewDownloadDialogProps) {
   const { t } = useTranslation();
+  const networkName = useId();
   // Parsing reads the choice when it starts; a change re-parses the drafts.
   const networkRef = useRef<TaskNetwork>('follow');
   const batch = useDownloadDraftBatch({
@@ -573,7 +574,7 @@ function BatchNewDownloadDialog({
     </button>
     {showPostProcessing && offersNetworkChoice && <div className="batch-network-options" role="radiogroup" aria-label={t('download.network')}>
       <span>{t('download.network')}</span>
-      {networkChoices.map(choice => <label key={choice}><input type="radio" name="batch-network" value={choice} checked={submittedNetwork === choice} disabled={submitting} onChange={() => changeNetwork(choice)} />{t(`download.network.${choice}`)}</label>)}
+      {networkChoices.map(choice => <RadioOption key={choice} name={networkName} value={choice} checked={submittedNetwork === choice} disabled={submitting} onChange={() => changeNetwork(choice)}>{t(`download.network.${choice}`)}</RadioOption>)}
       <small>{t('download.network.hint')}</small>
     </div>}
     {showPostProcessing && <textarea className="batch-processing-input" aria-label={t('download.postProcessingAndPassword')} value={postProcessingNote} onChange={event => setPostProcessingNote(event.target.value)} placeholder={t('download.postProcessingPlaceholder')} />}

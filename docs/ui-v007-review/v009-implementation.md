@@ -80,3 +80,11 @@ Chrome 960×640 实测四类设置无横向溢出，13 个保存按钮背景/文
 托盘资源集中在 `src-tauri/src/tray_icon.rs`，创建时设置平台模板属性。删除窗口主题更新中的托盘重绘，防止切换配色覆盖剪影或清除 macOS 模板标记。窗口和安装包图标继续使用原有资源。
 
 Rust 定向验证：`cargo test --lib icon --offline` 6 项通过，`cargo test --lib launcher::tests::tray_uses_platform_artwork_independently_of_the_window_theme --offline` 1 项通过（使用工作树的 ASCII 路径别名和本地 Cargo 缓存）。覆盖两份素材的尺寸、实色像素、透明双折线、当前平台选择、窗口图标及主题更新隔离。`git diff --check` 通过；未构建客户端或安装包，三平台托盘实机显示仍待原生验收。
+
+### 单选控件全局复核
+
+进一步盘点确认共有四类原生 radio：外观模式、悬浮球显示、代理方式、新建下载的网络选项。先前设置页三个单选组已共用局部修正，但下载弹窗仍使用另一套原生外观；本地 `dist` 也未包含上一轮修正，不能将源码验收等同于已安装客户端生效。
+
+四类现已统一调用 `RadioOption`：原生 input 与独立文字 span 分别占据固定 16px 和可换行的网格列，中间 6px，圆形绘制受控。删除设置页和下载弹窗的局部布局覆盖；各组使用独立名称，补齐外观模式的原生键盘分组。色卡和菜单单选语义保留原有实现。
+
+`SettingsPanel.test.tsx` 与 `NewDownloadDialog.test.tsx` 定向测试 115 项通过；`pnpm run build` 通过并更新本地 `dist`。960×640、中英文、1×/2×、九套主题下已测量全部单选组，圆形均为 16×16、文字间隔 6px，无交叠；方向键、点击文字和单选互斥检查通过。另直接访问生产构建页面，确认加载新 CSS、全部四类单选组尺寸正确。截图与测量位于 `artifacts/ui-v009-radio-audit/`（Git 忽略）。未重新生成或替换已安装客户端，原生 WebView 运行验收尚未完成。

@@ -21,17 +21,10 @@
 .vd-settings .vd-setting-row { display:grid; grid-template-columns:min(112px,34%) minmax(0,1fr); align-items:center; gap:5px 14px; min-height:41px; }
 .vd-settings .vd-setting-row > span:first-child { text-align:right; }
 .vd-settings .vd-setting-options { display:flex; align-items:center; flex-wrap:wrap; gap:2px 14px; }
-.vd-settings .vd-setting-options label, .vd-settings .vd-setting-toggle { display:flex; align-items:center; gap:6px; font-size:13px; font-weight:400; }
-.vd-settings .vd-setting-options label { min-height:30px; }
-.vd-settings .vd-setting-options label:has(input:checked) { color:var(--vd-accent); }
+.vd-settings .vd-setting-toggle { display:flex; align-items:center; gap:6px; font-size:13px; font-weight:400; }
 .vd-settings .vd-setting-toggle { align-items:flex-start; gap:8px; min-height:36px; width:fit-content; max-width:100%; margin:0; padding:8px 0; }
 .vd-settings .vd-setting-toggle small { display:block; margin-top:2px; color:var(--vd-muted); font-size:12px; line-height:1.5; }
-.vd-settings input[type=checkbox], .vd-settings input[type=radio] { accent-color:var(--vd-accent); width:16px; height:16px; margin:0; flex:none; }
-/* Keep radio painting inside its reserved box across desktop WebViews. */
-.vd-settings input[type=radio] { appearance:none; -webkit-appearance:none; box-sizing:border-box; display:block; flex:0 0 16px; min-width:16px; padding:0; border:1px solid var(--vd-muted); border-radius:50%; background:var(--vd-control-surface); box-shadow:none; }
-.vd-settings input[type=radio]:checked { border-color:var(--vd-accent); background-image:radial-gradient(circle,var(--vd-accent) 0 4px,transparent 4.5px); }
-.vd-settings input[type=radio]:disabled { opacity:.5; }
-@media (forced-colors:active) { .vd-settings input[type=radio] { appearance:auto; -webkit-appearance:auto; background:none; } }
+.vd-settings input[type=checkbox] { accent-color:var(--vd-accent); width:16px; height:16px; margin:0; flex:none; }
 .vd-settings .vd-setting-toggle input { margin-top:2px; }
 .vd-settings .vd-setting-hint { margin:6px 0 10px; color:var(--vd-muted); font-size:12px; line-height:1.5; }
 .vd-settings .vd-setting-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 10px; margin:7px 0 0; padding:0; border:0; min-width:0; }
