@@ -331,9 +331,23 @@ fn capture_persistent_authorization(
         .build()
         .map_err(|_| browser_unavailable())?;
     let result = (|| {
-        ready
-            .recv_timeout(std::time::Duration::from_secs(15))
-            .map_err(browser_receive_error)?;
+        if let Err(error) = ready.recv_timeout(std::time::Duration::from_secs(15)) {
+            // A working Baidu WebView can land on the sign-in page and never
+            // reach the drive. Let recovery continue to the normal sign-in
+            // path only when that page actually shows its login control.
+            if provider == CloudProvider::Baidu
+                && error == std::sync::mpsc::RecvTimeoutError::Timeout
+                && web_storage_tokens_with_timeout(
+                    &window,
+                    BAIDU_SIGN_IN_PAGE_PROBE,
+                    std::time::Duration::from_secs(2),
+                )
+                .is_ok_and(|page| is_baidu_sign_in_page(&page))
+            {
+                return Ok(false);
+            }
+            return Err(browser_receive_error(error));
+        }
         let temporary = MemoryCredentialStore::default();
         // Tianyi's browser candidate and signed App credentials are separate
         // transports for the same account. Seed only the isolated validation
@@ -889,15 +903,21 @@ pub(crate) fn web_storage_tokens(
     window: &tauri::WebviewWindow,
     script: &str,
 ) -> Result<serde_json::Value, QuarkError> {
+    web_storage_tokens_with_timeout(window, script, std::time::Duration::from_secs(15))
+}
+
+fn web_storage_tokens_with_timeout(
+    window: &tauri::WebviewWindow,
+    script: &str,
+    timeout: std::time::Duration,
+) -> Result<serde_json::Value, QuarkError> {
     let (tx, rx) = std::sync::mpsc::channel();
     window
         .eval_with_callback(script, move |value| {
             let _ = tx.send(value);
         })
         .map_err(|_| browser_unavailable())?;
-    let raw = rx
-        .recv_timeout(std::time::Duration::from_secs(15))
-        .map_err(browser_receive_error)?;
+    let raw = rx.recv_timeout(timeout).map_err(browser_receive_error)?;
     web_value(&raw)
 }
 
@@ -927,10 +947,32 @@ pub(crate) fn is_baidu_authorization_page(url: &url::Url) -> bool {
     baidu::is_authorization_page(url)
 }
 
-fn is_baidu_drive_page(url: &url::Url) -> bool {
+fn is_baidu_pan_page(url: &url::Url) -> bool {
     url.scheme() == "https" && url.host_str() == Some("pan.baidu.com")
         && url.port_or_known_default() == Some(443)
-        && matches!(url.path(), "/disk/main" | "/disk/home")
+}
+
+fn is_baidu_drive_page(url: &url::Url) -> bool {
+    is_baidu_pan_page(url) && matches!(url.path(), "/disk/main" | "/disk/home")
+}
+
+const BAIDU_SIGN_IN_PAGE_PROBE: &str = r#"(() => ({
+    url: location.origin + location.pathname,
+    top: window === window.top,
+    complete: document.readyState === 'complete',
+    login: Array.from(document.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]'))
+        .some(element => {
+            const label = element.innerText || element.value || element.getAttribute('aria-label');
+            if ((label || '').replace(/\s/g, '') !== '去登录' || element.disabled) return false;
+            const rect = element.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0 && getComputedStyle(element).visibility === 'visible';
+        })
+}))()"#;
+
+fn is_baidu_sign_in_page(page: &serde_json::Value) -> bool {
+    page["top"] == true && page["complete"] == true && page["login"] == true
+        && page["url"].as_str().and_then(|url| url::Url::parse(url).ok())
+            .is_some_and(|url| is_baidu_pan_page(&url) && url.path() == "/")
 }
 
 /// The login provider can set its account cookie before Pan has finished its
@@ -992,6 +1034,27 @@ fn with_browser_authorization_page<T>(
 mod baidu_page_completion {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn baidu_recovery_recognizes_only_a_complete_official_sign_in_page() {
+        let snapshot = |url, top, complete, login| {
+            serde_json::json!({ "url": url, "top": top, "complete": complete, "login": login })
+        };
+        let sign_in_url = "https://pan.baidu.com/";
+        assert!(is_baidu_sign_in_page(&snapshot(sign_in_url, true, true, true)));
+        for url in [
+            "https://pan.baidu.com/disk/main",
+            "https://pan.baidu.com:444/",
+            "https://pan.baidu.com.example.org/",
+            "http://pan.baidu.com/",
+            "chrome-error://chromewebdata/",
+        ] {
+            assert!(!is_baidu_sign_in_page(&snapshot(url, true, true, true)));
+        }
+        for (top, complete, login) in [(false, true, true), (true, false, true), (true, true, false)] {
+            assert!(!is_baidu_sign_in_page(&snapshot(sign_in_url, top, complete, login)));
+        }
+    }
 
     struct AcceptingAccount(AtomicUsize);
     impl CloudHttpTransport for AcceptingAccount {

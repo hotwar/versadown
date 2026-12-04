@@ -1,0 +1,69 @@
+name: Windows test EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['fix/baidu-restore-timeout']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64 Quick and Baidu authorization regression
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.tools/quick-target
+      CARGO_TERM_COLOR: never
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> ../.tools/quick-target
+          key: windows-quick-baidu
+      - run: pnpm install --frozen-lockfile
+      - name: Check Baidu authorization page completion
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --profile quick --lib baidu_page_completion
+      - name: Build Windows Quick executables
+        run: pnpm run build:windows:quick
+      - name: Verify package identity and record checksums
+        run: |
+          $identity = & ./artifacts/quick/vd-cli.exe version | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or !$identity.ok -or $identity.data.build_commit -ne $env:GITHUB_SHA -or $identity.data.build_dirty) {
+            throw 'The CLI build identity does not match this clean workflow commit.'
+          }
+          foreach ($name in @('versadown.exe', 'vd-cli.exe', 'vd-mcp-server.exe', 'binaries/aria2-next-x86_64-pc-windows-msvc.exe')) {
+            if (!(Test-Path -LiteralPath (Join-Path 'artifacts/quick' $name) -PathType Leaf)) {
+              throw "Missing runtime file $name"
+            }
+          }
+          $identity.data | ConvertTo-Json | Set-Content artifacts/quick/build-info.json -Encoding utf8
+          $packageRoot = (Resolve-Path artifacts/quick).Path
+          $checksums = Get-ChildItem -LiteralPath $packageRoot -Recurse -File | Sort-Object FullName | ForEach-Object {
+            $digest = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $relative = [IO.Path]::GetRelativePath($packageRoot, $_.FullName).Replace('\', '/')
+            "$digest  $relative"
+          }
+          $checksums | Set-Content artifacts/quick/SHA256SUMS -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: versadown-windows-x64-baidu-fix-${{ github.sha }}
+          path: artifacts/quick/
+          if-no-files-found: error
+          retention-days: 14
