@@ -16,7 +16,7 @@
 
 ## 视频开发工具
 
-从源码运行开发版时可使用 `.tools/video` Python 虚拟环境中的 `yt-dlp[default,curl-cffi]`，以及本机的 FFmpeg 和 Node.js 22+。打包脚本直接下载并校验 yt-dlp 的官方可执行文件；Windows 和 Linux 的 QuickJS 也使用官方二进制。精简版 FFmpeg 和兼容 macOS 12 的 QuickJS 会缓存编译结果，macOS 构建机另需 CMake。
+从源码运行开发版时可使用 `.tools/video` Python 虚拟环境中的 `yt-dlp[default,curl-cffi]`，以及本机的 FFmpeg 和 Node.js 22+。macOS 打包时下载并校验官方 `yt-dlp_macos.zip`，预先解压到 `src-tauri/binaries/video-macos/yt-dlp-macos/`，将启动器与 `_internal` 运行环境一起放入应用。安装后直接调用该目录中的 `yt-dlp`，避免单文件版每次启动时自解压；macOS 开发版也优先使用此目录，可用 `node scripts/prepare-video-extractor-macos.mjs` 单独准备。Windows 和 Linux 继续使用官方 yt-dlp 与 QuickJS 二进制。精简版 FFmpeg 和兼容 macOS 12 的 QuickJS 会缓存编译结果，macOS 构建机另需 CMake。
 
 ## macOS（Apple Silicon / Intel）
 

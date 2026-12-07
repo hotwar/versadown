@@ -388,11 +388,19 @@ pub(super) fn aria2_binary() -> Result<PathBuf, String> {
         .map_err(|_| "video.error.downloader".into())
 }
 
-fn bundled_tool(name: &str) -> Option<PathBuf> {
-    let file = BUNDLED_TOOLS
-        .get()?
-        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+fn bundled_tool_in(directory: &Path, name: &str) -> Option<PathBuf> {
+    // macOS ships the already extracted distribution, including its adjacent
+    // _internal runtime, so every invocation avoids one-file self-extraction.
+    let file = if cfg!(target_os = "macos") && name == "yt-dlp" {
+        directory.join("yt-dlp-macos/yt-dlp")
+    } else {
+        directory.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+    };
     file.is_file().then_some(file)
+}
+
+fn bundled_tool(name: &str) -> Option<PathBuf> {
+    bundled_tool_in(BUNDLED_TOOLS.get()?, name)
 }
 
 pub(super) fn tool(name: &str) -> Option<PathBuf> {
@@ -401,6 +409,12 @@ pub(super) fn tool(name: &str) -> Option<PathBuf> {
     }
     let bin = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let mut paths = Vec::new();
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    if name == "yt-dlp" {
+        paths.push(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries/video-macos/yt-dlp-macos"),
+        );
+    }
     #[cfg(debug_assertions)]
     if name == "yt-dlp" {
         let bin_dir = if cfg!(windows) { "Scripts" } else { "bin" };
@@ -665,6 +679,33 @@ mod tests {
     use super::super::sites::{manual_page, playback_url};
     use super::*;
     use serde_json::json;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn bundled_macos_extractor_uses_the_preextracted_distribution() {
+        let directory = tempfile::tempdir().unwrap();
+        // A leftover one-file executable must not replace the packaged runtime.
+        std::fs::write(directory.path().join("yt-dlp"), b"one-file").unwrap();
+        assert!(bundled_tool_in(directory.path(), "yt-dlp").is_none());
+        let distribution = directory.path().join("yt-dlp-macos");
+        std::fs::create_dir_all(distribution.join("_internal")).unwrap();
+        let executable = distribution.join("yt-dlp");
+        std::fs::write(&executable, b"one-directory").unwrap();
+        assert_eq!(bundled_tool_in(directory.path(), "yt-dlp"), Some(executable));
+    }
+
+    #[test]
+    fn other_bundled_tools_keep_their_platform_executable_path() {
+        let directory = tempfile::tempdir().unwrap();
+        for name in ["ffmpeg", "qjs", "node"] {
+            assert!(bundled_tool_in(directory.path(), name).is_none());
+            let executable = directory
+                .path()
+                .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+            std::fs::write(&executable, b"tool").unwrap();
+            assert_eq!(bundled_tool_in(directory.path(), name), Some(executable));
+        }
+    }
 
     #[test]
     fn server_rejections_do_not_imply_login_and_rate_limits_advise_waiting() {

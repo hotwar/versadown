@@ -7,10 +7,6 @@ import { fileURLToPath } from 'node:url';
 export const version = '2026.10.26';
 // Check these pins against the release's signed SHA2-256SUMS before updating.
 const assets = {
-  darwin: {
-    name: 'yt-dlp_macos', resource: 'video-macos/yt-dlp', size: 37466304,
-    sha256: '0f922c15ccc0b83eefa1c8bc9104e434318c4bf16e408e1ee93b7745a6efe0aa',
-  },
   linux: {
     name: 'yt-dlp_linux', resource: 'video-linux/yt-dlp', size: 41166968,
     sha256: '767ba9dce7052aa196f8b12652f433d76de128ba168966fa84b6394d5e6c6795',
@@ -22,7 +18,7 @@ const assets = {
 };
 
 export function assetFor(platform, arch) {
-  if (Object.hasOwn(assets, platform) && (arch === 'x64' || (platform === 'darwin' && arch === 'arm64'))) {
+  if (Object.hasOwn(assets, platform) && arch === 'x64') {
     return assets[platform];
   }
   throw new Error(`No pinned yt-dlp binary for ${platform}/${arch}`);
