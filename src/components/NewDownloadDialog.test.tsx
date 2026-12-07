@@ -361,7 +361,7 @@ it('shows all pasted tasks in one dialog and submits one shared post-processing 
   expect(screen.getByText('a.zip')).toBeVisible();
   await user.click(screen.getByRole('button', { name: '后处理与密码' }));
   await user.type(screen.getByRole('textbox', { name: '后处理与密码' }), '密码 88in\n完成后拼接');
-  await user.click(screen.getByRole('button', { name: '创建下载' }));
+  await user.click(screen.getByRole('button', { name: '立即开始' }));
 
   expect(onSubmitBatch).toHaveBeenCalledTimes(1);
   expect(onSubmitBatch.mock.calls[0][0]).toHaveLength(2);
@@ -431,7 +431,7 @@ it('submits a share when only one of its files is picked after clearing the shar
   const shareBox = screen.getByRole('checkbox', { name: `选择 ${share}` });
   await user.click(shareBox);
   expect(shareBox).not.toBeChecked();
-  const submit = screen.getByRole('button', { name: '创建下载' });
+  const submit = screen.getByRole('button', { name: '立即开始' });
   expect(submit).toBeDisabled();
 
   await user.click(fileBox);
@@ -747,7 +747,7 @@ it('keeps a magnet with pending metadata out of the single-item fallback', async
 
   expect(await screen.findByText('正在获取文件信息')).toBeVisible();
   expect(screen.queryByText('1 项可下载')).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: '创建下载' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '立即开始' })).toBeDisabled();
 });
 
 it('shows the resolved name and files when a magnet keeps its original aria2 GID', async () => {
@@ -775,7 +775,7 @@ it('shows the resolved name and files when a magnet keeps its original aria2 GID
   />);
 
   expect(await screen.findByText('2 项可下载')).toBeVisible();
-  expect(screen.getByRole('button', { name: '创建下载' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: '立即开始' })).toBeEnabled();
   expect(screen.getByRole('button', { name: '收起待获取的合集' })).toBeVisible();
   expect(screen.getByText('episode-01.mp4')).toBeVisible();
   expect(screen.getByText('episode-02.mp4')).toBeVisible();
@@ -797,14 +797,14 @@ it('offers a matching torrent file after a long wait and continues to resolve th
     expect(screen.queryByText(/对应的 .torrent 文件/)).not.toBeInTheDocument();
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
     expect(screen.getByText(/对应的 .torrent 文件/)).toBeVisible();
-    expect(screen.getByRole('button', { name: '创建下载' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '立即开始' })).toBeDisabled();
     vi.mocked(listPersistedTasks).mockResolvedValue([{
       id: 'pending', name: 'resolved.bin', kind: 'magnet', status: 'awaiting_user', progress: 0,
       files: [{ index: 1, path: 'resolved.bin', length: 100, completed_length: 0, selected: true }],
     }]);
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
     expect(screen.queryByText(/对应的 .torrent 文件/)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '创建下载' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '立即开始' })).toBeEnabled();
   } finally {
     vi.useRealTimers();
   }
@@ -837,7 +837,7 @@ it('submits an indexed magnet preview so confirmation can unpause native metadat
 
   expect(await screen.findByText('100 项可下载')).toBeVisible();
   expect(screen.getByText('已选 100 / 100 个文件，共 100 B')).toBeVisible();
-  const submit = screen.getByRole('button', { name: '创建下载' });
+  const submit = screen.getByRole('button', { name: '立即开始' });
   expect(submit).toBeEnabled();
   await user.click(submit);
   await waitFor(() => expect(onSubmitBatch).toHaveBeenCalledTimes(1));
@@ -945,14 +945,14 @@ it('keeps an unmatched webpage failure until the user explicitly chooses ordinar
   expect(onParse).toHaveBeenCalledWith(input, undefined, true);
   expect(screen.queryByText('1 项可下载')).not.toBeInTheDocument();
   expect(screen.queryByText('watch.shtml', { exact: true })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: '创建下载' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '立即开始' })).toBeDisabled();
   expect(submit).not.toHaveBeenCalled();
 
   await user.click(screen.getByRole('button', { name: '改为普通下载' }));
   expect(await screen.findByText('watch.shtml', { exact: true })).toBeVisible();
   expect(screen.getByText('1 项可下载')).toBeVisible();
   expect(onParse).toHaveBeenLastCalledWith(input, undefined, false);
-  await user.click(screen.getByRole('button', { name: '创建下载' }));
+  await user.click(screen.getByRole('button', { name: '立即开始' }));
   expect((submit.mock.calls[0][0] as DownloadDraftItem[])[0].result?.confirmation?.taskId).toBe('ordinary-html');
 });
 
@@ -977,7 +977,7 @@ it('selects the first video format when a generic webpage probe succeeds', async
   expect(card.getByRole('checkbox', { name: '选择 网页中的视频' })).toBeChecked();
   expect(card.getByRole('checkbox', { name: '1280 × 720' })).toBeChecked();
   expect(card.getByRole('checkbox', { name: '640 × 360' })).not.toBeChecked();
-  await user.click(screen.getByRole('button', { name: '创建下载' }));
+  await user.click(screen.getByRole('button', { name: '立即开始' }));
   expect(selectedResourceIds((submit.mock.calls[0][0] as DownloadDraftItem[])[0])).toEqual(['large']);
 });
 
@@ -1033,7 +1033,7 @@ it('shows a fast video before slow pages finish and submits only the choices the
   expect(screen.getAllByText('任务解析中')).toHaveLength(4);
   await user.click(fast.getByRole('checkbox', { name: '640 × 360' }));
   await user.click(fast.getByRole('checkbox', { name: '1280 × 720' }));
-  const create = screen.getByRole('button', { name: '创建下载' });
+  const create = screen.getByRole('button', { name: '立即开始' });
   expect(create).toBeEnabled();
   for (const index of [0, 2, 3, 4]) expect(screen.getByRole('checkbox', { name: `选择 ${urls[index]}` })).toBeDisabled();
   await user.click(create);
@@ -1133,7 +1133,7 @@ it('presents an indexed external magnet list as downloadable while aria2 metadat
 
   expect(await screen.findByText('2 项可下载')).toBeVisible();
   expect(screen.queryByText('文件信息已获取，正在同步下载引擎')).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: '创建下载' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: '立即开始' })).toBeEnabled();
 });
 
 it('shows only the task root direct children by default and keeps deeper directories collapsed', async () => {
@@ -1190,7 +1190,7 @@ it('allows ready tasks to submit while pending tasks remain disabled', async () 
 
   expect(await screen.findByText('已就绪')).toBeVisible();
   expect(screen.getByRole('checkbox', { name: '选择 https://example.test/pending' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: '创建下载' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: '立即开始' })).toBeEnabled();
   await act(async () => {
     resolveSecond!({ confirmation: { taskId: 'pending', title: '稍后完成', requiresConfirmation: true, resources: [], processing: [] } });
   });
@@ -1231,7 +1231,7 @@ describe('a Gofile share awaiting download confirmation', () => {
     await userEvent.click(screen.getByRole('button', { name: '选择目录' }));
     expect(screen.getByRole('textbox', { name: '下载到' })).toHaveValue('D:/Selected');
     if (privateDownload) await userEvent.click(screen.getByRole('checkbox', { name: '隐藏这些任务' }));
-    await userEvent.click(screen.getByRole('button', { name: '创建下载' }));
+    await userEvent.click(screen.getByRole('button', { name: '立即开始' }));
     expect(onSubmit).toHaveBeenCalledWith(
       [expect.objectContaining({ status: 'browser_share', selected: true, result: { browserShare: { provider: 'gofile', page } } })],
       'D:/Selected', privateDownload, '', 'follow',
@@ -1244,10 +1244,10 @@ describe('a Gofile share awaiting download confirmation', () => {
       onScan={async () => [{ input: page, valid: true, kind: 'cloud_share' }]}
       onParse={parse} onSubmitBatch={onSubmit} onClose={vi.fn()} />);
     await screen.findByText(/选择保存目录并新建任务后/);
-    await userEvent.click(screen.getByRole('button', { name: '创建下载' }));
+    await userEvent.click(screen.getByRole('button', { name: '立即开始' }));
     expect(await screen.findByText('Window unavailable')).toBeVisible();
     expect(screen.getByText('部分内容未添加，请查看对应提示后重试。')).toBeVisible();
-    expect(screen.getByRole('button', { name: '创建下载' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '立即开始' })).toBeEnabled();
   });
 });
 
@@ -1304,7 +1304,7 @@ describe('per-task network choice', () => {
     expect(await screen.findByText('文件一')).toBeVisible();
     await user.click(screen.getByRole('button', { name: '后处理与密码' }));
     await user.click(screen.getByRole('radio', { name: label }));
-    await user.click(screen.getByRole('button', { name: '创建下载' }));
+    await user.click(screen.getByRole('button', { name: '立即开始' }));
     expect(onSubmitBatch).toHaveBeenCalledTimes(1);
     expect(onSubmitBatch.mock.calls[0][4]).toBe(expected);
   });
@@ -1359,7 +1359,7 @@ describe('network choice while parsing', () => {
     expect(await screen.findByText('网球教学')).toBeVisible();
     expect(onParse).toHaveBeenLastCalledWith(page, undefined, undefined, 'direct');
     expect(screen.getByRole('radio', { name: '直连' })).toBeChecked();
-    await user.click(screen.getByRole('button', { name: '创建下载' }));
+    await user.click(screen.getByRole('button', { name: '立即开始' }));
     expect(onSubmitBatch.mock.calls[0][4]).toBe('direct');
   });
 
@@ -1410,7 +1410,7 @@ describe('v009 resumable composer', () => {
     rerender(<NewDownloadDialog open {...props} initialInput="file" inputRequestId={1} />);
     await screen.findByText('file');
     expect(currentStep()).toHaveTextContent('确认文件');
-    expect(screen.getByRole('button', { name: '创建下载' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '立即开始' })).toBeEnabled();
     await userEvent.click(screen.getByRole('textbox', { name: '下载到' }));
     expect(currentStep()).toHaveTextContent('保存并下载');
     expect(within(guide).getAllByRole('listitem').slice(0, 2).every(item => item.hasAttribute('data-done'))).toBe(true);
@@ -1444,13 +1444,13 @@ describe('v009 resumable composer', () => {
       ? [{ id: items.find(item => item.input === 'failed')!.id, message: 'Disk unavailable' }] : []);
     render(<NewDownloadDialog open showGuide initialInput={'accepted\nfailed'} onScan={scan} onParse={async input => prepared(input)} onSubmitBatch={submit} onClose={onClose} onDismissGuide={onDismissGuide} />);
     await screen.findByText('failed');
-    await userEvent.click(screen.getByRole('button', { name: '创建下载' }));
+    await userEvent.click(screen.getByRole('button', { name: '立即开始' }));
     expect(await screen.findByText('Disk unavailable')).toBeVisible();
     expect(screen.getByRole('region', { name: '新手引导' })).toBeVisible();
     expect(screen.getByText('部分内容未添加，请查看对应提示后重试。')).toBeVisible();
     expect(onDismissGuide).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole('button', { name: '创建下载' }));
+    await userEvent.click(screen.getByRole('button', { name: '立即开始' }));
     expect(onDismissGuide).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();
   });
@@ -1463,7 +1463,7 @@ describe('v009 resumable composer', () => {
       onSubmitBatch: async (items: DownloadDraftItem[]) => [{ id: items[0].id, message: 'Awaiting capture', pending: true }], onClose, onDismissGuide };
     const { rerender } = render(<NewDownloadDialog open {...props} browserShareSignals={[]} />);
     await screen.findByText(/选择保存目录并新建任务后/);
-    await userEvent.click(screen.getByRole('button', { name: '创建下载' }));
+    await userEvent.click(screen.getByRole('button', { name: '立即开始' }));
     expect(onDismissGuide).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     rerender(<NewDownloadDialog open {...props} browserShareSignals={[{ id: 1, kind: 'finished', sharePage: page }]} />);
@@ -1479,7 +1479,7 @@ describe('v009 resumable composer', () => {
     const props = { initialInput: 'accepted\nfailed\nneeds-code', onScan: scan, onParse: parse, onSubmitBatch: submit, onClose };
     const { rerender } = render(<NewDownloadDialog open {...props} />);
     await screen.findByText('accepted');
-    await userEvent.click(screen.getByRole('button', { name: '创建下载' }));
+    await userEvent.click(screen.getByRole('button', { name: '立即开始' }));
     expect(submit.mock.calls[0][0].map(item => item.input)).toEqual(['accepted', 'failed']);
     expect(screen.getByRole('textbox', { name: '下载内容' })).toHaveValue('failed\nneeds-code');
     expect(screen.getByText('Disk unavailable')).toBeVisible();
@@ -1500,7 +1500,7 @@ describe('v009 resumable composer', () => {
     await userEvent.click(await screen.findByRole('button', { name: '去授权' }));
     expect(onAuthorize).toHaveBeenCalledWith('quark');
     expect(parse).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole('button', { name: '创建下载' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '立即开始' })).toBeEnabled();
     await act(async () => { authorized = true; finish(); });
     await screen.findByText('share');
     expect(parse.mock.calls.map(([input]) => input)).toEqual(['share', 'file', 'share']);
@@ -1538,7 +1538,7 @@ describe('v009 resumable composer', () => {
     await userEvent.clear(screen.getByRole('textbox', { name: '下载到' }));
     await userEvent.type(screen.getByRole('textbox', { name: '下载到' }), '/Archives');
     await userEvent.click(screen.getByRole('checkbox', { name: '隐藏这些任务' }));
-    await userEvent.click(screen.getByRole('button', { name: '创建下载' }));
+    await userEvent.click(screen.getByRole('button', { name: '立即开始' }));
     expect(submit).toHaveBeenCalledWith(expect.any(Array), '/Archives', true, '', 'follow');
   });
 

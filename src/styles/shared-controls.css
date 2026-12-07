@@ -37,6 +37,7 @@
 }
 .vd-cta:hover:enabled { background: var(--vd-cta-hover); box-shadow: inset 0 1px 0 rgb(255 255 255 / .28), 0 4px 9px var(--vd-cta-shadow); }
 .vd-cta:active:enabled { background: var(--vd-cta-pressed); transform: translateY(1px); }
+.vd-cta:disabled { opacity: 1; }
 :is(.vd-primary, .vd-secondary, .vd-cta):disabled { border-color: var(--vd-line); background: var(--vd-side); color: var(--vd-muted); box-shadow: none; cursor: default; }
 .vd-icon { display: block; flex: none; }
 .vd-icon-button { display: inline-grid; place-items: center; flex: none; width: 34px; height: 34px; padding: 0; border: 0; border-radius: var(--vd-radius); background: transparent; color: var(--vd-muted); }

@@ -134,7 +134,7 @@ export function ParseConfirmDialog({ result, placement = 'modal', downloadDirect
       <PathField disabled={submitting} label={t('composer.destination')} value={destination} onChange={value => { setDestinationOverride(value); setFeedbackError(undefined); }} onBrowse={browseDirectory ? () => void chooseDestination() : undefined} />
       {privacyEnabled && <label className="confirm-privacy" data-tooltip={t('composer.privacyHint')}><input type="checkbox" disabled={submitting} checked={privateDownload} onChange={event => setPrivateDownload(event.target.checked)} /><Icon name="eyeOff" size={15} />{t('composer.privacy')}</label>}
       <div className="confirm-submit-bar"><StatusRegion scope="dialog" kind={feedbackError ? 'error' : submitting || waitingForMetadata ? 'working' : 'info'} message={feedbackError ?? (submitting ? t('download.submitting') : canConfirm ? t('composer.confirmReady', { count: selectedCount }) : waitingForMetadata ? t('download.retrievingFileInfo') : t('composer.selectFiles'))} />
-        <div className="confirm-submit-actions"><button onClick={requestClose}>{t('common.back')}</button><button className="primary" disabled={!canConfirm || submitting} onClick={() => void confirm()}>{submitting ? t('download.submitting') : t('download.downloadNow')} <span>{selectedCount}</span></button></div>
+        <div className="confirm-submit-actions"><button onClick={requestClose}>{t('common.back')}</button><button className="vd-cta" disabled={!canConfirm || submitting} onClick={() => void confirm()}>{submitting ? t('download.submitting') : t('download.downloadNow')} <span>{selectedCount}</span></button></div>
       </div>
     </footer>
   </section>;

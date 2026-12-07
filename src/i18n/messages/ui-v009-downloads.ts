@@ -1,7 +1,7 @@
 export const downloadsEn = {
   'composer.source': 'Download links',
   'composer.title': 'New download',
-  'composer.create': 'Create download',
+  'composer.create': 'Start now',
   'composer.confirmReady': '{count} selected',
   'composer.selectFiles': 'Select the files to download',
   'composer.scanning': 'Identifying download links…',
@@ -34,13 +34,13 @@ export const downloadsEn = {
   'composer.guide.readyHint': ' You can download the selected ready items first.',
   'composer.guide.checkHint': '{count} selected. Check your choices, then confirm the save location below.',
   'composer.guide.selectHint': 'Select the items to download on the right. Use “Downloadable items” to select them all.',
-  'composer.guide.saveHint': 'Choose a save location, then click “Create download”. Progress will appear in the task list.',
+  'composer.guide.saveHint': 'Choose a save location, then click “Start now”. Progress will appear in the task list.',
 } as const;
 
 export const downloadsZhCN: Record<keyof typeof downloadsEn, string> = {
   'composer.source': '下载内容',
   'composer.title': '新建下载',
-  'composer.create': '创建下载',
+  'composer.create': '立即开始',
   'composer.confirmReady': '已选择 {count} 项',
   'composer.selectFiles': '请选择要下载的文件',
   'composer.scanning': '正在识别下载内容…',
@@ -73,5 +73,5 @@ export const downloadsZhCN: Record<keyof typeof downloadsEn, string> = {
   'composer.guide.readyHint': '也可以先下载已勾选的项目。',
   'composer.guide.checkHint': '已勾选 {count} 项。检查是否选对了，再确认下方的保存位置。',
   'composer.guide.selectHint': '勾选右侧需要下载的项目。需要全部下载时，点击「可下载项」。',
-  'composer.guide.saveHint': '选择保存位置，然后点击「创建下载」。下载进度会显示在任务列表中。',
+  'composer.guide.saveHint': '选择保存位置，然后点击「立即开始」。下载进度会显示在任务列表中。',
 };

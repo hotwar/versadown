@@ -679,7 +679,7 @@ it('opens a unified task window and parses a typed download link immediately', a
   expect(dialog).toHaveClass('batch-download-dialog', 'modal');
   expect(dialog).toHaveAttribute('aria-modal', 'true');
   expect(await within(dialog).findByText('collection')).toBeVisible();
-  await user.click(within(dialog).getByRole('button', { name: '创建下载' }));
+  await user.click(within(dialog).getByRole('button', { name: '立即开始' }));
 
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建下载' })).not.toBeInTheDocument());
   expect(screen.queryByRole('button', { name: '取消选择' })).not.toBeInTheDocument();
@@ -707,7 +707,7 @@ it('shows a structured Baidu share preflight error in the batch task dialog', as
   await user.type(await openComposer(), share);
   const dialog = await screen.findByRole('dialog', { name: '新建下载' });
   await within(dialog).findByText('archive.7z');
-  await user.click(within(dialog).getByRole('button', { name: '创建下载' }));
+  await user.click(within(dialog).getByRole('button', { name: '立即开始' }));
 
   expect(await within(dialog).findByText('网盘要求完成官方操作验证后重试', { selector: '.parse-failure' })).toBeVisible();
   expect(within(dialog).queryByText('[object Object]')).not.toBeInTheDocument();
@@ -732,7 +732,7 @@ it('keeps a Baidu share task unsubmitted and asks for login when authorization i
   await user.type(await openComposer(), share);
   const dialog = await screen.findByRole('dialog', { name: '新建下载' });
   await within(dialog).findByText('archive.7z');
-  await user.click(within(dialog).getByRole('button', { name: '创建下载' }));
+  await user.click(within(dialog).getByRole('button', { name: '立即开始' }));
 
   expect(await within(dialog).findByText('尚未授权此网盘，请登录后使用', { selector: '.parse-failure' })).toBeVisible();
   expect(state.confirmCloud).toHaveBeenCalledTimes(1);
@@ -1407,7 +1407,7 @@ it('keeps a protected share open for an access code before completing its normal
   await user.click(screen.getByRole('button', { name: '重新解析' }));
 
   await waitFor(() => expect(state.parse).toHaveBeenLastCalledWith(shareLink, '1234', true));
-  await user.click(await screen.findByRole('button', { name: '创建下载' }));
+  await user.click(await screen.findByRole('button', { name: '立即开始' }));
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建下载' })).not.toBeInTheDocument());
   expect(screen.getByText('archive.iso')).toBeVisible();
 });
@@ -1539,7 +1539,7 @@ it('keeps one batch dialog until all selected tasks settle and retains every acc
   expect(within(dialog).getByText('second.zip')).toBeVisible();
   await user.click(within(dialog).getByRole('button', { name: '后处理与密码' }));
   await user.type(within(dialog).getByRole('textbox', { name: '后处理与密码' }), '密码 88in');
-  await user.click(within(dialog).getByRole('button', { name: '创建下载' }));
+  await user.click(within(dialog).getByRole('button', { name: '立即开始' }));
 
   await waitFor(() => expect(state.confirm).toHaveBeenCalledTimes(2));
   expect(state.confirm).toHaveBeenCalledWith('first-draft', [], undefined, false, '密码 88in', 'follow');
@@ -2016,7 +2016,7 @@ it('shows and submits all videos from a single native page parse', async () => {
   await dialog.findByRole('article', { name: 'Post video 3' });
   expect(dialog.getAllByRole('article')).toHaveLength(3);
   expect(state.parse).toHaveBeenCalledTimes(1);
-  await user.click(dialog.getByRole('button', { name: '创建下载' }));
+  await user.click(dialog.getByRole('button', { name: '立即开始' }));
   await waitFor(() => expect(state.submitVideo).toHaveBeenCalledTimes(3));
   expect(state.submitVideo.mock.calls.map(([video, ids]) => [video.previewId, ids])).toEqual([
     ['native-video-1', ['720']], ['native-video-2', ['720']], ['native-video-3', ['720']],
@@ -2600,10 +2600,10 @@ it.each([false, true])('opens Gofile only after confirming the selected director
   await user.click(within(dialog).getByRole('button', { name: '选择目录' }));
   expect(within(dialog).getByRole('textbox', { name: '下载到' })).toHaveValue('D:/Selected');
   if (privateDownload) await user.click(within(dialog).getByRole('checkbox', { name: '隐藏这些任务' }));
-  await user.click(within(dialog).getByRole('button', { name: '创建下载' }));
+  await user.click(within(dialog).getByRole('button', { name: '立即开始' }));
   await waitFor(() => expect(state.cloudInvoke).toHaveBeenCalledWith('cloud_open_browser_share', expect.objectContaining({ url: page, destinationDirectory: 'D:/Selected', privateDownload })));
   expect(dialog).toBeVisible();
-  expect(within(dialog).getByRole('button', { name: '创建下载' })).toBeDisabled();
+  expect(within(dialog).getByRole('button', { name: '立即开始' })).toBeDisabled();
   expect(within(dialog).getByText(/已打开 Gofile 窗口/)).toBeVisible();
   expect(state.updateSettings).not.toHaveBeenCalled();
   await act(async () => { state.listeners.get('cloud-browser-share-capture')?.({ payload: { provider: 'gofile', sharePage: page, outcome: 'queued', name: 'captured.zip' } }); });
@@ -2630,7 +2630,7 @@ it('retains a failed Gofile draft when another item in the batch was created', a
   const dialog = await screen.findByRole('dialog', { name: '新建下载' });
   await within(dialog).findByText(/选择保存目录并新建任务后/);
   await within(dialog).findByText('file.zip');
-  await user.click(within(dialog).getByRole('button', { name: '创建下载' }));
+  await user.click(within(dialog).getByRole('button', { name: '立即开始' }));
   expect(await within(dialog).findByText('Window unavailable', { selector: '.parse-failure' })).toBeVisible();
   expect(dialog).toBeVisible();
   expect(within(dialog).queryByText('file.zip')).not.toBeInTheDocument();
@@ -2674,7 +2674,7 @@ it('serializes remembering a task directory with a settings save without replaci
   const dialog = screen.getByRole('dialog', { name: '新建下载' });
   await within(dialog).findByText('remember.zip');
   await user.click(within(dialog).getByRole('button', { name: '选择目录' }));
-  await user.click(within(dialog).getByRole('button', { name: '创建下载' }));
+  await user.click(within(dialog).getByRole('button', { name: '立即开始' }));
   await waitFor(() => expect(state.confirm).toHaveBeenCalled());
   expect(state.updateSettings).toHaveBeenCalledTimes(1);
   await act(async () => { firstSave.resolve({ ...initial, downloadStatusNotifications: false }); });
