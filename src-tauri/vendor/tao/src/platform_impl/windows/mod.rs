@@ -147,6 +147,7 @@ mod dark_mode;
 mod dpi;
 mod drop_handler;
 mod event_loop;
+mod frame_size;
 mod icon;
 mod keyboard;
 mod keyboard_layout;

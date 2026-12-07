@@ -1834,9 +1834,7 @@ unsafe fn public_window_callback_inner<T: 'static>(
       let mmi = lparam.0 as *mut MINMAXINFO;
 
       let window_state = subclass_input.window_state.lock();
-      let is_decorated = window_state
-        .window_flags()
-        .contains(WindowFlags::MARKER_DECORATIONS);
+      let window_flags = window_state.window_flags();
 
       let size_constraints = window_state.size_constraints;
 
@@ -1853,7 +1851,7 @@ unsafe fn public_window_callback_inner<T: 'static>(
             .to_physical(window_state.scale_factor)
             .0,
         );
-        let (width, height): (u32, u32) = util::adjust_size(window, min_size, is_decorated).into();
+        let (width, height): (u32, u32) = util::adjust_size(window, min_size, window_flags).into();
         (*mmi).ptMinTrackSize = POINT {
           x: width as i32,
           y: height as i32,
@@ -1872,7 +1870,7 @@ unsafe fn public_window_callback_inner<T: 'static>(
             .to_physical(window_state.scale_factor)
             .0,
         );
-        let (width, height): (u32, u32) = util::adjust_size(window, max_size, is_decorated).into();
+        let (width, height): (u32, u32) = util::adjust_size(window, max_size, window_flags).into();
         (*mmi).ptMaxTrackSize = POINT {
           x: width as i32,
           y: height as i32,

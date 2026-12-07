@@ -1,5 +1,8 @@
 use serde_json::Value;
 
+#[path = "../vendor/tao/src/platform_impl/windows/frame_size.rs"]
+mod windows_frame_size;
+
 fn main_window() -> Value {
     let raw = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tauri.conf.json"))
         .expect("tauri configuration should be readable");
@@ -32,6 +35,8 @@ fn main_window_uses_the_requested_960_by_640_minimum() {
     assert_eq!(window["height"], 640);
     assert_eq!(window["minWidth"], 960);
     assert_eq!(window["minHeight"], 640);
+    assert_eq!(window["decorations"], false);
+    assert_eq!(window["shadow"], true);
 }
 
 #[test]

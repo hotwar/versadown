@@ -33,6 +33,8 @@ use windows::{
   },
 };
 
+use super::{frame_size::outer_size_for_client_size, window_state::WindowFlags};
+
 pub fn has_flag<T>(bitset: T, flag: T) -> bool
 where
   T: Copy + PartialEq + BitAnd<T, Output = T>,
@@ -76,14 +78,30 @@ pub fn get_client_rect(hwnd: HWND) -> Result<RECT, io::Error> {
   Ok(rect)
 }
 
-pub fn adjust_size(hwnd: HWND, size: PhysicalSize<u32>, is_decorated: bool) -> PhysicalSize<u32> {
+pub fn adjust_size(
+  hwnd: HWND,
+  size: PhysicalSize<u32>,
+  window_flags: WindowFlags,
+) -> PhysicalSize<u32> {
   let (width, height): (u32, u32) = size.into();
+  if window_flags.undecorated_with_shadows() {
+    // WM_NCCALCSIZE retains these frame insets for the system shadow. Track limits
+    // describe the outer window, while Tao's size constraints describe its client area.
+    let insets = calculate_window_insets(hwnd);
+    return outer_size_for_client_size(
+      (width, height),
+      [insets.left, insets.top, insets.right, insets.bottom],
+    )
+    .into();
+  }
+
   let rect = RECT {
     left: 0,
     right: width as i32,
     top: 0,
     bottom: height as i32,
   };
+  let is_decorated = window_flags.contains(WindowFlags::MARKER_DECORATIONS);
   let rect = adjust_window_rect(hwnd, rect, is_decorated).unwrap_or(rect);
   PhysicalSize::new((rect.right - rect.left) as _, (rect.bottom - rect.top) as _)
 }
