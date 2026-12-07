@@ -1,4 +1,4 @@
-import { FormEvent, ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { FormEvent, ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isTauriRuntime, listPersistedTasks } from '../lib/api';
 import { formatBytes } from '../lib/downloadEvents';
 import { CloudShareProvider, ConfirmResource, ParseDownloadResult, ScanDownloadProgress, ScanDownloadResult, TaskNetwork, VideoPreview } from '../lib/types';
@@ -8,7 +8,7 @@ import { canExpandDownloadDraft, isDraftReady, DownloadDraftItem, DraftSubmissio
 import { MagnetMetadataHint } from './MagnetMetadataHint';
 import { t, useTranslation } from '../i18n';
 import { cloudProviderLabel } from '../i18n/cloudProviderLabel';
-import { Icon, PathField, RadioOption, StatusRegion, useDialogFocus } from '../ui';
+import { Icon, PathField, StatusRegion, useDialogFocus } from '../ui';
 import type { BrowserShareSignal } from '../lib/browserShare';
 
 export type NewDownloadDialogPlacement = 'launcher' | 'modal' | 'header';
@@ -16,7 +16,7 @@ export type NewDownloadDialogPlacement = 'launcher' | 'modal' | 'header';
 export interface NewDownloadDialogProps {
   open: boolean;
   placement?: NewDownloadDialogPlacement;
-  /** `network` is passed only when the dialog's network choice is not `follow`. */
+  /** `network` is passed only after an explicit direct retry. */
   onParse(input: string, accessCode?: string, probeVideo?: boolean, network?: TaskNetwork): void | Promise<ParseDownloadResult | void>;
   onScan?(input: string, onProgress?: (progress: ScanDownloadProgress) => void): Promise<ScanDownloadResult[]>;
   onClose(): void;
@@ -37,8 +37,6 @@ export interface NewDownloadDialogProps {
   privacyEnabled?: boolean;
   /** What a Gofile-style share window last reported; the matching draft reacts to it. */
   browserShareSignals?: readonly BrowserShareSignal[];
-  /** A manual proxy address exists in the settings, whatever the mode. */
-  manualProxyAvailable?: boolean;
 }
 
 const CLOUD_INPUT_KINDS = new Set(['cloud_share', 'quark_share', 'pik_pak_share']);
@@ -50,7 +48,7 @@ function isCloudDraft(item: DownloadDraftItem): boolean {
     || /^cloud(-share)?:\/\//.test(item.result?.confirmation?.taskId ?? '');
 }
 
-/** Drafts whose parse depends on the network choice. */
+/** Drafts to reparse when retrying the current batch directly. */
 function followsDialogNetwork(item: DownloadDraftItem): boolean {
   return !isCloudDraft(item) && !item.submitted && !item.result?.duplicate
     && (item.status === 'failed' || item.status === 'ready' || item.status === 'parsing');
@@ -323,11 +321,9 @@ function BatchNewDownloadDialog({
   browseDirectory,
   privacyEnabled = false,
   browserShareSignals,
-  manualProxyAvailable = false,
 }: NewDownloadDialogProps) {
   const { t } = useTranslation();
-  const networkName = useId();
-  // Parsing reads the choice when it starts; a change re-parses the drafts.
+  // New batches follow settings; a proxy rejection can still be retried directly.
   const networkRef = useRef<TaskNetwork>('follow');
   const batch = useDownloadDraftBatch({
     scan: onScan ?? (async input => [{ input, valid: true, kind: 'direct' }]),
@@ -344,7 +340,6 @@ function BatchNewDownloadDialog({
   });
   const [showPostProcessing, setShowPostProcessing] = useState(false);
   const [postProcessingNote, setPostProcessingNote] = useState('');
-  const [network, setNetwork] = useState<TaskNetwork>('follow');
   const [manualInput, setManualInput] = useState('');
   const [scanning, setScanning] = useState(false);
   const [destination, setDestination] = useState<string | undefined>();
@@ -400,6 +395,7 @@ function BatchNewDownloadDialog({
   }, [manualInput, open]);
 
   async function parseSource(input: string, videos?: VideoPreview[], append = false, source = input) {
+    if (!append) networkRef.current = 'follow';
     const generation = ++scanGenerationRef.current;
     lastScannedInputRef.current = source;
     setScanning(Boolean(input.trim()));
@@ -409,6 +405,7 @@ function BatchNewDownloadDialog({
   }
 
   function clearSource() {
+    networkRef.current = 'follow';
     ++scanGenerationRef.current;
     lastScannedInputRef.current = '';
     setManualInput('');
@@ -468,18 +465,13 @@ function BatchNewDownloadDialog({
     if (closeWhenEmpty) { dismissGuide(); clearSource(); onClose(); }
   });
 
-  function changeNetwork(next: TaskNetwork) {
-    if (next === networkRef.current) return;
-    networkRef.current = next;
-    setNetwork(next);
-    batch.reparse(followsDialogNetwork);
-  }
-
   /** Switch this dialog to direct and parse the rejected draft again. */
   function retryDirectly(id: string) {
-    setShowPostProcessing(true);
     if (networkRef.current === 'direct') batch.retry(id);
-    else changeNetwork('direct');
+    else {
+      networkRef.current = 'direct';
+      batch.reparse(followsDialogNetwork);
+    }
   }
 
   function removeDraft(id: string) {
@@ -513,7 +505,7 @@ function BatchNewDownloadDialog({
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const failures = await onSubmitBatch(selected, destination, privacyEnabled && privateDownload, postProcessingNote, submittedNetwork);
+      const failures = await onSubmitBatch(selected, destination, privacyEnabled && privateDownload, postProcessingNote, networkRef.current);
       const result = batch.applySubmissionFailures(selected, failures ?? []);
       // Remove only accepted source entries; leave unresolved rows and their
       // selections intact instead of reparsing the whole batch on reopening.
@@ -542,9 +534,6 @@ function BatchNewDownloadDialog({
   const canSubmit = batch.canSubmit && manualInput === lastScannedInputRef.current;
   const readyItems = batch.items.filter(isDraftReady);
   const allReadySelected = readyItems.length > 0 && readyItems.every(item => item.selected);
-  const networkChoices: readonly TaskNetwork[] = manualProxyAvailable ? ['follow', 'direct', 'proxy'] : ['follow', 'direct'];
-  const submittedNetwork = networkChoices.includes(network) ? network : 'follow';
-  const offersNetworkChoice = !batch.items.length || batch.items.some(item => !isCloudDraft(item));
   const guideStep = !batch.items.length ? 1 : guideLocationVisited && selectedCount > 0 ? 3 : 2;
   const guideBlocked = batch.items.some(item => item.status === 'access_code_required' || item.status === 'authorization_required');
   const guideMessage = guideStep === 1 ? t('composer.guide.pasteHint')
@@ -573,11 +562,6 @@ function BatchNewDownloadDialog({
       <span>{t('download.postProcessingAndPassword')}</span>
       <svg className={showPostProcessing ? 'expanded' : ''} aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
     </button>
-    {showPostProcessing && offersNetworkChoice && <div className="batch-network-options" role="radiogroup" aria-label={t('download.network')}>
-      <span>{t('download.network')}</span>
-      {networkChoices.map(choice => <RadioOption key={choice} name={networkName} value={choice} checked={submittedNetwork === choice} disabled={submitting} onChange={() => changeNetwork(choice)}>{t(`download.network.${choice}`)}</RadioOption>)}
-      <small>{t('download.network.hint')}</small>
-    </div>}
     {showPostProcessing && <textarea className="batch-processing-input" aria-label={t('download.postProcessingAndPassword')} value={postProcessingNote} onChange={event => setPostProcessingNote(event.target.value)} placeholder={t('download.postProcessingPlaceholder')} />}
       </section>
       <section className="composer-results" aria-label={t('composer.results')}>

@@ -29,9 +29,6 @@
 .new-download-dialog.batch-download-dialog p.composer-source-hint { flex: 0 0 auto; margin: 8px 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .batch-download-dialog .batch-processing-disclosure { flex: 0 0 auto; align-self: start; margin: 6px 0; padding: 0; font-size: 11px; }
 .new-download-dialog.batch-download-dialog .composer-source .batch-processing-input { flex: 0 0 88px; width: 100%; height: 88px; min-height: 88px; margin: 6px 0 0; }
-.batch-download-dialog .batch-network-options { flex-wrap: wrap; margin: 0; padding: 6px 0; gap: 7px; font-size: 11px; }
-.new-download-dialog.batch-download-dialog .batch-network-options .vd-radio-option { margin: 0; font-size: 11px; }
-.batch-download-dialog .batch-network-options small { flex-basis: 100%; }
 .batch-download-dialog .batch-download-list { flex: 1 1 auto; min-height: 0; max-height: none; padding: 0 2px 4px 0; gap: 8px; overflow: auto; }
 .batch-download-dialog .batch-download-item { border: 1px solid var(--border); border-radius: 7px; background: var(--surface); }
 .batch-download-dialog .batch-download-row.batch-tree-root { grid-template-columns: 15px 14px 24px minmax(0,1fr) auto auto; min-height: 58px; gap: 5px; padding: 7px; border: 0; }
