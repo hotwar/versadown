@@ -114,6 +114,14 @@ pub trait CredentialStore: Send + Sync {
     fn automatic_session_recovery(&self) -> bool {
         true
     }
+    /// True when this store losing a provider's session means the user is
+    /// signed out (the session lives in a store that is never migrated), so
+    /// a maintenance record that still names an account is stale and there
+    /// is nothing to recover from a browser profile. Other stores can lose a
+    /// session while the account remains recoverable.
+    fn session_loss_means_logged_out(&self) -> bool {
+        false
+    }
     fn save(&self, key: &str, value: &[u8]) -> Result<(), QuarkError>;
     fn load(&self, key: &str) -> Result<Option<Vec<u8>>, QuarkError>;
     fn remove(&self, key: &str) -> Result<(), QuarkError>;
@@ -315,6 +323,11 @@ impl SystemCredentialStore {
     }
 }
 impl CredentialStore for SystemCredentialStore {
+    /// Windows sessions moved to a new store; the old Credential Manager
+    /// entries are not migrated.
+    fn session_loss_means_logged_out(&self) -> bool {
+        cfg!(windows)
+    }
     fn save(&self, k: &str, v: &[u8]) -> Result<(), QuarkError> {
         #[cfg(feature = "native-smoke")]
         if let Some(store) = native_smoke_credentials() {

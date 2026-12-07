@@ -930,6 +930,9 @@ pub struct QuarkFile {
     pub updated_at: Option<String>,
 }
 pub fn parse_quark_files(body: &str) -> Result<Vec<QuarkFile>, QuarkError> {
+    record_invalid_body("list_parse", parse_quark_files_inner(body), body)
+}
+fn parse_quark_files_inner(body: &str) -> Result<Vec<QuarkFile>, QuarkError> {
     let v: Value = serde_json::from_str(body).map_err(|_| QuarkError::InvalidResponse)?;
     v.pointer("/data/list")
         .and_then(Value::as_array)
@@ -953,7 +956,17 @@ pub fn parse_quark_files(body: &str) -> Result<Vec<QuarkFile>, QuarkError> {
         })
         .collect()
 }
+/// Logs the shape (never the text) of a body that was judged invalid.
+fn record_invalid_body<T>(stage: &str, result: Result<T, QuarkError>, body: &str) -> Result<T, QuarkError> {
+    if matches!(result, Err(QuarkError::InvalidResponse)) {
+        diagnostics::record_invalid_response("quark", stage, None, None, None, body);
+    }
+    result
+}
 pub fn parse_quark_download_url(body: &str) -> Result<String, QuarkError> {
+    record_invalid_body("download_url_parse", parse_quark_download_url_inner(body), body)
+}
+fn parse_quark_download_url_inner(body: &str) -> Result<String, QuarkError> {
     let v: Value = serde_json::from_str(body).map_err(|_| QuarkError::InvalidResponse)?;
     let url = v
         .pointer("/data/0/download_url")
@@ -1618,8 +1631,10 @@ impl<T: CloudHttpTransport + ?Sized> QuarkClient<'_, T> {
         Ok(result)
     }
     fn validate_share_response(response: &CloudHttpResponse) -> Result<(), QuarkError> {
-        let value: Value =
-            serde_json::from_str(&response.body).map_err(|_| QuarkError::InvalidResponse)?;
+        let value: Value = serde_json::from_str(&response.body).map_err(|_| {
+            diagnostics::record_invalid_response("quark", "share_validate", None, Some(response.status), None, &response.body);
+            QuarkError::InvalidResponse
+        })?;
         let code = validate_share_codes(&value)?;
         response_json(response).map_err(|error| match error {
             QuarkError::Provider(_) => {
@@ -1687,8 +1702,10 @@ impl ShareInspect for QuarkShareAdapter<'_> {
         let client = self.client()?;
         let id = super::share::share_id(candidate, CloudProvider::Quark)?;
         let response = client.share_raw("POST", "share/sharepage/token", Some(json!({"pwd_id":id,"passcode":candidate.access_code.as_deref().unwrap_or(""),"support_visit_limit_private_share":true})))?;
-        let raw: Value =
-            serde_json::from_str(&response.body).map_err(|_| QuarkError::InvalidResponse)?;
+        let raw: Value = serde_json::from_str(&response.body).map_err(|_| {
+            diagnostics::record_invalid_response("quark", "share_inspect", None, Some(response.status), None, &response.body);
+            QuarkError::InvalidResponse
+        })?;
         let code = validate_share_codes(&raw)?;
         if code != 0
             && (code == 41008

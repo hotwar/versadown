@@ -151,6 +151,69 @@ it('retries only the affected account after an inconclusive startup check withou
   expect(client.beginCloudAuthorization).not.toHaveBeenCalled();
 });
 
+describe('retry card sign out', () => {
+  async function renderRetryCard() {
+    const client = createClient();
+    client.getCloudProviderCatalog.mockResolvedValue([cloudCatalog[1]]);
+    client.getCloudAccount.mockRejectedValue(new Error('续登失败'));
+    render(<CloudWorkspace client={client} />);
+    const card = await screen.findByRole('region', { name: 'PikPak 网盘账号恢复' });
+    return { client, card };
+  }
+
+  it('offers sign out on the retry card and returns to the login form after confirming', async () => {
+    const user = userEvent.setup();
+    const { client, card } = await renderRetryCard();
+    await user.click(within(card).getByRole('button', { name: '退出登录' }));
+    const dialog = screen.getByRole('alertdialog', { name: '确认退出登录' });
+    expect(client.logoutCloud).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: '确认退出登录' }));
+    expect(client.logoutCloud).toHaveBeenCalledWith('pikpak');
+    expect(await screen.findByRole('region', { name: 'PikPak 网盘账号授权' })).toBeVisible();
+    expect(screen.queryByText('续登失败')).not.toBeInTheDocument();
+  });
+
+  it('does not sign out when the confirmation is cancelled', async () => {
+    const user = userEvent.setup();
+    const { client, card } = await renderRetryCard();
+    await user.click(within(card).getByRole('button', { name: '退出登录' }));
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    expect(client.logoutCloud).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(within(card).getByText('续登失败')).toBeVisible();
+  });
+
+  it('keeps the retry card and shows the error when sign out fails', async () => {
+    const user = userEvent.setup();
+    const { client, card } = await renderRetryCard();
+    client.logoutCloud.mockRejectedValue(new Error('退出失败原因'));
+    await user.click(within(card).getByRole('button', { name: '退出登录' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '确认退出登录' }));
+    expect(await within(card).findByText('退出失败原因')).toBeVisible();
+    expect(within(card).getByRole('button', { name: '重试' })).toBeVisible();
+    expect(within(card).getByRole('button', { name: '退出登录' })).toBeEnabled();
+  });
+
+  it('disables sign out while it is in progress and hides it while the account is being read', async () => {
+    const user = userEvent.setup();
+    const { client, card } = await renderRetryCard();
+    let finish!: () => void;
+    client.logoutCloud.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
+    await user.click(within(card).getByRole('button', { name: '退出登录' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '确认退出登录' }));
+    expect(within(card).getByRole('button', { name: '退出登录' })).toBeDisabled();
+    await act(async () => finish());
+    expect(await screen.findByRole('region', { name: 'PikPak 网盘账号授权' })).toBeVisible();
+
+    const slow = createClient();
+    slow.getCloudProviderCatalog.mockResolvedValue([cloudCatalog[1]]);
+    slow.getCloudAccount.mockReturnValue(new Promise(() => {}));
+    render(<CloudWorkspace client={slow} />);
+    const pendingCard = await screen.findAllByRole('region', { name: 'PikPak 网盘账号恢复' });
+    expect(within(pendingCard[pendingCard.length - 1]).queryByRole('button', { name: '退出登录' })).not.toBeInTheDocument();
+  });
+});
+
 it.each(['credentials_expired', 'web_auth_required'])('offers the specified authorization action for startup %s', async code => {
   const client = createClient();
   client.getCloudProviderCatalog.mockResolvedValue([cloudCatalog[1]]);

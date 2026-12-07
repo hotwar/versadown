@@ -53,6 +53,17 @@ impl DeferredMaintenanceFailure {
         }
     }
 
+    fn label(self) -> &'static str {
+        match self {
+            Self::Network => "network",
+            Self::Store => "store",
+            Self::InvalidResponse => "invalid_response",
+            Self::Service => "service",
+            Self::XunleiMetadataExpired => "xunlei_metadata_expired",
+            Self::ProfilePending => "profile_pending",
+        }
+    }
+
     fn as_error(self) -> CloudError {
         match self {
             Self::Network => CloudError::Transport("连接失败".into()),
@@ -475,11 +486,63 @@ impl AuthSupervisor {
         self.save(store, &record)?;
         self.publish_locked(store, &record, true)
     }
+    /// The maintenance record and the session are stored separately and can
+    /// diverge (for example after the session store was replaced). A record
+    /// that still claims an account while its session is gone describes a
+    /// signed-out provider; recovering it would only open a browser to find a
+    /// login page. A saved password is a real recovery source and keeps the
+    /// provider recoverable.
+    fn is_orphaned_record(
+        &self,
+        store: &impl CredentialStore,
+        provider: CloudProvider,
+    ) -> Result<bool, CloudError> {
+        if !store.session_loss_means_logged_out() || !ProviderRegistry::global().get(provider).account {
+            return Ok(false);
+        }
+        let record = self.record(store, provider)?;
+        if record.account_id.is_none()
+            || record.health == AuthHealth::Disconnected
+            || store.load(provider.key())?.is_some()
+        {
+            return Ok(false);
+        }
+        let has_saved_password = cloud_session_policy(provider).supports_password_fallback
+            && load_password_credential(store, provider)?.is_some();
+        Ok(!has_saved_password)
+    }
+    pub(crate) fn reset_orphaned_record_locked(
+        &self,
+        store: &impl CredentialStore,
+        provider: CloudProvider,
+    ) -> Result<bool, CloudError> {
+        if !self.is_orphaned_record(store, provider)? {
+            return Ok(false);
+        }
+        self.disconnect_locked(store, provider)?;
+        diagnostics::record_note(provider.key(), "orphan_record_reset", None, "state_reset", "session_missing");
+        Ok(true)
+    }
+    /// Takes the provider guard only when an orphan is suspected, so ordinary
+    /// reads never wait behind a running recovery.
+    fn reset_orphaned_record(
+        &self,
+        store: &impl CredentialStore,
+        provider: CloudProvider,
+    ) -> Result<bool, CloudError> {
+        if !self.is_orphaned_record(store, provider)? {
+            return Ok(false);
+        }
+        self.with_provider(provider, || self.reset_orphaned_record_locked(store, provider))
+    }
     pub fn restore(
         &self,
         store: &impl CredentialStore,
         provider: CloudProvider,
     ) -> Result<(), CloudError> {
+        if self.reset_orphaned_record(store, provider)? {
+            return Ok(());
+        }
         if store
             .load(&format!("cloud-auth-maintenance-{}", provider.key()))?
             .is_some()
@@ -527,7 +590,9 @@ impl AuthSupervisor {
     ) -> Result<(), CloudError> {
         self.with_provider(provider, || {
             self.seed_locked(store, provider)?;
-            if is_manually_disconnected(store, provider)? {
+            if self.reset_orphaned_record_locked(store, provider)?
+                || is_manually_disconnected(store, provider)?
+            {
                 return Err(CloudError::NotAuthorized);
             }
             let mut record = self.record(store, provider)?;
@@ -538,10 +603,7 @@ impl AuthSupervisor {
                 return Err(CloudError::WebAuthorizationRequired);
             }
             if record.next_allowed_attempt_at.is_some_and(|next| next > (self.clock)()) {
-                return Err(record.deferred_failure.map_or(
-                    CloudError::WebAuthorizationRequired,
-                    DeferredMaintenanceFailure::as_error,
-                ));
+                return Err(self.replay_deferred(&record));
             }
             if !auth_error && !self.is_due(store, provider)? {
                 return Ok(());
@@ -576,6 +638,24 @@ impl AuthSupervisor {
             }
         })
     }
+    /// The error a persisted failure stands for, replayed without any request.
+    fn replay_deferred(&self, record: &AuthMaintenanceRecord) -> CloudError {
+        let remaining = record
+            .next_allowed_attempt_at
+            .map_or(0, |next| next.saturating_sub((self.clock)()));
+        diagnostics::record_cooldown_replay(
+            record.provider.key(),
+            record.deferred_failure.map_or("none", DeferredMaintenanceFailure::label),
+            remaining,
+            record.consecutive_failures,
+            &format!("{:?}", record.health),
+        );
+        record.deferred_failure.map_or(
+            CloudError::WebAuthorizationRequired,
+            DeferredMaintenanceFailure::as_error,
+        )
+    }
+
     fn reserve_attempt(
         &self,
         store: &impl CredentialStore,
@@ -589,6 +669,13 @@ impl AuthSupervisor {
         // A process exit mid-request establishes a cooldown, never a rejection.
         record.deferred_failure = Some(DeferredMaintenanceFailure::Service);
         record.next_allowed_attempt_at = Some((self.clock)().saturating_add(delay));
+        diagnostics::record_note(
+            record.provider.key(),
+            "cooldown_set",
+            None,
+            "cooldown",
+            &format!("delay_secs={delay} consecutive_failures={}", record.consecutive_failures),
+        );
         self.save(store, record)
     }
 
@@ -612,6 +699,12 @@ impl AuthSupervisor {
         } else {
             AuthHealth::NeedsSilentRelogin
         };
+        diagnostics::record_cloud_error(
+            record.provider.key(),
+            "maintain_failure",
+            &format!("consecutive_failures={} health={:?}", record.consecutive_failures, record.health),
+            error,
+        );
         self.save(store, record)
     }
 
@@ -653,7 +746,7 @@ impl AuthSupervisor {
         if kind == SessionWorkKind::Logout {
             return self.with_provider(provider, || work(store, None));
         }
-        if is_manually_disconnected(store, provider)? {
+        if is_manually_disconnected(store, provider)? || self.reset_orphaned_record(store, provider)? {
             return Err(CloudError::NotAuthorized);
         }
         if self.is_due(store, provider)? {
@@ -854,10 +947,7 @@ impl AuthSupervisor {
                             return Err(CloudError::WebAuthorizationRequired);
                         }
                         if !matches!(record.deferred_failure, Some(DeferredMaintenanceFailure::ProfilePending)) {
-                            return Err(record.deferred_failure.map_or(
-                                CloudError::WebAuthorizationRequired,
-                                DeferredMaintenanceFailure::as_error,
-                            ));
+                            return Err(self.replay_deferred(&record));
                         }
                         if record.consecutive_failures != ticket.failures
                             || record.next_allowed_attempt_at != ticket.next_allowed
@@ -1078,7 +1168,9 @@ pub fn recover_in_order(
     if prefer_existing_profile {
         match profile() {
             Ok(true) => return Ok(()),
-            Ok(false) | Err(CloudError::AuthorizationPending) => {}
+            // A profile that is not signed in must still try the saved password.
+            Ok(false)
+            | Err(CloudError::AuthorizationPending | CloudError::WebAuthorizationRequired) => {}
             Err(error) => return Err(error),
         }
     }
@@ -1184,6 +1276,9 @@ impl CredentialStore for SessionSnapshot {
     fn automatic_session_recovery(&self) -> bool {
         false
     }
+    fn session_loss_means_logged_out(&self) -> bool {
+        self.store.session_loss_means_logged_out()
+    }
 }
 
 pub fn session_expiry(
@@ -1227,3 +1322,7 @@ fn ordinary_account_reads_preserve_a_pending_security_challenge_across_restart()
 #[cfg(test)]
 #[path = "auth_supervisor_cancel_tests.rs"]
 mod cancellation_tests;
+
+#[cfg(test)]
+#[path = "auth_supervisor_orphan_tests.rs"]
+mod orphan_tests;

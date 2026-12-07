@@ -324,6 +324,9 @@ impl CredentialStore for StoreRef<'_> {
     fn automatic_session_recovery(&self) -> bool {
         self.0.automatic_session_recovery()
     }
+    fn session_loss_means_logged_out(&self) -> bool {
+        self.0.session_loss_means_logged_out()
+    }
     fn save(&self, key: &str, bytes: &[u8]) -> Result<(), CloudError> {
         self.0.save(key, bytes)
     }

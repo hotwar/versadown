@@ -1,5 +1,6 @@
 use super::{
     common::load_provider_session,
+    diagnostics,
     types::{encoded, required},
     BaiduUploadAuthStage, CloudAccount, CloudAuthMethod, CloudDirectory, CloudFile, CloudFileKind,
     CloudHttpRequest, CloudHttpResponse, CloudHttpTransport, CloudProvider, CloudShare,
@@ -1831,6 +1832,11 @@ pub(crate) const BAIDU_AUTO_OPEN_LOGIN_JS: &str = include_str!("baidu-auto-open-
 pub(crate) fn is_authorization_page(url: &url::Url) -> bool {
     matches!(url.host_str(), Some("pan.baidu.com"))
 }
+/// Baidu's account sign-in lives on its own passport host; a profile that
+/// ends up there holds no valid login.
+pub(crate) fn is_login_page(url: &url::Url) -> bool {
+    url.scheme() == "https" && url.host_str() == Some("passport.baidu.com")
+}
 const BAIDU_UPLOAD_BLOCK_SIZE: usize = 4 * 1024 * 1024;
 const BAIDU_LOCATEDOWNLOAD_SIGNING_SALT: &str = "ebrcUYiuxaZv2XGu7KIYKxUrqfnOfpDF";
 
@@ -3622,6 +3628,11 @@ fn baidu_upload_auth_error(stage: BaiduUploadAuthStage, error: QuarkError) -> Qu
     }
 }
 
+/// Fixed diagnostic label of the request that `baidu_json_at_stage` judges.
+fn baidu_json_stage(upload_stage: Option<BaiduUploadAuthStage>) -> String {
+    upload_stage.map_or_else(|| "api_json".to_owned(), |stage| format!("upload_{stage:?}").to_ascii_lowercase())
+}
+
 fn baidu_json_at_stage(
     response: &CloudHttpResponse,
     upload_stage: Option<BaiduUploadAuthStage>,
@@ -3636,6 +3647,7 @@ fn baidu_json_at_stage(
     let successful_http = (200..300).contains(&response.status);
     if !precreate && (matches!(response.status, 408 | 429) || response.status >= 500) {
         log_upload(None);
+        diagnostics::record_http_status("baidu", &baidu_json_stage(upload_stage), response.status, &response.body);
         return Err(QuarkError::Transport(format!("百度网盘暂时不可用（HTTP {}）", response.status)));
     }
     let precreate_rejection = |errno| QuarkError::BaiduUploadPrecreateRejected {
@@ -3644,6 +3656,7 @@ fn baidu_json_at_stage(
     };
     let value: Value = serde_json::from_str(&response.body).map_err(|_| {
         log_upload(None);
+        diagnostics::record_invalid_response("baidu", &baidu_json_stage(upload_stage), None, Some(response.status), None, &response.body);
         if precreate && !successful_http {
             precreate_rejection(None)
         } else if response.status == 401 {
@@ -4143,11 +4156,25 @@ enum TransferTaskState {
 }
 
 type TransferTasks = std::collections::HashMap<String, TransferTaskState>;
+#[cfg(not(test))]
 static TRANSFER_TASKS: std::sync::Mutex<Option<TransferTasks>> = std::sync::Mutex::new(None);
 
+#[cfg(not(test))]
 fn with_transfer_tasks<R>(f: impl FnOnce(&mut TransferTasks) -> R) -> R {
     let mut guard = TRANSFER_TASKS.lock().unwrap_or_else(|e| e.into_inner());
     f(guard.get_or_insert_with(Default::default))
+}
+
+// Tests share fixture accounts and file ids and run in parallel, so each test
+// thread gets its own table; production keeps the process-wide one above.
+#[cfg(test)]
+thread_local! {
+    static TRANSFER_TASKS: std::cell::RefCell<TransferTasks> = std::cell::RefCell::default();
+}
+
+#[cfg(test)]
+fn with_transfer_tasks<R>(f: impl FnOnce(&mut TransferTasks) -> R) -> R {
+    TRANSFER_TASKS.with(|tasks| f(&mut tasks.borrow_mut()))
 }
 
 struct TransferAttempt {
@@ -4184,7 +4211,10 @@ fn share_json(response: &CloudHttpResponse) -> Result<Value, QuarkError> {
     let value: Value = match serde_json::from_str(&response.body) {
         Ok(value) => value,
         Err(_) if response.status == 401 => return Err(QuarkError::AuthorizationExpired),
-        Err(_) => return Err(QuarkError::InvalidResponse),
+        Err(_) => {
+            diagnostics::record_invalid_response("baidu", "share_json", None, Some(response.status), None, &response.body);
+            return Err(QuarkError::InvalidResponse);
+        }
     };
     if challenge(&value) {
         return Err(QuarkError::BaiduDriveVerificationRequired);

@@ -95,6 +95,12 @@ pub(crate) fn share_resolution_failure_message(error: &QuarkError) -> String {
 /// share downloads, and directory leaves. UI decisions must use this code,
 /// never a localized provider message.
 pub(crate) fn cloud_failure_code(error: &QuarkError) -> &'static str {
+    let code = cloud_failure_code_value(error);
+    crate::cloud::diagnostics::record_ui_error(code, error);
+    code
+}
+
+fn cloud_failure_code_value(error: &QuarkError) -> &'static str {
     match error {
         QuarkError::XunleiVerificationUnavailable(_) => "xunlei_verification_unavailable",
         QuarkError::NotAuthorized => "not_authorized",

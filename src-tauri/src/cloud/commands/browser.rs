@@ -2,11 +2,38 @@ use super::*;
 
 // A failed IPC connection or local deadline does not establish that a provider rejected the login.
 pub(crate) fn browser_unavailable() -> QuarkError {
-    QuarkError::Transport("连接失败".into())
+    let error = QuarkError::Transport("连接失败".into());
+    crate::cloud::diagnostics::record_cloud_error("unknown", "browser_ipc", "reason=disconnected", &error);
+    error
 }
 
 fn browser_timeout() -> QuarkError {
-    QuarkError::Transport("连接超时".into())
+    let error = QuarkError::Transport("连接超时".into());
+    crate::cloud::diagnostics::record_cloud_error("unknown", "browser_ipc", "reason=timeout", &error);
+    error
+}
+
+/// A hidden recovery window that is still waiting on the provider's login page
+/// reports that the user must sign in, not that the network timed out.
+fn silent_wait_error(
+    window: &tauri::WebviewWindow,
+    provider: CloudProvider,
+    error: std::sync::mpsc::RecvTimeoutError,
+) -> QuarkError {
+    if provider == CloudProvider::Baidu
+        && matches!(error, std::sync::mpsc::RecvTimeoutError::Timeout)
+        && window.url().is_ok_and(|url| baidu::is_login_page(&url))
+    {
+        crate::cloud::diagnostics::record_note(
+            provider.key(),
+            "silent_login_page",
+            None,
+            "login_required",
+            "profile_not_signed_in",
+        );
+        return QuarkError::WebAuthorizationRequired;
+    }
+    browser_receive_error(error)
 }
 
 fn browser_receive_error(error: std::sync::mpsc::RecvTimeoutError) -> QuarkError {
@@ -333,7 +360,7 @@ fn capture_persistent_authorization(
     let result = (|| {
         ready
             .recv_timeout(std::time::Duration::from_secs(15))
-            .map_err(browser_receive_error)?;
+            .map_err(|error| silent_wait_error(&window, provider, error))?;
         let temporary = MemoryCredentialStore::default();
         // Tianyi's browser candidate and signed App credentials are separate
         // transports for the same account. Seed only the isolated validation
@@ -651,6 +678,12 @@ pub(crate) fn browser_password_login(
                     return Err(QuarkError::Provider(message));
                 }
                 Err(error) => {
+                    crate::cloud::diagnostics::record_cloud_error(
+                        provider.key(),
+                        "auto_login_validate",
+                        &format!("validation_stage={}", validation_stage.replace(' ', "_")),
+                        &error,
+                    );
                     // Only fixed stage/error labels are exposed. Never show
                     // response bodies, account names, passwords or cookies.
                     let reason = match &error {

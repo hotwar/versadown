@@ -570,6 +570,7 @@ impl Serialize for CloudError {
             Self::Mega(failure) => failure.code(),
             Self::Gofile(failure) => failure.code(),
         };
+        super::diagnostics::record_ui_error(code, self);
         // Xunlei verification keeps its stable reason on the wire so the
         // frontend can localize it; Display stays human-readable.
         let message = match self {

@@ -3,6 +3,7 @@ pub mod auth_supervisor;
 pub mod baidu;
 mod browser_login;
 pub mod commands;
+pub(crate) mod diagnostics;
 mod common;
 mod credential_recovery;
 mod credentials;

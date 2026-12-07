@@ -418,6 +418,7 @@ pub fn run() -> i32 {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             }
             // Also available when an Agent host creates its desktop UI later.
+            cloud::diagnostics::init(&data_dir);
             app.manage(native_menu_labels::NativeMenuLabelStore::open(&data_dir));
             if let Err(error) = aria2::migrate_legacy_ed2k_discovery_state(&data_dir) {
                 eprintln!("Unable to migrate legacy eD2K discovery state: {error}");

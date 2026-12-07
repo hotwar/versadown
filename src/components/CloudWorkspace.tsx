@@ -72,6 +72,8 @@ export function CloudWorkspace({ client, activePage, onPageChange, onProvidersCh
   const recoveringAccounts = loadingCatalog || pendingProviders.length > 0;
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
   const [accountErrors, setAccountErrors] = useState<Partial<Record<CloudProvider, AccountRecoveryError>>>({});
+  const [logoutConfirmProvider, setLogoutConfirmProvider] = useState<CloudProvider | null>(null);
+  const [loggingOutProviders, setLoggingOutProviders] = useState<readonly CloudProvider[]>([]);
   const recoveryGeneration = useRef(0);
   const [visitedAccounts, setVisitedAccounts] = useState<ReadonlySet<string>>(() => new Set());
   const [providerCardOrder, setProviderCardOrder] = useState<readonly CloudProvider[]>(savedProviderCardOrder);
@@ -105,6 +107,26 @@ export function CloudWorkspace({ client, activePage, onPageChange, onProvidersCh
     setAccounts((current) => current.some((item) => item.provider === account.provider)
       ? current.map((item) => item.provider === account.provider ? account : item)
       : [...current, account]);
+  }
+
+  async function logoutFromRetryCard(provider: CloudProvider) {
+    const generation = recoveryGeneration.current;
+    setLogoutConfirmProvider(null);
+    setLoggingOutProviders(current => [...current, provider]);
+    try {
+      await client.logoutCloud(provider);
+      if (generation !== recoveryGeneration.current) return;
+      setAccountErrors(current => {
+        const next = { ...current };
+        delete next[provider];
+        return next;
+      });
+    } catch (error) {
+      if (generation !== recoveryGeneration.current) return;
+      setAccountErrors(current => ({ ...current, [provider]: { action: 'retry', message: errorMessage(error, t('cloud.authorization.restoreSessionFailed')) } }));
+    } finally {
+      setLoggingOutProviders(current => current.filter(item => item !== provider));
+    }
   }
 
   async function restoreProvider(provider: CloudProvider, generation = recoveryGeneration.current) {
@@ -268,7 +290,11 @@ export function CloudWorkspace({ client, activePage, onPageChange, onProvidersCh
           <header className="cloud-heading"><h2>{t('cloud.providerDrive', { name: providerName })}</h2></header>
           {pending ? <p role="status">{t('cloud.readingAccountStatus')}…</p> : <>
             <p className="cloud-operation-status error" role="alert">{failure?.message}</p>
-            <button type="button" className="secondary" onClick={() => void restoreProvider(provider)}>{t('common.retryAction')}</button>
+            <div className="cloud-session-actions">
+              <button type="button" className="secondary" disabled={loggingOutProviders.includes(provider)} onClick={() => void restoreProvider(provider)}>{t('common.retryAction')}</button>
+              <button type="button" className="secondary" disabled={loggingOutProviders.includes(provider)} onClick={() => setLogoutConfirmProvider(provider)}>{t('cloud.logout')}</button>
+            </div>
+            {logoutConfirmProvider === provider && <div className="cloud-confirm-backdrop"><section className="cloud-trash-confirm" role="alertdialog" aria-modal="true" aria-label={t('cloud.confirmAction', { action: t('cloud.logout') })}><h3>{t('cloud.confirmAction', { action: t('cloud.logout') })}</h3><p>{t('cloud.logoutWarning')}</p><button type="button" className="secondary" onClick={() => setLogoutConfirmProvider(null)}>{t('dialog.cancel')}</button><button type="button" className="danger-button" onClick={() => void logoutFromRetryCard(provider)}>{t('cloud.confirmAction', { action: t('cloud.logout') })}</button></section></div>}
           </>}
         </section>;
         const account = accounts.find((item) => item.provider === provider);
