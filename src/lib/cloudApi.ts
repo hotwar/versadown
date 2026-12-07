@@ -1,5 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { t } from '../i18n';
 import type { LocalUploadListing } from './localUpload';
 import type { XunleiAccountProfile, CloudAccountCapacity, CloudAuthorizationStateEvent, CloudCapacityInvalidated, CloudUploadAction, CloudUploadProgress } from './cloudTypes';
 import type { DuplicateDownloadState, QueueTask, TaskActionResult } from './types';
@@ -141,13 +142,13 @@ export const pickAndUploadDirectory = (provider: CloudProvider, parentId: string
 
 export async function pickCloudUploadFiles(): Promise<string[]> {
   const { open } = await import('@tauri-apps/plugin-dialog');
-  const selected = await open({ directory: false, multiple: true, title: '选择上传文件' });
+  const selected = await open({ directory: false, multiple: true, title: t('ui.cloud.pickUploadFiles') });
   if (Array.isArray(selected)) return selected;
   return selected ? [selected] : [];
 }
 
 export async function pickCloudUploadDirectory(): Promise<string | null> {
   const { open } = await import('@tauri-apps/plugin-dialog');
-  const selected = await open({ directory: true, multiple: false, title: '选择上传目录' });
+  const selected = await open({ directory: true, multiple: false, title: t('ui.cloud.pickUploadFolder') });
   return typeof selected === 'string' ? selected : null;
 }

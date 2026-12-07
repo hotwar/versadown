@@ -1,7 +1,5 @@
 import { FormEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { LocalUploadPicker } from './LocalUploadPicker';
-import type { LocalUploadListing } from '../lib/localUpload';
 import { CloudCapacityController, formatCloudCapacity, type CloudCapacityViewState } from '../lib/cloudCapacity';
 import type { XunleiAccountProfile, CloudUploadAction, CloudUploadProgress } from '../lib/cloudTypes';
 import type { CloudAuthorizationStateEvent, CloudCapacityInvalidated } from '../lib/cloudTypes';
@@ -13,6 +11,8 @@ import { failedShareItemIds, normalizeShareCancelOutcome } from '../lib/cloudSha
 import { cloudProviderLabel } from '../i18n/cloudProviderLabel';
 import { shareFailureMessage } from '../i18n/shareFailureMessage';
 import { MegaLoginForm } from './MegaLoginForm';
+import { Dialog, Icon, PageFeedback, StatusRegion, useDialogFocus } from '../ui';
+import type { ProviderCapabilities } from '../lib/cloudTypes';
 
 export type { CloudAccount, CloudAuthorization, CloudAuthorizationCapabilities, CloudCredentials, CloudDirectory, CloudDirectoryDownloadOutcome, CloudFile, CloudProvider } from '../lib/cloudTypes';
 
@@ -54,7 +54,6 @@ export interface CloudManagerClient {
   uploadCloudFiles?(provider: CloudProvider, parentId: string, paths: string[], onProgress?: (progress: CloudUploadProgress) => void, expectedAccountId?: string): Promise<CloudUploadOutcome>;
   uploadCloudDirectory?(provider: CloudProvider, parentId: string, path: string, onProgress?: (progress: CloudUploadProgress) => void): Promise<CloudUploadOutcome>;
   controlCloudUpload?(provider: CloudProvider, uploadId: string, action: CloudUploadAction): Promise<void>;
-  listLocalUploadEntries?(path?: string): Promise<LocalUploadListing>;
 }
 
 export interface CloudManagerProps {
@@ -68,6 +67,7 @@ export interface CloudManagerProps {
   restoreOnMount?: boolean;
   showSessionActions?: boolean;
   workspaceVisible?: boolean;
+  feedbackHost?: HTMLElement | null;
   privacyDownloadEnabled?: boolean;
   authorizationCardDrag?: {
     dragging: boolean;
@@ -89,7 +89,7 @@ interface UploadRetry {
   failedPaths(failures: CloudUploadOutcome['failures']): (() => Promise<void>) | undefined;
 }
 interface Breadcrumb { id: string; name: string }
-type CloudMenuAction = 'open' | 'restore' | 'download' | 'rename' | 'move' | 'copy' | 'share' | 'copyShareLink' | 'updateSharePassCode' | 'cancelShare' | 'delete' | 'create' | 'upload' | 'refresh';
+type CloudMenuAction = 'open' | 'restore' | 'download' | 'rename' | 'move' | 'copy' | 'share' | 'copyShareLink' | 'updateSharePassCode' | 'cancelShare' | 'delete' | 'create' | 'upload' | 'uploadDirectory' | 'refresh';
 type CloudContextMenuState = { kind: 'selection'; item: CloudFile; x: number; y: number } | { kind: 'background'; x: number; y: number };
 const initialAuthorizationStatus = t('cloud.authorization.notAuthorized');
 const expiredAuthorizationStatus = t('cloud.authorization.expired');
@@ -99,6 +99,24 @@ const expiredAuthorizationStatus = t('cloud.authorization.expired');
 // the response optimistically to the visible directory.
 const DIRECTORY_INDEX_CONFIRMATION_DELAYS_MS = [0, 250, 750, 1_500] as const;
 type CloudHeaderMenuAction = 'rename' | 'move' | 'copy' | 'share';
+function cloudActionAvailable(action: CloudMenuAction, capabilities: ProviderCapabilities, recycleBin: boolean, readOnly = false) {
+  if (readOnly && ['rename', 'move', 'share', 'delete', 'create', 'upload', 'uploadDirectory'].includes(action)) return false;
+  switch (action) {
+    case 'create': return capabilities.createDirectory;
+    case 'upload': return capabilities.upload;
+    case 'uploadDirectory': return capabilities.upload;
+    case 'rename': return capabilities.rename;
+    case 'move': return capabilities.move;
+    case 'copy': return capabilities.copy;
+    case 'share': return capabilities.shareCreate;
+    case 'cancelShare': return capabilities.shareCancel;
+    case 'updateSharePassCode': return !!capabilities.shareUpdatePassCode;
+    case 'delete': return recycleBin ? capabilities.delete : capabilities.trash;
+    case 'restore': return capabilities.restore;
+    case 'download': return capabilities.download;
+    default: return true;
+  }
+}
 const MY_SHARES_DIRECTORY_ID = '__versa_down_my_shares__';
 
 const authorizationWatchdogMs = 10_000;
@@ -349,6 +367,7 @@ function CloudActionIcon({ action }: { action: CloudActionIconType }) {
     delete: <><path d="M5 7h14M9 7V4h6v3M8 10v8M12 10v8M16 10v8M6.5 7l.8 14h9.4l.8-14" /></>,
     create: <><path d="M3.5 7.5h6l1.8 2h9.2v8.8a2.2 2.2 0 0 1-2.2 2.2H5.7a2.2 2.2 0 0 1-2.2-2.2z" /><path d="M12 12v6M9 15h6" /></>,
     upload: <><path d="M12 16V4m0 0-4 4m4-4 4 4" /><path d="M5 20h14" /></>,
+    uploadDirectory: <><path d="M3 7V5h7l2 2h9v13H3V7Z" /><path d="M12 17v-6m-3 3 3-3 3 3" /></>,
     refresh: <><path d="M19 8a7.5 7.5 0 1 0 1 7" /><path d="M19 3v5h-5" /></>,
     back: <path d="m14.5 5-7 7 7 7" />,
     clear: <><path d="m7 7 10 10" /><path d="m17 7-10 10" /></>,
@@ -359,11 +378,11 @@ function CloudActionIcon({ action }: { action: CloudActionIconType }) {
   return <svg aria-hidden="true" viewBox="0 0 24 24">{paths[action]}</svg>;
 }
 
-function CloudContextMenu({ state, selectedCount, recycleBin, readOnlyDirectory, virtualDirectory, myShares, canUpdateSharePassCode, onAction, onClose }: { state: CloudContextMenuState; selectedCount: number; recycleBin: boolean; readOnlyDirectory: boolean; virtualDirectory: boolean; myShares: boolean; canUpdateSharePassCode: boolean; onAction(action: CloudMenuAction): void; onClose(): void }) {
+function CloudContextMenu({ capabilities, state, selectedCount, recycleBin, readOnlyDirectory, virtualDirectory, myShares, canUpdateSharePassCode, onAction, onClose }: { capabilities: ProviderCapabilities; state: CloudContextMenuState; selectedCount: number; recycleBin: boolean; readOnlyDirectory: boolean; virtualDirectory: boolean; myShares: boolean; canUpdateSharePassCode: boolean; onAction(action: CloudMenuAction): void; onClose(): void }) {
   const { t } = useTranslation();
   const menuRef = useRef<HTMLDivElement>(null);
   const items: Array<{ action: CloudMenuAction; label: Parameters<typeof t>[0]; danger?: boolean; separated?: boolean }> = state.kind === 'background'
-    ? recycleBin || myShares || readOnlyDirectory ? [{ action: 'refresh', label: 'cloud.action.refresh' as const }] : [{ action: 'create', label: 'cloud.action.newFolder' as const }, { action: 'upload', label: 'cloud.action.upload' as const }, { action: 'refresh', label: 'cloud.action.refresh' as const, separated: true }]
+    ? recycleBin || myShares || readOnlyDirectory ? [{ action: 'refresh', label: 'cloud.action.refresh' as const }] : [{ action: 'create', label: 'cloud.action.newFolder' as const }, { action: 'upload', label: 'ui.cloud.uploadFiles' as const }, { action: 'uploadDirectory', label: 'ui.cloud.uploadFolder' as const }, { action: 'refresh', label: 'cloud.action.refresh' as const, separated: true }]
     : virtualDirectory
       ? [{ action: 'open', label: 'cloud.action.open' as const }]
       : myShares
@@ -414,11 +433,11 @@ function CloudContextMenu({ state, selectedCount, recycleBin, readOnlyDirectory,
   const title = state.kind === 'background' ? t('cloud.fileAreaMenu') : t('cloud.fileMenu', { name: state.item.name });
   return createPortal(<div ref={menuRef} className="cloud-context-menu" role="menu" aria-label={title} style={{ left, top }} onKeyDown={moveFocus}>
     {state.kind === 'selection' && selectedCount > 1 && <header><small>{t('cloud.itemsSelected', { count: selectedCount })}</small></header>}
-    {items.map((item) => <div key={item.action} className={item.separated ? 'menu-separated' : undefined}><button role="menuitem" className={item.danger ? 'danger' : undefined} onClick={() => onAction(item.action)}><CloudActionIcon action={item.action} /><span>{t(item.label)}</span></button></div>)}
+    {items.filter(item => cloudActionAvailable(item.action, capabilities, recycleBin, readOnlyDirectory)).map((item) => <div key={item.action} className={item.separated ? 'menu-separated' : undefined}><button role="menuitem" className={item.danger ? 'danger' : undefined} onClick={() => onAction(item.action)}><CloudActionIcon action={item.action} /><span>{t(item.label)}</span></button></div>)}
   </div>, document.body);
 }
 
-function CloudSelectionOverflowMenu({ anchor, singleSelection, recycleBin, disabled, onAction, onClose }: { anchor: { x: number; y: number }; singleSelection: boolean; recycleBin: boolean; disabled: boolean; onAction(action: CloudHeaderMenuAction): void; onClose(): void }) {
+function CloudSelectionOverflowMenu({ capabilities, readOnlyDirectory, anchor, singleSelection, recycleBin, disabled, onAction, onClose }: { capabilities: ProviderCapabilities; readOnlyDirectory: boolean; anchor: { x: number; y: number }; singleSelection: boolean; recycleBin: boolean; disabled: boolean; onAction(action: CloudHeaderMenuAction): void; onClose(): void }) {
   const { t } = useTranslation();
   const menuRef = useRef<HTMLDivElement>(null);
   const items: Array<{ action: CloudHeaderMenuAction; label: Parameters<typeof t>[0]; separated?: boolean }> = [
@@ -455,40 +474,12 @@ function CloudSelectionOverflowMenu({ anchor, singleSelection, recycleBin, disab
   }, [onClose]);
 
   return createPortal(<div ref={menuRef} className="cloud-context-menu cloud-selection-overflow-menu" role="menu" aria-label={t('cloud.moreFileActions')} style={{ left, top }}>
-    {items.map((item) => <div key={item.action} className={item.separated ? 'menu-separated' : undefined}><button role="menuitem" disabled={disabled} onClick={() => onAction(item.action)}><CloudActionIcon action={item.action} /><span>{t(item.label)}</span></button></div>)}
+    {items.filter(item => cloudActionAvailable(item.action, capabilities, recycleBin, readOnlyDirectory)).map((item) => <div key={item.action} className={item.separated ? 'menu-separated' : undefined}><button role="menuitem" disabled={disabled} onClick={() => onAction(item.action)}><CloudActionIcon action={item.action} /><span>{t(item.label)}</span></button></div>)}
   </div>, document.body);
 }
 
-function useModalFocusTrap(containerRef: React.RefObject<HTMLElement | null>, initialFocusRef: React.RefObject<HTMLElement | null>, onClose: () => void) {
-  const previousFocus = useRef<HTMLElement | null>(null);
-  const closeCallback = useRef(onClose);
-  closeCallback.current = onClose;
-
-  useEffect(() => {
-    previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    initialFocusRef.current?.focus();
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        closeCallback.current();
-        return;
-      }
-      if (event.key !== 'Tab') return;
-      const focusable = Array.from(containerRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])') ?? []);
-      if (!focusable.length) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (focusable.length === 1 || (!event.shiftKey && document.activeElement === last) || (event.shiftKey && document.activeElement === first) || !containerRef.current?.contains(document.activeElement)) {
-        event.preventDefault();
-        (event.shiftKey ? last : first).focus();
-      }
-    };
-    document.addEventListener('keydown', handleKey);
-    return () => {
-      document.removeEventListener('keydown', handleKey);
-      if (previousFocus.current?.isConnected) previousFocus.current.focus();
-    };
-  }, [containerRef, initialFocusRef]);
+function useModalFocusTrap(containerRef: React.RefObject<HTMLElement>, initialFocusRef: React.RefObject<HTMLElement>, onClose: () => void) {
+  useDialogFocus({ open: true, containerRef, initialFocusRef, onClose });
 }
 
 async function copyCloudShareLink(value: string) {
@@ -528,7 +519,7 @@ function sharePassCodeError(passCode: string, constraint?: SharePassCodeConstrai
   return hasValidLength && hasValidCharacters ? null : sharePassCodeHint(constraint);
 }
 
-function CloudShareDialog({ provider, items, share, busy, linkOnly, sharePassCodeConstraint, onCreate, onCopy, onClose, onUpdatePassCode }: { provider: CloudProvider; items: readonly CloudFile[]; share: CloudShare | null; busy: boolean; linkOnly: boolean; sharePassCodeConstraint?: SharePassCodeConstraint; onCreate(options: CloudShareOptions): void; onCopy(value: string): void; onClose(): void; onUpdatePassCode?(passCode: string): Promise<void> }) {
+function CloudShareDialog({ provider, items, share, busy, notice, linkOnly, sharePassCodeConstraint, onCreate, onCopy, onClose, onUpdatePassCode }: { provider: CloudProvider; items: readonly CloudFile[]; share: CloudShare | null; busy: boolean; notice?: OperationState; linkOnly: boolean; sharePassCodeConstraint?: SharePassCodeConstraint; onCreate(options: CloudShareOptions): void; onCopy(value: string): void; onClose(): void; onUpdatePassCode?(passCode: string): Promise<void> }) {
   const { t } = useTranslation();
   const dialogRef = useRef<HTMLElement>(null);
   const initialFocusRef = useRef<HTMLInputElement>(null);
@@ -575,7 +566,6 @@ function CloudShareDialog({ provider, items, share, busy, linkOnly, sharePassCod
           <label>{t('cloud.share.changePassCode')}<input aria-label={t('cloud.share.newPassCode')} aria-invalid={Boolean(updatedPassCodeError)} disabled={savingPassCode || busy} value={updatedPassCode} maxLength={sharePassCodeConstraint?.maxLength ?? 32} onChange={(event) => { setUpdatedPassCode(event.target.value); setUpdateNotice(null); }} /></label>
           <button type="submit" className="secondary" disabled={savingPassCode || busy || !updatedPassCode.trim() || Boolean(updatedPassCodeError) || updatedPassCode.trim() === share.passCode}>{savingPassCode ? t('common.saving') : t('cloud.share.savePassCode')}</button>
           {updatedPassCodeError && <p role="alert">{updatedPassCodeError}</p>}
-          {updateNotice && <p role={updateNotice.error ? 'alert' : 'status'}>{updateNotice.message}</p>}
         </form>}
         <button className="secondary" onClick={() => onCopy(cloudShareCopyUrl(share.url, share.passCode))}>{t('cloud.share.copyLink')}</button><button className="primary" disabled={savingPassCode} onClick={onClose}>{t('common.done')}</button>
       </> : <form onSubmit={submit}>
@@ -592,6 +582,7 @@ function CloudShareDialog({ provider, items, share, busy, linkOnly, sharePassCod
         </div>}
         <button type="button" className="secondary" disabled={busy} onClick={onClose}>{t('dialog.cancel')}</button><button className="primary" disabled={busy || Boolean(passCodeError)} type="submit">{busy ? t('cloud.share.creating') : t('cloud.share.create')}</button>
       </form>}
+      <StatusRegion scope="dialog" message={updateNotice?.message ?? notice?.message} kind={updateNotice ? updateNotice.error ? 'error' : 'success' : notice?.kind === 'cancelled' ? 'info' : notice?.kind}/>
     </section>
   </div>, document.body);
 }
@@ -675,9 +666,8 @@ function CloudDestinationPicker({ action, provider, descriptor, client, excluded
         {parent && <button className="cloud-icon-button" aria-label={t('cloud.destination.backTo', { name: parent.name })} disabled={state === 'loading'} onClick={() => void load(parent.id, breadcrumbs.slice(0, -1))}><CloudActionIcon action="back" /></button>}
         <nav role="navigation" aria-label={t('cloud.destination.folder')} >{breadcrumbs.map((crumb, index) => <span key={`${crumb.id}-${index}`}><button disabled={state === 'loading' || index === breadcrumbs.length - 1} onClick={() => void load(crumb.id, breadcrumbs.slice(0, index + 1))}>{crumb.name}</button>{index < breadcrumbs.length - 1 && <i>›</i>}</span>)}</nav>
       </div>
+      <StatusRegion scope="dialog" message={state === 'error' ? message : state === 'loading' ? t('cloud.loadingDirectory') : undefined} kind={state === 'error' ? 'error' : 'working'} action={state === 'error' ? { label: t('common.retryAction'), onClick: () => void load(current.id, breadcrumbs) } : undefined}/>
       <div className="cloud-destination-list">
-        {state === 'loading' && <div className="cloud-loading-state" role="status"><i /><span>{t('cloud.loadingDirectory')}</span></div>}
-        {state === 'error' && <div className="cloud-state cloud-error" role="alert"><span>{message}</span><button className="secondary" onClick={() => void load(current.id, breadcrumbs)}>{t('common.retryAction')}</button></div>}
         {state === 'ready' && (folders.length ? folders.map((folder) => <button key={folder.id} aria-label={t('cloud.openNamed', { name: folder.name })} onClick={() => void load(folder.id, [...breadcrumbs, { id: folder.id, name: folder.name }])}><span><CloudFileIcon kind="folder" /></span><b>{folder.name}</b><i>›</i></button>) : <p>{t('cloud.noSubfolders')}</p>)}
       </div>
       <footer><button className="secondary" onClick={onClose}>{t('dialog.cancel')}</button><button className="primary" disabled={state !== 'ready'} onClick={() => onChoose(current.id)}>{t('cloud.destination.chooseHere', { action: actionLabel })}</button></footer>
@@ -685,7 +675,7 @@ function CloudDestinationPicker({ action, provider, descriptor, client, excluded
   </div>, document.body);
 }
 
-export function CloudManager({ provider, descriptor, client = unavailableClient, initialAccount = null, recoveryAuthorization, onDownloadTask, authorizationOnly = false, restoreOnMount = true, showSessionActions = true, workspaceVisible = true, privacyDownloadEnabled = false, authorizationCardDrag, onAccountAuthorized, onAccountLoggedOut }: CloudManagerProps) {
+export function CloudManager({ provider, descriptor, client = unavailableClient, initialAccount = null, recoveryAuthorization, onDownloadTask, authorizationOnly = false, restoreOnMount = true, showSessionActions = true, workspaceVisible = true, feedbackHost, privacyDownloadEnabled = false, authorizationCardDrag, onAccountAuthorized, onAccountLoggedOut }: CloudManagerProps) {
   const { t } = useTranslation();
   const label = cloudProviderLabel(provider, t);
   const rootId = descriptor.rootDirectoryId;
@@ -700,6 +690,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
   const [breadcrumbs, setBreadcrumbs] = useState<readonly Breadcrumb[]>([{ id: rootId, name: t('cloud.root') }]);
   const [selectedIds, setSelectedIds] = useState<readonly string[]>([]);
   const [sort, setSort] = useState<CloudSort | null>(null);
+  const [fileView, setFileView] = useState<'list' | 'grid'>('list');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [savedUsername, setSavedUsername] = useState<string | null>(null);
@@ -720,12 +711,20 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
   const [editorValue, setEditorValue] = useState('');
   const [pendingTrash, setPendingTrash] = useState(false);
   const [pendingDownload, setPendingDownload] = useState<readonly CloudFile[] | null>(null);
-  const [uploadPickerOpen, setUploadPickerOpen] = useState(false);
+  const [uploadPickerPending, setUploadPickerPending] = useState(false);
+  const uploadPickerInFlight = useRef(false);
+  const uploadPickerGeneration = useRef(0);
   const [pendingLogout, setPendingLogout] = useState(false);
   const [providerInfoOpen, setProviderInfoOpen] = useState(false);
   const [operation, setOperation] = useState<OperationState>(null);
   const [operationRunning, setOperationRunning] = useState(false);
   const [uploadResult, setUploadResult] = useState<OperationState>(null);
+  useEffect(() => {
+    const success = operation?.kind === 'success' ? operation : uploadResult?.kind === 'success' ? uploadResult : null;
+    if (!success) return;
+    const timer = window.setTimeout(() => { setOperation(current => current === success ? null : current); setUploadResult(current => current === success ? null : current); }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [operation, uploadResult]);
   const [uploadControlBusy, setUploadControlBusy] = useState(false);
   const [uploadControlError, setUploadControlError] = useState<string | null>(null);
   const uploadControlInFlight = useRef(false);
@@ -749,7 +748,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
   const selectionMenuTrigger = useRef<HTMLButtonElement>(null);
   const fileListRef = useRef<HTMLDivElement>(null);
 
-  const sortedItems = sortedCloudFiles(directory?.items ?? [], sort);
+  const sortedItems = sortedCloudFiles((directory?.items ?? []).filter(item => item.id !== descriptor.recycleBinDirectoryId && item.id !== MY_SHARES_DIRECTORY_ID), sort);
   const selected = sortedItems.filter((item) => selectedIds.includes(item.id));
   const currentDirectoryId = directory?.id ?? breadcrumbs.at(-1)?.id ?? rootId;
   const recycleBinId = descriptor.recycleBinDirectoryId;
@@ -766,7 +765,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
   // Any other open-only virtual folder behaves like "my shares" for selection rules.
   const selectedVirtualMyShares = selected.some((item) => isVirtualMySharesItem(item) || isVirtualIncomingSharesItem(item));
   const selectableItems = sortedItems.filter((item) => !isVirtualDirectoryItem(item));
-  const operationBusy = operationRunning || operation?.kind === 'working';
+  const operationBusy = uploadPickerPending || operationRunning || operation?.kind === 'working';
   const passwordSession = activeAccount?.authMethod === 'password';
   const authorizedLabel = passwordSession ? t('cloud.loggedIn') : t('cloud.authorized');
   const logoutLabel = passwordSession ? t('cloud.logout') : t('cloud.revokeAuthorization');
@@ -844,13 +843,19 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
     setSelectionMenuAnchor(null);
     setDestinationAction(null);
     setProviderInfoOpen(false);
-    setUploadPickerOpen(false);
+    uploadPickerGeneration.current += 1;
+    setUploadPickerPending(false);
     setPendingDownload(null);
     setPendingTrash(false);
     setShareItems(null);
     setCreatedShare(null);
     setEditor(null);
   }, [workspaceVisible]);
+
+  useEffect(() => {
+    setUploadPickerPending(false);
+    return () => { uploadPickerGeneration.current += 1; };
+  }, [provider, activeAccount?.id]);
 
   const previousInitialAccount = useRef(initialAccount);
   useEffect(() => {
@@ -958,13 +963,10 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
         })) }
         : await client.listCloudDirectory(provider, parentId);
       if (requestId !== directoryRequestSequence.current) return null;
-      const recycleBinId = descriptor.recycleBinDirectoryId;
       const incomingSharesId = descriptor.incomingSharesDirectoryId;
       const rootItems = parentId === rootId
         ? [
           ...next.items,
-      ...(next.items.some((item) => item.id === recycleBinId) ? [] : [{ id: recycleBinId, parentId: rootId, name: t('cloud.recycleBin'), kind: 'folder' as const }]),
-      ...(next.items.some((item) => item.id === MY_SHARES_DIRECTORY_ID) ? [] : [{ id: MY_SHARES_DIRECTORY_ID, parentId: rootId, name: t('cloud.myShares'), kind: 'folder' as const }]),
       ...(!incomingSharesId || next.items.some((item) => item.id === incomingSharesId) ? [] : [{ id: incomingSharesId, parentId: rootId, name: t('cloud.incomingShares'), kind: 'folder' as const }]),
         ]
         : next.items;
@@ -972,7 +974,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
       const visibleDirectory = { ...next, items };
       setDirectory(visibleDirectory);
       setBreadcrumbs(nextBreadcrumbs);
-      setDirectoryState(items.length ? 'ready' : 'empty');
+      setDirectoryState(items.some(item => item.id !== descriptor.recycleBinDirectoryId && item.id !== MY_SHARES_DIRECTORY_ID) ? 'ready' : 'empty');
       return visibleDirectory;
     } catch (error) {
       if (requestId !== directoryRequestSequence.current) return null;
@@ -1430,7 +1432,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
   }
 
   function openEditor(next: Exclude<Editor, null>) {
-    if (isRecycleBin || isMyShares || selectedVirtualRecycleBin || selectedVirtualMyShares) return;
+    if (isRecycleBin || isMyShares || selectedVirtualRecycleBin || selectedVirtualMyShares || operationBusy || !cloudActionAvailable(next, descriptor.capabilities, false, isReadOnlyDirectory)) return;
     setContextMenu(null);
     setEditor(next);
     setEditorValue(next === 'rename' ? selected[0]?.name ?? '' : '');
@@ -1506,6 +1508,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
   }
 
   function downloadSelection() {
+    if (!descriptor.capabilities.download) return;
     if (!selected.length || selectedVirtualRecycleBin || selectedVirtualMyShares || isRecycleBin || isMyShares) return;
     if (privacyDownloadEnabled) {
       setPendingDownload(selected.slice());
@@ -1520,12 +1523,36 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
     if (items?.length) submitDownload(items, privateDownload);
   }
 
-  function uploadFiles() {
-    if (isRecycleBin || isMyShares || operationBusy) return;
-    setUploadPickerOpen(true);
+  async function uploadFiles(directory = false) {
+    if (isRecycleBin || isMyShares || operationBusy || uploadPickerInFlight.current || isReadOnlyDirectory || !descriptor.capabilities.upload || !activeAccount) return;
+    const generation = ++uploadPickerGeneration.current;
+    const parentId = currentDirectoryId, accountId = activeAccount.id;
+    uploadPickerInFlight.current = true;
+    setUploadPickerPending(true);
+    try {
+      let paths: string[];
+      if (directory) {
+        if (!client.pickCloudUploadDirectory) throw new Error(t('ui.cloud.uploadPickerUnavailable'));
+        const path = await client.pickCloudUploadDirectory();
+        paths = path ? [path] : [];
+      } else {
+        if (!client.pickCloudUploadFiles) throw new Error(t('ui.cloud.uploadPickerUnavailable'));
+        paths = await client.pickCloudUploadFiles();
+      }
+      if (generation !== uploadPickerGeneration.current) return;
+      setUploadPickerPending(false);
+      // The shared backend path handles both files and recursive folders, with
+      // the same progress, authorization retry and original-account binding.
+      if (paths.length) await uploadSelectedFiles(paths, parentId, accountId);
+    } catch (error) {
+      if (generation === uploadPickerGeneration.current) setOperation({ kind: 'error', message: errorMessage(error, t('ui.cloud.uploadPickerFailed')) });
+    } finally {
+      uploadPickerInFlight.current = false;
+      if (generation === uploadPickerGeneration.current) setUploadPickerPending(false);
+    }
   }
 
-  async function uploadSelectedFiles(paths: string[], parentId = currentDirectoryId, expectedAccountId?: string) {
+  async function uploadSelectedFiles(paths: string[], parentId = currentDirectoryId, expectedAccountId = activeAccount?.id, afterWebSessionUpgrade = false) {
     await runOperation('上传', async () => {
       setUploadResult(null);
       setUploadControlError(null);
@@ -1546,16 +1573,16 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
         latestUploadProgress.current = null;
       }
     }, true, {
-      afterWebSessionUpgrade: !!expectedAccountId,
+      afterWebSessionUpgrade,
       failedPaths(failures) {
         const indexed = failures.map(failure => failure.inputIndex)
           .filter((index): index is number => typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < paths.length);
         if (failures.some(failure => failure.code === 'baidu_upload_web_session_required')) {
-          if (!activeAccount || expectedAccountId || indexed.length !== failures.length || new Set(indexed).size !== indexed.length) return undefined;
-          return () => uploadSelectedFiles(indexed.map(index => paths[index]), parentId, activeAccount.id);
+          if (!activeAccount || afterWebSessionUpgrade || indexed.length !== failures.length || new Set(indexed).size !== indexed.length) return undefined;
+          return () => uploadSelectedFiles(indexed.map(index => paths[index]), parentId, expectedAccountId, true);
         }
         const retryPaths = indexed.length === failures.length ? indexed.map(index => paths[index]) : paths;
-        return () => uploadSelectedFiles(retryPaths, parentId);
+        return () => uploadSelectedFiles(retryPaths, parentId, expectedAccountId, afterWebSessionUpgrade);
       },
     });
   }
@@ -1565,7 +1592,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
   }
 
   function openShare(items = selected) {
-    if (!items.length || isRecycleBin || isMyShares || selectedVirtualRecycleBin || selectedVirtualMyShares) return;
+    if (!items.length || isRecycleBin || isMyShares || selectedVirtualRecycleBin || selectedVirtualMyShares || isReadOnlyDirectory || !descriptor.capabilities.shareCreate) return;
     setCreatedShare(null);
     setShareItems(items.slice());
   }
@@ -1616,6 +1643,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
   }
 
   function runContextAction(action: CloudMenuAction) {
+    if (!cloudActionAvailable(action, descriptor.capabilities, isRecycleBin, isReadOnlyDirectory)) return;
     const menu = contextMenu;
     setContextMenu(null);
     if (menu?.kind === 'selection' && (isVirtualRecycleBinItem(menu.item) || isVirtualMySharesItem(menu.item)) && action !== 'open') return;
@@ -1634,7 +1662,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
     }
     if (action === 'delete') setPendingTrash(true);
     if (action === 'create' && !isRecycleBin) openEditor('create');
-    if (action === 'upload') uploadFiles();
+    if (action === 'upload' || action === 'uploadDirectory') void uploadFiles(action === 'uploadDirectory');
     if (action === 'refresh') refreshDirectory();
   }
 
@@ -1645,6 +1673,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
   }
 
   function runSelectionOverflowAction(action: CloudHeaderMenuAction) {
+    if (!cloudActionAvailable(action, descriptor.capabilities, isRecycleBin, isReadOnlyDirectory)) return;
     setSelectionMenuAnchor(null);
     selectionMenuTrigger.current?.focus();
     if (selectedVirtualRecycleBin || selectedVirtualMyShares) return;
@@ -1676,7 +1705,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
       openEditor('rename');
       return;
     }
-    if (event.key === 'Delete' && selected.length && !selectedVirtualRecycleBin && !selectedVirtualMyShares && !isMyShares) {
+    if (cloudActionAvailable('delete', descriptor.capabilities, isRecycleBin, isReadOnlyDirectory) && event.key === 'Delete' && selected.length && !selectedVirtualRecycleBin && !selectedVirtualMyShares && !isMyShares) {
       event.preventDefault();
       setPendingTrash(true);
     }
@@ -1708,7 +1737,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
         {effectiveAuthorizationCapabilities.web && <button type="button" className="secondary" disabled={passwordLoginBusy} onClick={() => void beginWebAuthorization()}>{t('cloud.webAuthorization')}</button>}
         {webAuthorization && <button type="button" className="secondary" onClick={() => void completeWebAuthorization()}>{t('cloud.authorizationCompleted')}</button>}
       </form>}
-      {showAuthorizationFeedback && <p className={`cloud-authorization-feedback${showAuthorizationError ? ' error' : ''}`} role="status">{expired && <b>{t('cloud.credentialsExpired')}</b>}<span>{displayedAuthorizationStatus}</span></p>}</>}
+      {<StatusRegion scope="dialog" message={showAuthorizationFeedback ? displayedAuthorizationStatus : undefined} kind={showAuthorizationError || (showAuthorizationFeedback && !webAuthorization && !passwordLoginBusy) ? 'error' : 'working'}/> }</>}
     </section>;
   }
 
@@ -1725,7 +1754,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
   }
 
   function logoutConfirmation() {
-    return pendingLogout && <div className="cloud-confirm-backdrop"><section className="cloud-trash-confirm" role="alertdialog" aria-modal="true" aria-label={t('cloud.confirmAction', { action: logoutLabel })}><h3>{t('cloud.confirmAction', { action: logoutLabel })}</h3><p>{t('cloud.logoutWarning')}</p><button className="secondary" onClick={() => setPendingLogout(false)}>{t('dialog.cancel')}</button><button className="danger-button" onClick={() => { setPendingLogout(false); void runOperation(logoutLabel, async () => {
+    return <Dialog open={pendingLogout} role="alertdialog" className="vd-cloud-confirm" title={t('cloud.confirmAction', { action: logoutLabel })} onClose={() => setPendingLogout(false)}><p>{t('cloud.logoutWarning')}</p><button className="secondary" onClick={() => setPendingLogout(false)}>{t('dialog.cancel')}</button><button className="danger-button" onClick={() => { setPendingLogout(false); void runOperation(logoutLabel, async () => {
       await client.logoutCloud(provider);
       directoryRequestSequence.current += 1;
       authorizationGeneration.current += 1;
@@ -1744,7 +1773,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
       setDirectoryState('idle');
       setAuthorizationStatus(initialAuthorizationStatus);
       onAccountLoggedOut?.(provider);
-    }, false); }}>{t('cloud.confirmAction', { action: logoutLabel })}</button></section></div>;
+    }, false); }}>{t('cloud.confirmAction', { action: logoutLabel })}</button></Dialog>;
   }
 
   function accountManagementView() {
@@ -1786,38 +1815,41 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
     }
   }
 
-  function operationStatus() {
+  function operationStatus(inDialog = false) {
+    const isDialog = authorizationOnly || inDialog;
+    if (!workspaceVisible) return null;
     const notice = operation ?? uploadResult;
-    if (!notice) return null;
+    const directoryError = directoryState === 'error' || directoryState === 'expired';
+    const preparingUpload = notice?.message === t('cloud.operation.working', { name: t('cloud.action.upload') });
+    const message = (editor || shareItems) && !inDialog ? undefined : uploadControlError ?? (directoryError ? displayedAuthorizationStatus : notice?.message ? preparingUpload ? t('cloud.upload.preparing') : notice.message : directoryState === 'loading' ? t('cloud.loadingFiles') : undefined);
+    const kind = uploadControlError || directoryError || notice?.kind === 'error' ? 'error' : notice?.kind === 'cancelled' ? 'info' : notice?.kind ?? 'working';
+    const props = {
+      message, kind,
+      details: uploadResult && uploadResult.message !== message ? [message, uploadResult.message].filter(Boolean).join('\n') : undefined,
+      action: directoryState === 'error' && !pendingAuthorizationName ? { label: t('common.retryAction'), onClick: refreshDirectory, disabled: operationBusy } : undefined,
+      onDismiss: message && kind !== 'working' && !directoryError && !pendingAuthorizationName ? () => { setOperation(null); setUploadResult(null); setUploadControlError(null); } : undefined,
+      children: kind === 'error' ? authorizationContinuationButton() : undefined,
+    } as const;
+    if (!isDialog && feedbackHost !== undefined) return <PageFeedback host={feedbackHost} {...props}/>;
+    return <div className="vd-cloud-feedback-line"><StatusRegion scope={isDialog ? 'dialog' : 'page'} {...props}/></div>;
+  }
+
+  function uploadActivity() {
     const progress = operation?.uploadProgress;
-    // `runOperation('上传', …)` posts this localized text until the first progress event.
-    const uploadWorkingMessage = t('cloud.operation.working', { name: t('cloud.action.upload') });
+    if (!progress) return null;
     const phaseLabels = { preparing: t('cloud.upload.preparing'), uploading: t('cloud.upload.uploading'), finalizing: t('cloud.upload.finalizing'), paused: t('cloud.upload.paused'), cancelling: t('cloud.upload.cancelling'), cancelled: t('cloud.upload.cancelled'), completed: t('cloud.upload.completed'), failed: t('cloud.upload.failed') };
-    const controllable = progress && !['completed', 'failed', 'cancelled'].includes(progress.phase) && client.controlCloudUpload && progress.uploadId;
-    return <div className={`cloud-operation-status ${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>
-      <div className="cloud-upload-status-content">
-        {!progress && <span>{notice.message === uploadWorkingMessage ? t('cloud.upload.preparing') : notice.message}</span>}
-        {uploadResult && uploadResult.message !== notice.message && <p>{uploadResult.message}</p>}
-        {progress && <>
-          <div>{phaseLabels[progress.phase]}{progress.currentFiles.length > 0 && `：${progress.currentFiles.join('、')}`}</div>
-          <div className="cloud-upload-stats"><span>{progress.progress.toFixed(1).replace(/\.0$/, '')}% · {readableSize(progress.uploadedBytes)} / {readableSize(progress.totalBytes)} · {readableSize(Math.round(progress.speedBytesPerSecond))}/s</span><span>{t('cloud.upload.stats', { completed: progress.completedFiles, total: progress.totalFiles, failed: progress.failedItems })}</span></div>
-          <div className="cloud-upload-track-row">
-            <div className="progress-track" role="progressbar" aria-label={t('cloud.upload.totalProgress')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.progress}><i style={{ width: `${progress.progress}%` }} /></div>
-            {controllable && <>
-              <button type="button" className="cloud-upload-control-button" aria-label={progress.phase === 'paused' ? t('cloud.upload.resume') : t('cloud.upload.pause')} title={progress.phase === 'paused' ? t('cloud.upload.resume') : t('cloud.upload.pause')} disabled={uploadControlBusy || progress.phase === 'cancelling'} onClick={() => void controlUpload(progress.phase === 'paused' ? 'resume' : 'pause')}><CloudActionIcon action={progress.phase === 'paused' ? 'resume' : 'pause'} /></button>
-              <button type="button" className="cloud-upload-control-button" aria-label={progress.phase === 'cancelling' ? t('cloud.upload.cancelling') : t('cloud.upload.cancel')} title={progress.phase === 'cancelling' ? t('cloud.upload.cancelling') : t('cloud.upload.cancel')} disabled={uploadControlBusy || progress.phase === 'cancelling'} onClick={() => void controlUpload('cancel')}><CloudActionIcon action="cancel" /></button>
-            </>}
-          </div>
-          {uploadControlError && <p className="cloud-error" role="alert">{uploadControlError}</p>}
-        </>}
-      </div>
-      {notice.kind === 'error' && authorizationContinuationButton()}
-    </div>;
+    const controllable = !['completed', 'failed', 'cancelled'].includes(progress.phase) && client.controlCloudUpload && progress.uploadId;
+    return <details className="vd-cloud-upload-activity" open><summary>{t('ui.cloud.uploads')}</summary><div className="cloud-upload-status-content">
+      <div>{phaseLabels[progress.phase]}{progress.currentFiles.length > 0 && `：${progress.currentFiles.join('、')}`}</div>
+      <div className="cloud-upload-stats"><span>{progress.progress.toFixed(1).replace(/\.0$/, '')}% · {readableSize(progress.uploadedBytes)} / {readableSize(progress.totalBytes)} · {readableSize(Math.round(progress.speedBytesPerSecond))}/s</span><span>{t('cloud.upload.stats', { completed: progress.completedFiles, total: progress.totalFiles, failed: progress.failedItems })}</span></div>
+      <div className="cloud-upload-track-row"><div className="progress-track" role="progressbar" aria-label={t('cloud.upload.totalProgress')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.progress}><i style={{ width: `${progress.progress}%` }}/></div>
+      {controllable && <><button type="button" className="cloud-upload-control-button" aria-label={progress.phase === 'paused' ? t('cloud.upload.resume') : t('cloud.upload.pause')} data-tooltip={progress.phase === 'paused' ? t('cloud.upload.resume') : t('cloud.upload.pause')} disabled={uploadControlBusy || progress.phase === 'cancelling'} onClick={() => void controlUpload(progress.phase === 'paused' ? 'resume' : 'pause')}><CloudActionIcon action={progress.phase === 'paused' ? 'resume' : 'pause'}/></button><button type="button" className="cloud-upload-control-button" aria-label={progress.phase === 'cancelling' ? t('cloud.upload.cancelling') : t('cloud.upload.cancel')} data-tooltip={progress.phase === 'cancelling' ? t('cloud.upload.cancelling') : t('cloud.upload.cancel')} disabled={uploadControlBusy || progress.phase === 'cancelling'} onClick={() => void controlUpload('cancel')}><CloudActionIcon action="cancel"/></button></>}
+      </div></div></details>;
   }
 
   if (authorizationOnly && activeAccount) return accountManagementView();
   if (authorizationOnly || !activeAccount) return authorizationView();
-  if (directoryState === 'expired' && !showSessionActions) return <section className="cloud-manager" aria-label={t('cloud.fileManager', { name: label })}><header className="cloud-heading"><h2>{t('cloud.providerDrive', { name: label })}</h2></header>{operationStatus()}<div className="cloud-state cloud-error" role="alert"><span>{t('cloud.credentialsExpired')}.</span>{authorizationContinuationButton()}</div></section>;
+  if (directoryState === 'expired' && !showSessionActions) return <section className="cloud-manager" aria-label={t('cloud.fileManager', { name: label })}>{operationStatus()}{feedbackHost === undefined && <p className="cloud-state cloud-error">{t('cloud.credentialsExpired')}</p>}</section>;
   if (directoryState === 'expired') return authorizationView(true);
 
   const parent = breadcrumbs.at(-2);
@@ -1831,28 +1863,52 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
       {showSessionActions && sessionActions()}
     </div>}
 
+    <div className="vd-cloud-drive-tabs" role="group" aria-label={t('ui.cloud.sections')}>
+      <button type="button" aria-pressed={!isRecycleBin && !isMyShares} disabled={operationBusy} onClick={() => navigateToDirectory(rootId, [{ id: rootId, name: t('cloud.root') }])}>{t('ui.cloud.allFiles')}</button>
+      {descriptor.capabilities.shareList && <button type="button" aria-pressed={isMyShares} disabled={operationBusy} onClick={() => !isMyShares && navigateToDirectory(MY_SHARES_DIRECTORY_ID, [{ id: rootId, name: t('cloud.root') }, { id: MY_SHARES_DIRECTORY_ID, name: t('cloud.myShares') }])}>{t('cloud.myShares')}</button>}
+      {recycleBinId && (descriptor.capabilities.restore || descriptor.capabilities.delete) && <button type="button" aria-pressed={isRecycleBin} disabled={operationBusy} onClick={() => !isRecycleBin && navigateToDirectory(recycleBinId, [{ id: rootId, name: t('cloud.root') }, { id: recycleBinId, name: t('cloud.recycleBin') }])}>{t('cloud.recycleBin')}</button>}
+    </div>
+    {operationStatus()}
     <div className="cloud-filebar">
       <button className="cloud-icon-button cloud-refresh-button" aria-label={t('cloud.action.refresh')} title={t('cloud.action.refresh')} disabled={operationBusy} onClick={refreshDirectory}><CloudActionIcon action="refresh" /></button>
       <div className="cloud-pathbar">
         <div className="cloud-breadcrumbs" role="navigation" aria-label={t('cloud.currentDirectory', { name: breadcrumbs.at(-1)?.name ?? '' })}>{breadcrumbs.map((crumb, index) => <span key={`${crumb.id}-${index}`}><button title={crumb.name} aria-current={index === breadcrumbs.length - 1 ? 'page' : undefined} disabled={index === breadcrumbs.length - 1 || operationBusy} onClick={() => navigateToDirectory(crumb.id, breadcrumbs.slice(0, index + 1))}>{crumb.name}</button>{index < breadcrumbs.length - 1 && <i aria-hidden="true">›</i>}</span>)}</div>
       </div>
       <div className="cloud-toolbar cloud-toolbar--single-line" aria-label={t('cloud.fileActions')}>
-        {!isRecycleBin && !isMyShares && !isReadOnlyDirectory && <button aria-label={t('cloud.action.upload')} disabled={operationBusy} onClick={uploadFiles}><CloudActionIcon action="upload" />{t('cloud.action.upload')}</button>}
-        {!isRecycleBin && !isMyShares && !isReadOnlyDirectory && <button aria-label={t('cloud.action.newFolder')} disabled={operationBusy} onClick={() => openEditor('create')}><CloudActionIcon action="create" />{t('cloud.action.newFolder')}</button>}
+        <div className="vd-cloud-view-toggle" role="group" aria-label={t('ui.cloud.views')}><button type="button" aria-pressed={fileView === 'list'} aria-label={t('ui.cloud.listView')} data-tooltip={t('ui.cloud.listView')} onClick={() => setFileView('list')}><Icon name="list" size={15}/></button><button type="button" aria-pressed={fileView === 'grid'} aria-label={t('ui.cloud.gridView')} data-tooltip={t('ui.cloud.gridView')} onClick={() => setFileView('grid')}><Icon name="grid" size={15}/></button></div>
+        {descriptor.capabilities.upload && !isRecycleBin && !isMyShares && !isReadOnlyDirectory && <>
+          <button className="vd-primary" disabled={operationBusy} onClick={() => void uploadFiles()}><CloudActionIcon action="upload" />{t('ui.cloud.uploadFiles')}</button>
+          <button disabled={operationBusy} onClick={() => void uploadFiles(true)}><CloudActionIcon action="uploadDirectory" />{t('ui.cloud.uploadFolder')}</button>
+        </>}
+        {descriptor.capabilities.createDirectory && !isRecycleBin && !isMyShares && !isReadOnlyDirectory && <button className="vd-secondary" aria-label={t('cloud.action.newFolder')} disabled={operationBusy} onClick={() => openEditor('create')}><CloudActionIcon action="create" />{t('cloud.action.newFolder')}</button>}
         {isMyShares && descriptor.capabilities.shareUpdatePassCode && selected.length === 1 && <button disabled={operationBusy} onClick={() => openSharePassCodeEditor()}><CloudActionIcon action="updateSharePassCode" />{t('cloud.share.changePassCode')}</button>}
       </div>
     </div>
 
-    {editor && <form className="cloud-operation-editor" onSubmit={submitEditor} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); setEditor(null); } }}><label>{editor === 'create' ? t('cloud.folderName') : t('cloud.newName')}<input aria-label={editor === 'create' ? t('cloud.folderName') : t('cloud.newName')} value={editorValue} onChange={(event) => setEditorValue(event.target.value)} autoFocus /></label><button className="primary" type="submit" disabled={operationBusy}>{editor === 'create' ? t('cloud.confirmCreateFolder') : t('cloud.confirmRename')}</button><button type="button" className="secondary" disabled={operationBusy} onClick={() => setEditor(null)}>{t('dialog.cancel')}</button></form>}
-    {pendingTrash && <div className="cloud-confirm-backdrop"><section className="cloud-trash-confirm" role="alertdialog" aria-modal="true" aria-label={isRecycleBin ? t('cloud.confirmPermanentlyDelete') : t('cloud.confirmMoveToRecycleBin')}><h3>{isRecycleBin ? t('cloud.confirmPermanentlyDelete') : t('cloud.confirmMoveToRecycleBin')}</h3><p>{isRecycleBin ? t('cloud.permanentDeleteWarning', { count: selected.length }) : t('cloud.moveToRecycleBinWarning', { count: selected.length })}</p><button className="secondary" onClick={() => setPendingTrash(false)}>{t('dialog.cancel')}</button><button className="danger-button" onClick={() => { setPendingTrash(false); void runOperation(isRecycleBin ? t('cloud.action.permanentDelete') : t('download.action.delete'), () => isRecycleBin ? client.deleteCloudFiles(provider, selectedIds.slice()) : client.trashCloudFiles(provider, selectedIds.slice())); }}>{isRecycleBin ? t('cloud.action.permanentDelete') : t('cloud.moveToRecycleBin')}</button></section></div>}
-    {pendingDownload && <div className="cloud-confirm-backdrop"><section className="cloud-trash-confirm" role="alertdialog" aria-modal="true" aria-label={t('download.confirmContent')}><h3>{t('download.confirmContent')}</h3><p>{t('cloud.downloadSelectionPrompt', { count: pendingDownload.length })}</p><button className="secondary" onClick={() => setPendingDownload(null)}>{t('dialog.cancel')}</button><button className="primary" onClick={() => confirmPendingDownload(false)}>{t('download.downloadNow')}</button><button className="secondary" onClick={() => confirmPendingDownload(true)}>{t('download.privateDownload')}</button></section></div>}
+    {editor && <Dialog open title={editor === 'create' ? t('cloud.action.newFolder') : t('cloud.action.rename')} onClose={() => setEditor(null)} className="vd-cloud-editor"><form className="cloud-operation-editor" onSubmit={submitEditor} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); setEditor(null); } }}><label>{editor === 'create' ? t('cloud.folderName') : t('cloud.newName')}<input aria-label={editor === 'create' ? t('cloud.folderName') : t('cloud.newName')} value={editorValue} onChange={(event) => setEditorValue(event.target.value)} autoFocus /></label><button className="primary" type="submit" disabled={operationBusy}>{editor === 'create' ? t('cloud.confirmCreateFolder') : t('cloud.confirmRename')}</button><button type="button" className="secondary" disabled={operationBusy} onClick={() => setEditor(null)}>{t('dialog.cancel')}</button></form>{operationStatus(true)}</Dialog>}
+    {pendingTrash && <Dialog open role="alertdialog" className="vd-cloud-confirm" title={isRecycleBin ? t('cloud.confirmPermanentlyDelete') : t('cloud.confirmMoveToRecycleBin')} onClose={() => setPendingTrash(false)}><p>{isRecycleBin ? t('cloud.permanentDeleteWarning', { count: selected.length }) : t('cloud.moveToRecycleBinWarning', { count: selected.length })}</p><button className="secondary" onClick={() => setPendingTrash(false)}>{t('dialog.cancel')}</button><button className="danger-button" onClick={() => { setPendingTrash(false); void runOperation(isRecycleBin ? t('cloud.action.permanentDelete') : t('download.action.delete'), () => isRecycleBin ? client.deleteCloudFiles(provider, selectedIds.slice()) : client.trashCloudFiles(provider, selectedIds.slice())); }}>{isRecycleBin ? t('cloud.action.permanentDelete') : t('cloud.moveToRecycleBin')}</button></Dialog>}
+    {pendingDownload && <Dialog open role="alertdialog" className="vd-cloud-confirm" title={t('download.confirmContent')} onClose={() => setPendingDownload(null)}><p>{t('cloud.downloadSelectionPrompt', { count: pendingDownload.length })}</p><button className="secondary" onClick={() => setPendingDownload(null)}>{t('dialog.cancel')}</button><button className="primary" onClick={() => confirmPendingDownload(false)}>{t('download.downloadNow')}</button><button className="secondary" onClick={() => confirmPendingDownload(true)}>{t('download.privateDownload')}</button></Dialog>}
     {showSessionActions && logoutConfirmation()}
-    {operationStatus()}
     {!showSessionActions && reauthorizationRequired && effectiveAuthorizationCapabilities?.web && <button className="secondary" disabled={operationBusy} onClick={() => void beginWebAuthorization()}>{t('cloud.reauthorizeWeb')}</button>}
-    {directoryState === 'loading' && <div className="cloud-loading-state" role="status"><i /><span>{t('cloud.loadingFiles')}</span></div>}
-    {directoryState === 'error' && <div className="cloud-state cloud-error" role="alert"><b>{t('cloud.loadingFailed')}</b><span>{displayedAuthorizationStatus}</span>{authorizationContinuationButton()}<button className="secondary" onClick={refreshDirectory}>{t('common.retryAction')}</button></div>}
+
+    <div className="vd-cloud-selection" role={selected.length ? "toolbar" : undefined} aria-label={t('cloud.selectedFileActions', { count: selected.length })}>
+      <label><input ref={selectAllCheckbox} type="checkbox" aria-label={t('cloud.selectCurrentDirectory')} checked={allSelected} disabled={!selectableItems.length} onChange={event => setSelectedIds(event.target.checked ? selectableItems.map(item => item.id) : [])}/>{t('ui.cloud.selectAll')}</label>
+      {selected.length > 0 && <><span>{t('cloud.itemsSelected', { count: selected.length })}</span><div className="cloud-selection-actions">
+        {isRecycleBin ? <>
+          {descriptor.capabilities.restore && <button disabled={operationBusy} onClick={() => void runOperation(t('cloud.action.restore'), () => client.restoreCloudFiles(provider, selectedIds.slice()))}>{t('cloud.action.restore')}</button>}
+          {descriptor.capabilities.delete && <button className="danger" disabled={operationBusy} onClick={() => setPendingTrash(true)}>{t('cloud.action.permanentDelete')}</button>}
+        </> : isMyShares ? <>
+          <button disabled={operationBusy || !selected[0]?.shareUrl} onClick={() => selected[0]?.shareUrl && copyShareLink(selected[0].shareUrl, selected[0].sharePassCode)}>{t('cloud.action.copyLink')}</button>
+          {descriptor.capabilities.shareCancel && <button className="danger" disabled={operationBusy} onClick={() => cancelCloudShares(selected.map(item => item.shareId).filter((id): id is string => Boolean(id)))}>{t('cloud.action.cancelShare')}</button>}
+        </> : <>
+          {descriptor.capabilities.download && <button disabled={operationBusy} onClick={downloadSelection}>{t('download.action.download')}</button>}
+          {descriptor.capabilities.trash && !isReadOnlyDirectory && <button className="danger" disabled={operationBusy} onClick={() => setPendingTrash(true)}>{t('download.action.delete')}</button>}
+          {(['rename', 'move', 'copy', 'share'] as const).some(action => cloudActionAvailable(action, descriptor.capabilities, false, isReadOnlyDirectory)) && <button ref={selectionMenuTrigger} className="cloud-selection-more" aria-label={t('cloud.moreFileActions')} aria-haspopup="menu" aria-expanded={Boolean(selectionMenuAnchor)} disabled={operationBusy} onClick={openSelectionOverflowMenu}><Icon name="more" size={16}/></button>}
+        </>}
+      </div><button type="button" className="vd-icon-button" aria-label={t('cloud.clearSelection')} data-tooltip={t('cloud.clearSelection')} onClick={() => setSelectedIds([])}><Icon name="close" size={14}/></button></>}
+    </div>
     {(directoryState === 'ready' || directoryState === 'empty') && <div
-      className="cloud-list"
+      className={`cloud-list cloud-list--${fileView}`}
       ref={fileListRef}
       role="tree"
       aria-label={t('cloud.driveFiles', { name: label })}
@@ -1860,14 +1916,15 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
       onKeyDown={handleFileListKeyDown}
       onContextMenu={(event) => { if (!(event.target as HTMLElement).closest('[data-cloud-file-row]')) { event.preventDefault(); setSelectedIds([]); setContextMenu({ kind: 'background', x: event.clientX, y: event.clientY }); } }}
     >
-      <div className="cloud-row cloud-columns"><span className="cloud-check-cell"><input ref={selectAllCheckbox} type="checkbox" aria-label={t('cloud.selectCurrentDirectory')} checked={allSelected} onChange={(event) => setSelectedIds(event.target.checked ? selectableItems.map((item) => item.id) : [])} /></span><span className="cloud-name-column">{selected.length > 0 ? <span className="cloud-header-selection" role="toolbar" aria-label={t('cloud.selectedFileActions', { count: selected.length })}><b>{t('cloud.itemsSelected', { count: selected.length })}</b>{selectedVirtualRecycleBin || selectedVirtualMyShares ? <span className="cloud-selection-hint">{t('cloud.specialFolderOpenOnly')}</span> : isRecycleBin ? <span className="cloud-selection-actions"><button disabled={operationBusy} onClick={() => void runOperation(t('cloud.action.restore'), () => client.restoreCloudFiles(provider, selectedIds.slice()))}><CloudActionIcon action="restore" />{t('cloud.action.restore')}</button><button className="danger" disabled={operationBusy} onClick={() => setPendingTrash(true)}><CloudActionIcon action="delete" />{t('cloud.action.permanentDelete')}</button></span> : isMyShares ? <span className="cloud-selection-actions"><button disabled={operationBusy || !selected[0]?.shareUrl} onClick={() => selected[0]?.shareUrl && copyShareLink(selected[0].shareUrl, selected[0].sharePassCode)}><CloudActionIcon action="copyShareLink" />{t('cloud.action.copyLink')}</button><button className="danger" disabled={operationBusy} onClick={() => cancelCloudShares(selected.map((item) => item.shareId).filter((id): id is string => Boolean(id)))}><CloudActionIcon action="cancelShare" />{t('cloud.action.cancelShare')}</button></span> : <span className="cloud-selection-actions"><button disabled={operationBusy} onClick={downloadSelection}><CloudActionIcon action="download" />{t('download.action.download')}</button><button className="danger" disabled={operationBusy} onClick={() => setPendingTrash(true)}><CloudActionIcon action="delete" />{t('download.action.delete')}</button><button ref={selectionMenuTrigger} className="cloud-selection-more" aria-label={t('cloud.moreFileActions')} aria-haspopup="menu" aria-expanded={Boolean(selectionMenuAnchor)} disabled={operationBusy} onClick={openSelectionOverflowMenu}>•••</button></span>}<button className="cloud-clear-selection" aria-label={t('cloud.clearSelection')} title={t('cloud.clearSelection')} onClick={() => setSelectedIds([])}><CloudActionIcon action="clear" /></button></span> : <button className="cloud-sort-button" type="button" aria-label={t('cloud.sortByName')} aria-description={sortDescription('name')} aria-pressed={sort?.column === 'name'} onClick={() => changeSort('name')}>{t('download.sort.name')}<span aria-hidden="true">{sort?.column === 'name' ? sort.direction === 'ascending' ? '↑' : '↓' : '↕'}</span></button>}</span><span><button className="cloud-sort-button" type="button" aria-label={t('cloud.sortBySize')} aria-description={sortDescription('size')} aria-pressed={sort?.column === 'size'} onClick={() => changeSort('size')}>{t('download.sort.size')}<span aria-hidden="true">{sort?.column === 'size' ? sort.direction === 'ascending' ? '↑' : '↓' : '↕'}</span></button></span><span><button className="cloud-sort-button" type="button" aria-label={t('cloud.sortByModifiedAt')} aria-description={sortDescription('modifiedAt')} aria-pressed={sort?.column === 'modifiedAt'} onClick={() => changeSort('modifiedAt')}>{t('download.sort.time')}<span aria-hidden="true">{sort?.column === 'modifiedAt' ? sort.direction === 'ascending' ? '↑' : '↓' : '↕'}</span></button></span></div>
+      <div className="cloud-row cloud-columns"><span/><span className="cloud-name-column"><button className="cloud-sort-button" type="button" aria-label={t('cloud.sortByName')} aria-description={sortDescription('name')} aria-pressed={sort?.column === 'name'} onClick={() => changeSort('name')}>{t('download.sort.name')}<span aria-hidden="true">{sort?.column === 'name' ? sort.direction === 'ascending' ? '↑' : '↓' : '↕'}</span></button></span><span><button className="cloud-sort-button" type="button" aria-label={t('cloud.sortBySize')} aria-description={sortDescription('size')} aria-pressed={sort?.column === 'size'} onClick={() => changeSort('size')}>{t('download.sort.size')}<span aria-hidden="true">{sort?.column === 'size' ? sort.direction === 'ascending' ? '↑' : '↓' : '↕'}</span></button></span><span><button className="cloud-sort-button" type="button" aria-label={t('cloud.sortByModifiedAt')} aria-description={sortDescription('modifiedAt')} aria-pressed={sort?.column === 'modifiedAt'} onClick={() => changeSort('modifiedAt')}>{t('ui.cloud.modifiedAt')}<span aria-hidden="true">{sort?.column === 'modifiedAt' ? sort.direction === 'ascending' ? '↑' : '↓' : '↕'}</span></button></span><span className="vd-cloud-row-actions">{t('ui.cloud.actions')}</span></div>
       {canNavigateToParent && <div className="cloud-row cloud-file-row cloud-parent-directory-row" role="treeitem" aria-label={t('cloud.parentDirectory')} tabIndex={0} onClick={navigateToParent} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); navigateToParent(); } }} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}>
         <span className="cloud-check-cell"><input type="checkbox" aria-label={t('cloud.selectNamed', { name: t('cloud.parentDirectory') })} disabled /></span>
         <span className="cloud-file-name"><i className="folder"><CloudFileIcon kind="folder" /></i><b title={t('cloud.parentDirectory')}>{t('cloud.parentDirectory')}</b></span>
-        <span>—</span><span>—</span>
+        <span>—</span><span>—</span><span/>
       </div>}
       {directoryState === 'empty' ? <div className="cloud-empty"><CloudFileIcon kind="folder" /><b>{isRecycleBin ? t('cloud.empty.recycleBin.title') : isMyShares ? t('cloud.empty.myShares.title') : t('cloud.empty.directory.title')}</b><span>{isRecycleBin ? t('cloud.empty.recycleBin.body') : isMyShares ? t('cloud.empty.myShares.body') : t('cloud.empty.directory.body')}</span></div> : sortedItems.map((item, index) => {
         const isSelected = selectedIds.includes(item.id);
+        const modifiedAt = formatCloudModifiedAt(item.modifiedAt);
         const isVirtualDirectory = isVirtualDirectoryItem(item);
         const iconKind: CloudFileIconKind = isVirtualRecycleBinItem(item) ? 'recycle-bin' : isVirtualMySharesItem(item) ? 'my-shares' : item.kind;
         return <div
@@ -1884,14 +1941,15 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
           <span className="cloud-check-cell"><input type="checkbox" aria-label={t('cloud.selectNamed', { name: item.name })} disabled={isVirtualDirectory} checked={isSelected} onClick={(event) => event.stopPropagation()} onChange={() => toggleSelection(item)} /></span>
           <span className="cloud-file-name"><i className={iconKind}><CloudFileIcon kind={iconKind} /></i><b title={item.name}>{item.name}</b></span>
           <span>{item.kind === 'folder' ? '—' : readableSize(item.size)}</span>
-          <span>{formatCloudModifiedAt(item.modifiedAt)}</span>
+          <span className="cloud-file-modified" data-tooltip={modifiedAt} aria-label={modifiedAt}>{modifiedAt.slice(0, 10)}</span>
+          <span className="vd-cloud-row-actions"><button type="button" className="vd-icon-button" disabled={operationBusy} aria-label={t('ui.cloud.moreForFile', { name: item.name })} data-tooltip={t('cloud.moreFileActions')} onClick={event => { event.stopPropagation(); setSelectedIds(isVirtualDirectory ? [] : [item.id]); const rect = event.currentTarget.getBoundingClientRect(); setContextMenu({ kind: 'selection', item, x: rect.right, y: rect.bottom }); }}><Icon name="more" size={16}/></button></span>
         </div>;
       })}
     </div>}
-    {uploadPickerOpen && <LocalUploadPicker listEntries={client.listLocalUploadEntries ?? unavailableLocalUploadListing} onCancel={() => setUploadPickerOpen(false)} onConfirm={paths => { setUploadPickerOpen(false); void uploadSelectedFiles(paths); }} />}
-    {contextMenu && <CloudContextMenu state={contextMenu} selectedCount={selected.length} recycleBin={isRecycleBin} readOnlyDirectory={isReadOnlyDirectory} virtualDirectory={contextMenu.kind === 'selection' && isVirtualDirectoryItem(contextMenu.item)} myShares={isMyShares} canUpdateSharePassCode={Boolean(descriptor.capabilities.shareUpdatePassCode)} onClose={() => setContextMenu(null)} onAction={runContextAction} />}
-    {selectionMenuAnchor && <CloudSelectionOverflowMenu anchor={selectionMenuAnchor} singleSelection={selected.length === 1} recycleBin={isRecycleBin} disabled={Boolean(operationBusy)} onClose={() => setSelectionMenuAnchor(null)} onAction={runSelectionOverflowAction} />}
-    {shareItems && <CloudShareDialog provider={provider} items={shareItems} share={createdShare} busy={operationBusy} linkOnly={descriptor.capabilities.shareConfigurable === false} sharePassCodeConstraint={descriptor.sharePassCodeConstraint} onUpdatePassCode={descriptor.capabilities.shareUpdatePassCode ? updateSharePassCode : undefined} onCreate={submitCloudShare} onCopy={copyShareLink} onClose={() => { setShareItems(null); setCreatedShare(null); }} />}
+    {uploadActivity()}
+    {contextMenu && <CloudContextMenu capabilities={descriptor.capabilities} state={contextMenu} selectedCount={selected.length} recycleBin={isRecycleBin} readOnlyDirectory={isReadOnlyDirectory} virtualDirectory={contextMenu.kind === 'selection' && isVirtualDirectoryItem(contextMenu.item)} myShares={isMyShares} canUpdateSharePassCode={Boolean(descriptor.capabilities.shareUpdatePassCode)} onClose={() => setContextMenu(null)} onAction={runContextAction} />}
+    {selectionMenuAnchor && <CloudSelectionOverflowMenu capabilities={descriptor.capabilities} readOnlyDirectory={isReadOnlyDirectory} anchor={selectionMenuAnchor} singleSelection={selected.length === 1} recycleBin={isRecycleBin} disabled={Boolean(operationBusy)} onClose={() => setSelectionMenuAnchor(null)} onAction={runSelectionOverflowAction} />}
+    {shareItems && <CloudShareDialog provider={provider} items={shareItems} share={createdShare} busy={operationBusy} notice={operation} linkOnly={descriptor.capabilities.shareConfigurable === false} sharePassCodeConstraint={descriptor.sharePassCodeConstraint} onUpdatePassCode={descriptor.capabilities.shareUpdatePassCode ? updateSharePassCode : undefined} onCreate={submitCloudShare} onCopy={copyShareLink} onClose={() => { setShareItems(null); setCreatedShare(null); }} />}
     {destinationAction && <CloudDestinationPicker action={destinationAction} descriptor={descriptor} provider={provider} client={client} excludedIds={selectedIds} onOfficialWebAuthorizationRequired={(error) => { const action = destinationAction; setDestinationAction(null); queueAuthorizationContinuation(`选择${action === 'copy' ? '复制' : '移动'}目标`, async () => { setDestinationAction(action); }, errorMessage(error, `读取${action === 'copy' ? '复制' : '移动'}目标目录需要网页验证。`)); }} onClose={() => setDestinationAction(null)} onChoose={(targetParentId) => { const action = destinationAction; const sourceIds = selectedIds.slice(); setDestinationAction(null); if (action === 'move') void runOperation('移动', () => client.moveCloudFiles(provider, sourceIds, targetParentId), true, undefined, (directory) => sourceIds.every((id) => !directory.items.some((item) => item.id === id))); else void runOperation('复制', () => client.copyCloudFiles(provider, sourceIds, targetParentId)); }} />}
   </section>;
 }
@@ -1900,8 +1958,4 @@ function isCloudUploadOutcome(value: unknown): value is CloudUploadOutcome {
   return typeof value === 'object' && value !== null
     && Array.isArray((value as CloudUploadOutcome).uploaded)
     && Array.isArray((value as CloudUploadOutcome).failures);
-}
-
-function unavailableLocalUploadListing(): Promise<LocalUploadListing> {
-  return Promise.reject(new Error('本地文件选择器不可用，请使用最新版本。'));
 }

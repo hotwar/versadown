@@ -35,6 +35,9 @@ it('shows saved local grants and persists selected removals', async () => {
   const expected = { ...initial, allowedDirectories: ['C:/Two'], uploadDirectories: [] };
   const save = vi.fn().mockResolvedValue({ ...defaultSettings, agentAccess: expected });
   render(<AgentAccessSettings initial={initial} onSave={save} />);
+  const grants = within(screen.getByRole('region', { name: '已有授权' }));
+  expect(grants.getByRole('heading', { name: '已有授权' })).toBeVisible();
+  expect(grants.getByText('C:/Two')).toBeVisible();
   expect(screen.getByText('C:/One')).toBeVisible();
   expect(screen.getByText('C:/Upload')).toBeVisible();
   await user.click(screen.getByRole('button', { name: '撤销第 1 项下载目录授权' }));
@@ -65,4 +68,30 @@ it('reports a failed save without claiming access changed', async () => {
   await user.click(screen.getByRole('button', { name: '保存调用与授权' }));
   expect(screen.getByRole('status')).toHaveTextContent('无法应用本机访问设置');
   expect(screen.getByRole('button', { name: '保存调用与授权' })).toBeEnabled();
+});
+
+
+it('preserves pending authorization edits through an unrelated settings refresh and publishes to the shared channel', async () => {
+  const user = userEvent.setup(), onNotice = vi.fn();
+  const saved = { ...empty, enabled: true };
+  const onSave = vi.fn().mockResolvedValue({ ...defaultSettings, agentAccess: saved });
+  const { rerender } = render(<AgentAccessSettings initial={empty} onSave={onSave} onNotice={onNotice} />);
+  await user.click(screen.getByRole('checkbox', { name: '允许本机 Agent 调用' }));
+  rerender(<AgentAccessSettings initial={{ ...empty }} onSave={onSave} onNotice={onNotice} />);
+  expect(screen.getByRole('checkbox', { name: '允许本机 Agent 调用' })).toBeChecked();
+  await user.click(screen.getByRole('button', { name: '保存调用与授权' }));
+  expect(onNotice).toHaveBeenCalledWith({ kind: 'success', message: '调用与授权已保存。' });
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+});
+
+
+it('merges new native grants while preserving local revocations', async () => {
+  const user = userEvent.setup();
+  const initial = { ...empty, enabled: true, allowedDirectories: ['/old', '/keep'] };
+  const { rerender } = render(<AgentAccessSettings initial={initial} />);
+  await user.click(screen.getByRole('button', { name: '撤销第 1 项下载目录授权' }));
+  rerender(<AgentAccessSettings initial={{ ...initial, allowedDirectories: ['/old', '/new-native'] }} />);
+  expect(screen.queryByText('/old')).not.toBeInTheDocument();
+  expect(screen.queryByText('/keep')).not.toBeInTheDocument();
+  expect(screen.getByText('/new-native')).toBeVisible();
 });

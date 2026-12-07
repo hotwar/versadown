@@ -55,45 +55,26 @@ describe('theme state', () => {
 
   it('restores a saved color theme and applies its light appearance', async () => {
     installSystemTheme(true);
-    localStorage.setItem('theme-mode', 'warm-gold');
+    localStorage.setItem('theme-mode', 'orange');
 
     const theme = await loadTheme();
 
-    expect(theme.loadThemeMode()).toBe('warm-gold');
-    expect(theme.getThemeMode()).toBe('warm-gold');
+    expect(theme.loadThemeMode()).toBe('orange');
+    expect(theme.getThemeMode()).toBe('orange');
     expect(theme.getResolvedTheme()).toBe('light');
-    expect(document.documentElement.dataset.themeMode).toBe('warm-gold');
-    expect(document.documentElement.dataset.theme).toBe('warm-gold');
+    expect(document.documentElement.dataset.themeMode).toBe('orange');
+    expect(document.documentElement.dataset.theme).toBe('orange');
   });
 
-  it('offers five light themes and two dark themes', async () => {
+  it('offers the nine prototype palettes with five light and four dark themes', async () => {
     installSystemTheme(false);
 
     const theme = await loadTheme();
 
     expect(theme.themeOptions.map(({ id, appearance }) => [id, appearance])).toEqual([
-      ['clear-blue', 'light'],
-      ['mint', 'light'],
-      ['warm-gold', 'light'],
-      ['lavender', 'light'],
-      ['coral', 'light'],
-      ['deep-ocean', 'dark'],
-      ['night-violet', 'dark']
+      ['porcelain', 'light'], ['silver', 'light'], ['mint', 'light'], ['orange', 'light'], ['red', 'light'],
+      ['emerald', 'dark'], ['graphite', 'dark'], ['forest', 'dark'], ['black', 'dark']
     ]);
-  });
-
-  it.each([
-    ['light', 'mint', 'light'],
-    ['dark', 'deep-ocean', 'dark']
-  ] as const)('migrates the legacy %s mode to %s', async (storedMode, expectedTheme, expectedAppearance) => {
-    installSystemTheme(false);
-    localStorage.setItem('theme-mode', storedMode);
-
-    const theme = await loadTheme();
-
-    expect(theme.getThemeMode()).toBe(expectedTheme);
-    expect(theme.getResolvedTheme()).toBe(expectedAppearance);
-    expect(document.documentElement.dataset.theme).toBe(expectedTheme);
   });
 
   it('falls back to auto for an invalid saved value', async () => {
@@ -105,7 +86,7 @@ describe('theme state', () => {
     expect(theme.loadThemeMode()).toBe('auto');
     expect(theme.getThemeMode()).toBe('auto');
     expect(document.documentElement.dataset.themeMode).toBe('auto');
-    expect(document.documentElement.dataset.theme).toBe('deep-ocean');
+    expect(document.documentElement.dataset.theme).toBe('graphite');
   });
 
   it('persists explicit changes and exposes a React-compatible subscription', async () => {
@@ -114,17 +95,17 @@ describe('theme state', () => {
     const onChange = vi.fn();
     const unsubscribe = theme.subscribeTheme(onChange);
 
-    theme.setThemeMode('night-violet');
+    theme.setThemeMode('forest');
 
-    expect(theme.getThemeMode()).toBe('night-violet');
+    expect(theme.getThemeMode()).toBe('forest');
     expect(theme.getResolvedTheme()).toBe('dark');
-    expect(localStorage.getItem('theme-mode')).toBe('night-violet');
-    expect(document.documentElement.dataset.themeMode).toBe('night-violet');
-    expect(document.documentElement.dataset.theme).toBe('night-violet');
+    expect(localStorage.getItem('theme-mode')).toBe('forest');
+    expect(document.documentElement.dataset.themeMode).toBe('forest');
+    expect(document.documentElement.dataset.theme).toBe('forest');
     expect(onChange).toHaveBeenCalledTimes(1);
 
     unsubscribe();
-    theme.setThemeMode('clear-blue');
+    theme.setThemeMode('silver');
     expect(onChange).toHaveBeenCalledTimes(1);
   });
 
@@ -136,15 +117,15 @@ describe('theme state', () => {
 
     systemTheme.setDark(true);
 
-    expect(document.documentElement.dataset.theme).toBe('deep-ocean');
+    expect(document.documentElement.dataset.theme).toBe('graphite');
     expect(onChange).toHaveBeenCalledTimes(1);
 
-    theme.setThemeMode('coral');
+    theme.setThemeMode('red');
     onChange.mockClear();
     systemTheme.setDark(false);
     systemTheme.setDark(true);
 
-    expect(document.documentElement.dataset.theme).toBe('coral');
+    expect(document.documentElement.dataset.theme).toBe('red');
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -154,12 +135,12 @@ describe('theme state', () => {
     const onChange = vi.fn();
     theme.subscribeTheme(onChange);
 
-    localStorage.setItem('theme-mode', 'lavender');
-    window.dispatchEvent(new StorageEvent('storage', { key: 'theme-mode', newValue: 'lavender' }));
+    localStorage.setItem('theme-mode', 'porcelain');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'theme-mode', newValue: 'porcelain' }));
 
-    expect(theme.getThemeMode()).toBe('lavender');
-    expect(document.documentElement.dataset.themeMode).toBe('lavender');
-    expect(document.documentElement.dataset.theme).toBe('lavender');
+    expect(theme.getThemeMode()).toBe('porcelain');
+    expect(document.documentElement.dataset.themeMode).toBe('porcelain');
+    expect(document.documentElement.dataset.theme).toBe('porcelain');
     expect(onChange).toHaveBeenCalledTimes(1);
   });
 });

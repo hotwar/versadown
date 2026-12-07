@@ -1,3 +1,6 @@
+#[path = "support/rpc_port.rs"]
+mod rpc_port;
+
 use versadown_lib::aria2::{Aria2Api, Aria2LaunchConfig, Aria2Process};
 use versadown_lib::cloud::range_gateway::RangeGateway;
 #[cfg(windows)]
@@ -125,7 +128,7 @@ async fn bundled_engine_downloads_slow_continuous_ranges_without_false_stalls() 
     let store = Arc::new(TaskStore::open_in_memory().unwrap());
     let task = store.create(NewTask::direct(&upstream)).unwrap();
     let registration = gateway.register(task.id, upstream, vec![], versadown_lib::ProxyRoute::System).unwrap();
-    let reserved = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let reserved = rpc_port::reserve_rpc_port();
     let mut aria2 = versadown_lib::Aria2Settings::default();
     aria2.rpc_port = reserved.local_addr().unwrap().port();
     aria2.rpc_token = format!("slow-range-{}", aria2.rpc_port);
@@ -658,7 +661,7 @@ async fn bundled_engine_completes_large_baidu_file_through_bounded_gateway() {
     let task = store.create(NewTask::direct(&upstream)).unwrap();
     let registration = gateway.register(task.id, upstream, vec![], versadown_lib::ProxyRoute::System).unwrap();
 
-    let reserved = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let reserved = rpc_port::reserve_rpc_port();
     let mut aria2 = versadown_lib::Aria2Settings::default();
     aria2.rpc_port = reserved.local_addr().unwrap().port();
     aria2.rpc_token = format!("baidu-range-gateway-{}", aria2.rpc_port);
@@ -778,7 +781,7 @@ async fn exercise_paused_gateway_resume(rebind_existing_token: bool) {
     let mut original = gateway
         .register(task.id, upstream.clone(), vec![], versadown_lib::ProxyRoute::System)
         .unwrap();
-    let reserved = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let reserved = rpc_port::reserve_rpc_port();
     let mut aria2 = versadown_lib::Aria2Settings::default();
     aria2.rpc_port = reserved.local_addr().unwrap().port();
     aria2.rpc_token = format!("baidu-rotate-gateway-{}", aria2.rpc_port);
@@ -952,7 +955,7 @@ async fn bundled_engine_restores_a_native_checkpoint_through_fresh_gateway_with_
     let mut original = gateway
         .register(task.id, upstream.clone(), vec![], versadown_lib::ProxyRoute::System)
         .unwrap();
-    let reserved = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let reserved = rpc_port::reserve_rpc_port();
     let mut aria2 = versadown_lib::Aria2Settings::default();
     aria2.rpc_port = reserved.local_addr().unwrap().port();
     aria2.rpc_token = format!("baidu-checkpoint-gateway-{}", aria2.rpc_port);
@@ -1125,7 +1128,7 @@ async fn failed_old_gateway_gid_refreshes_without_losing_the_partial_file() {
     let mut original = gateway
         .register(task.id, upstream.clone(), vec![], versadown_lib::ProxyRoute::System)
         .unwrap();
-    let reserved = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let reserved = rpc_port::reserve_rpc_port();
     let mut aria2 = versadown_lib::Aria2Settings::default();
     aria2.rpc_port = reserved.local_addr().unwrap().port();
     aria2.rpc_token = format!("baidu-terminal-refresh-{}", aria2.rpc_port);
@@ -1496,7 +1499,7 @@ async fn live_baidu_file_completes_through_bundled_engine_and_gateway() {
             versadown_lib::ProxyRoute::System,
         )
         .unwrap();
-    let reserved = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let reserved = rpc_port::reserve_rpc_port();
     let mut aria2 = versadown_lib::Aria2Settings::default();
     aria2.rpc_port = reserved.local_addr().unwrap().port();
     aria2.rpc_token = format!("baidu-live-gateway-{}", aria2.rpc_port);

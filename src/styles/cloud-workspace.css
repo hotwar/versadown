@@ -1,0 +1,135 @@
+/* The drive keeps its connector state; this layer defines the V009 workspace. */
+.cloud-workspace { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; padding: 0; background: transparent; }
+.cloud-management-panel { display: flex; flex-direction: column; min-height: 0; flex: 1; padding: 0; gap: 0; }
+.cloud-management-panel > .vd-status-region { margin: 0; }
+.vd-cloud-account-title { display: flex; align-items: baseline; min-height: 42px; padding: 11px 0 7px; }
+.vd-cloud-account-title h2 { margin: 0; font-size: 13px; font-weight: 620; }
+.vd-cloud-account-table { min-height: 0; overflow: auto; }
+.cloud-provider-auths { display: block; padding: 0; margin: 0; }
+.vd-cloud-account-row { display: grid; grid-template-columns: 32px minmax(92px, 1fr) minmax(92px, 1.35fr) minmax(78px, .8fr) 134px; align-items: center; gap: 7px; min-height: 42px; padding: 0 7px 0 0; border: 0; border-bottom: 1px solid var(--vd-list-line); border-radius: 0; background: transparent; box-shadow: none; font-size: 12px; }
+.vd-cloud-account-row > [role="cell"] { min-width: 0; overflow-wrap: anywhere; }
+.vd-cloud-account-columns { position: sticky; top: 0; z-index: 1; min-height: 34px; background: var(--vd-main-surface); color: var(--vd-muted); font-size: 11px; }
+.vd-cloud-provider-name { display: flex; align-items: center; gap: 6px; }
+.vd-cloud-provider-name .vd-icon { color: var(--vd-muted); }
+.vd-cloud-account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vd-cloud-account-state { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vd-cloud-account-state[data-state="success"] { color: var(--vd-sage); }
+.vd-cloud-account-state[data-state="warning"] { color: var(--vd-warning); }
+.vd-cloud-account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 0; }
+.vd-cloud-account-actions > button { white-space: nowrap; }
+.vd-cloud-account-actions > .vd-icon-button { width: 30px; height: 30px; }
+.vd-cloud-reorder { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 6px; color: var(--vd-muted); cursor: grab; touch-action: none; font-size: 19px; user-select: none; }
+.vd-cloud-reorder:hover { background: var(--vd-active); }
+.vd-cloud-reorder:focus-visible { outline: 2px solid var(--vd-accent); }
+.vd-cloud-account-row.cloud-provider-dragging { opacity: .4; }
+.vd-cloud-account-row.cloud-provider-drop-target { box-shadow: inset 0 -2px 0 var(--vd-accent); }
+.cloud-provider-drag-preview { background: var(--vd-paper); border: 1px solid var(--vd-line); box-shadow: 0 5px 16px rgb(24 33 45 / .16); }
+.cloud-file-workspace:not([hidden]) { display: flex; min-height: 0; height: 100%; flex: 1; }
+.cloud-file-workspace[hidden] { display: none; }
+.cloud-file-manager { display: flex; flex: 1; flex-direction: column; gap: 0; width: 100%; min-width: 0; min-height: 0; margin: 0; padding: 0 0 16px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.vd-cloud-drive-tabs { display: flex; flex: none; align-items: stretch; gap: 18px; height: 38px; border-bottom: 1px solid var(--vd-line); }
+.vd-cloud-drive-tabs > button { padding: 8px 0; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--vd-muted); font-size: 12px; }
+.vd-cloud-drive-tabs > button[aria-pressed="true"] { border-bottom-color: var(--vd-accent); color: var(--vd-accent); font-weight: 550; }
+.vd-cloud-feedback-line { display: flex; flex: none; align-items: center; gap: 8px; height: 36px; min-height: 36px; min-width: 0; }
+.vd-cloud-feedback-line > .vd-status-region { flex: 1; margin: 0; min-width: 0; }
+.vd-cloud-feedback-line .cloud-authorization-continuation { flex: none; min-height: 28px; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.cloud-filebar { display: flex; flex: none; align-items: center; gap: 7px; min-height: 49px; margin: 0; padding: 7px 0; border: 0; border-bottom: 1px solid var(--vd-line); background: transparent; }
+.cloud-pathbar { min-width: 0; flex: 1; }
+.cloud-breadcrumbs { display: flex; align-items: center; min-width: 0; gap: 6px; overflow: hidden; padding: 0; font-size: 12px; }
+.cloud-breadcrumbs > span { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cloud-breadcrumbs button { padding: 3px 0; max-width: 160px; overflow: hidden; border: 0; background: transparent; color: var(--vd-accent); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.cloud-breadcrumbs button:disabled { color: var(--vd-muted); opacity: 1; }
+.cloud-toolbar { display: flex; flex: none; align-items: center; gap: 7px; padding: 0; }
+.cloud-toolbar > button { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 9px; border: 1px solid var(--vd-glass-edge); border-radius: 8px; background: var(--vd-glass-fill); color: var(--vd-text); box-shadow: var(--vd-glass-shadow); font-size: 12px; }
+.cloud-toolbar > .vd-primary { background: var(--vd-primary-fill); color: var(--vd-primary-text); }
+.cloud-toolbar > button:disabled { opacity: .45; }
+.cloud-toolbar > button > svg { width: 15px; height: 15px; }
+.cloud-refresh-button { display: grid; place-items: center; width: 30px; height: 30px; min-height: 30px; padding: 0; border: 0; background: transparent; color: var(--vd-muted); }
+.cloud-refresh-button > svg { width: 16px; height: 16px; }
+.vd-cloud-view-toggle { display: flex; overflow: hidden; border: 1px solid var(--vd-line); border-radius: 8px; }
+.vd-cloud-view-toggle > button { display: grid; place-items: center; width: 29px; height: 30px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--vd-muted); }
+.vd-cloud-view-toggle > button + button { border-inline-start: 1px solid var(--vd-line); }
+.vd-cloud-view-toggle > button[aria-pressed="true"] { background: var(--vd-active); color: var(--vd-accent); }
+.vd-cloud-selection { display: flex; align-items: center; flex: none; gap: 10px; min-height: 42px; color: var(--vd-muted); font-size: 12px; }
+.vd-cloud-selection > label { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.vd-cloud-selection input, .cloud-file-manager .cloud-check-cell input { width: 15px; height: 15px; margin: 0; accent-color: var(--vd-accent); }
+.vd-cloud-selection .cloud-selection-actions { display: flex; align-items: center; gap: 8px; }
+.vd-cloud-selection .cloud-selection-actions button { display: inline-flex; align-items: center; min-height: 29px; padding: 0 8px; border: 1px solid var(--vd-glass-edge); border-radius: 8px; background: var(--vd-glass-fill); color: var(--vd-text); font-size: 12px; }
+.vd-cloud-selection .cloud-selection-actions button.danger { color: var(--vd-danger); }
+.cloud-file-manager .cloud-list { position: relative; flex: 1; min-height: 0; max-height: none; overflow: auto; padding: 0; border: 0; border-radius: 0; outline-offset: -2px; background: transparent; scrollbar-gutter: stable; }
+.cloud-file-manager .cloud-row { display: grid; grid-template-columns: 17px minmax(0, 1fr) 66px 94px 96px; gap: 6px; align-items: center; min-width: 550px; min-height: 45px; padding: 0 6px; border: 0; border-bottom: 1px solid var(--vd-list-line); border-radius: 0; background: transparent; font-size: 12px; }
+.cloud-file-manager .cloud-columns { position: sticky; top: 0; z-index: 1; min-height: 32px; height: 32px; background: var(--vd-main-surface); color: var(--vd-muted); font-size: 11px; }
+.cloud-file-manager .cloud-file-row:hover { background: var(--vd-list-hover); }
+.cloud-file-manager .cloud-file-row.selected { background: var(--vd-active); box-shadow: none; }
+.cloud-file-manager .cloud-file-row > span:nth-child(3), .cloud-file-manager .cloud-file-row > span:nth-child(4) { color: var(--vd-muted); white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 11px; }
+.cloud-file-manager .cloud-file-name { display: flex; align-items: center; min-width: 0; gap: 8px; }
+.cloud-file-manager .cloud-file-name > i { display: grid; place-items: center; flex: none; width: 24px; height: 26px; margin: 0; border: 0; border-radius: 4px; background: var(--vd-side); color: var(--vd-muted); }
+.cloud-file-manager .cloud-file-name > i.folder { background: var(--vd-active); color: var(--vd-accent); }
+.cloud-file-manager .cloud-file-name > i > svg { width: 17px; height: 17px; }
+.cloud-file-manager .cloud-file-name > b { min-width: 0; font-size: 12px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cloud-file-manager .cloud-sort-button { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: transparent; color: var(--vd-muted); font-size: 11px; font-weight: 400; }
+.cloud-file-manager .cloud-sort-button > span { opacity: .65; }
+.vd-cloud-row-actions { display: flex; align-items: center; justify-content: flex-start; white-space: nowrap; }
+.vd-cloud-row-actions .vd-icon-button { width: 27px; height: 27px; }
+.cloud-file-manager .cloud-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; min-height: 180px; padding: 28px 8px; color: var(--vd-muted); font-size: 12px; }
+.cloud-file-manager .cloud-empty > svg { width: 28px; height: 28px; }
+.cloud-file-manager .cloud-empty b { font-weight: 500; }
+.cloud-file-manager .cloud-list--grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); align-content: start; gap: 10px; padding: 8px 0; }
+.cloud-file-manager .cloud-list--grid > .cloud-columns { display: none; }
+.cloud-file-manager .cloud-list--grid > .cloud-file-row { position: relative; display: flex; flex-direction: column; align-items: stretch; min-width: 0; min-height: 140px; padding: 8px; gap: 6px; border: 1px solid transparent; border-radius: 8px; }
+.cloud-file-manager .cloud-list--grid > .cloud-file-row.selected { border-color: var(--vd-accent); }
+.cloud-list--grid .cloud-check-cell { position: absolute; z-index: 1; top: 11px; left: 11px; }
+.cloud-file-manager .cloud-list--grid .cloud-file-name { display: flex; flex-direction: column; align-items: stretch; gap: 7px; }
+.cloud-file-manager .cloud-list--grid .cloud-file-name > i { width: 100%; height: 86px; }
+.cloud-file-manager .cloud-list--grid .cloud-file-name > i > svg { width: 31px; height: 31px; }
+.cloud-file-manager .cloud-list--grid .cloud-file-row > span:nth-child(3), .cloud-file-manager .cloud-list--grid .cloud-file-row > span:nth-child(4) { display: none; }
+.cloud-list--grid .cloud-empty { grid-column: 1 / -1; }
+.vd-cloud-upload-activity { flex: none; margin-top: 10px; border-top: 1px solid var(--vd-line); color: var(--vd-muted); font-size: 12px; }
+.vd-cloud-upload-activity > summary { padding: 8px 0; color: var(--vd-text); cursor: pointer; }
+.vd-cloud-upload-activity .cloud-upload-status-content { padding: 0 0 5px; min-width: 0; }
+.vd-cloud-upload-activity .cloud-upload-status-content > div:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vd-cloud-upload-activity .progress-track { height: 4px; }
+.vd-cloud-upload-activity .progress-track i { background: var(--vd-accent); }
+.cloud-context-menu { z-index: var(--vd-layer-popover); min-width: 160px; padding: 4px; border-color: var(--vd-line); border-radius: 8px; background: var(--vd-paper); color: var(--vd-text); box-shadow: 0 6px 18px rgb(24 33 45 / .15); }
+.cloud-context-menu button { min-height: 32px; padding: 6px 9px; border-radius: 4px; color: var(--vd-text); font-size: 12px; }
+.cloud-context-menu button:hover { background: var(--vd-active); }
+.cloud-authorization-dialog { width: 440px; }
+.cloud-authorization-dialog .cloud-heading { min-height: 30px; margin: 0 0 12px; padding: 0; }
+.cloud-authorization-dialog .cloud-heading h2 { font-size: 13px; font-weight: 600; }
+.cloud-authorization-dialog .cloud-login-form { display: flex; flex-direction: column; align-items: stretch; gap: 10px; margin: 0; }
+.cloud-authorization-dialog input, .vd-cloud-editor input { height: 34px; min-width: 0; padding: 6px 8px; border: 1px solid var(--vd-strong-line); border-radius: 8px; background: var(--vd-control-surface); color: var(--vd-text); box-shadow: var(--vd-control-inset); font: inherit; font-size: 13px; }
+.cloud-authorization-dialog :is(.primary,.secondary), .vd-cloud-confirm :is(.primary,.secondary,.danger-button), .vd-cloud-editor :is(.primary,.secondary) { min-height: 34px; padding: 5px 12px; border: 1px solid var(--vd-glass-edge); border-radius: 8px; background: var(--vd-glass-fill); color: var(--vd-text); box-shadow: var(--vd-glass-shadow); font-size: 12px; }
+.cloud-authorization-dialog .primary, .vd-cloud-confirm .primary, .vd-cloud-editor .primary { background: var(--vd-primary-fill); color: var(--vd-primary-text); }
+.vd-cloud-confirm .danger-button { color: var(--vd-danger); margin-left: 8px; }
+.cloud-authorization-dialog .cloud-account-capacity { font-size: 12px; color: var(--vd-muted); }
+.cloud-authorization-dialog .cloud-session-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cloud-authorization-dialog .cloud-auth-state { border: 0; padding: 0; color: var(--vd-sage); background: transparent; font-size: 12px; }
+.vd-cloud-confirm, .vd-cloud-editor { width: 440px; }
+.vd-cloud-confirm .vd-dialog-body > p { margin: 0 0 18px; font-size: 13px; line-height: 1.6; }
+.vd-cloud-confirm .vd-dialog-body > button + button { margin-left: 8px; }
+.vd-cloud-editor .cloud-operation-editor { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; border: 0; background: transparent; }
+.vd-cloud-editor .cloud-operation-editor > label { display: flex; flex-basis: 100%; flex-direction: column; gap: 6px; margin-bottom: 6px; font-size: 12px; }
+.cloud-provider-navigation { margin: 4px 0 6px 18px; padding-inline-start: 8px; }
+.cloud-provider-navigation button { min-height: 32px; padding: 4px 7px; border: 0; border-radius: 4px; font-size: 12px; }
+.cloud-confirm-backdrop { z-index: var(--vd-layer-dialog); padding: 24px 16px; background: var(--vd-mask-surface); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+.cloud-share-dialog, .cloud-destination-picker { max-height: calc(100vh - 48px); overflow: auto; border: 1px solid var(--vd-glass-edge); border-radius: 12px; background: var(--vd-dialog-surface); color: var(--vd-text); box-shadow: var(--modal-shadow); font-size: 13px; }
+.cloud-share-dialog { padding: 18px 20px; }
+.cloud-share-dialog h3, .cloud-destination-picker h3 { font-size: 19px; font-weight: 670; }
+.cloud-share-dialog .vd-status-region { margin-top: 8px; }
+.cloud-destination-picker > .vd-status-region { margin: 0 20px; }
+.cloud-destination-picker { display: flex; flex-direction: column; min-height: min(460px, calc(100vh - 48px)); }
+.cloud-destination-picker > .cloud-destination-list { flex: 1; min-height: 140px; overflow: auto; }
+.cloud-share-dialog :is(input, select) { min-height: 34px; border: 1px solid var(--vd-strong-line); border-radius: 8px; background: var(--vd-control-surface); color: var(--vd-text); box-shadow: var(--vd-control-inset); }
+
+/* Reset the legacy card typography/padding at the table boundary. */
+.cloud-file-manager, .vd-cloud-account-row { font-weight: 400; }
+.cloud-file-manager :is(.cloud-row > span,.cloud-columns > span) { min-width: 0; padding: 0; }
+.cloud-file-manager .cloud-row > span:not(.cloud-file-name) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cloud-file-manager :is(.cloud-toolbar button,.cloud-breadcrumbs button,.cloud-selection-actions button,.cloud-sort-button,.vd-cloud-drive-tabs > button) { font-weight: 400; }
+.cloud-file-manager .cloud-sort-button { height: 32px; white-space: nowrap; }
+.cloud-file-manager .cloud-file-name > b { font-weight: 400; }
+.cloud-file-manager .cloud-file-name { padding: 3px 0; gap: 7px; }
+.cloud-file-manager .cloud-breadcrumbs { min-height: 32px; padding: 0; border: 0; border-radius: 0; background: transparent; }
+.cloud-file-manager .cloud-breadcrumbs > span:last-child { flex: 0 1 auto; }
+.cloud-file-manager .cloud-breadcrumbs button { flex: none; height: 30px; padding: 3px 0; text-align: left; }
+.cloud-file-manager .cloud-breadcrumbs button[aria-current="page"] { font-weight: 400; }

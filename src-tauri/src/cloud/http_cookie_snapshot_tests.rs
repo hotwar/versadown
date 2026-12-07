@@ -48,6 +48,27 @@ fn request(base: &str, path: &str, cookie: &str) -> CloudHttpRequest {
 }
 
 #[test]
+fn cloud_http_client_uses_the_saved_manual_proxy() {
+    let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+    let route = ProxyRoute::Manual(format!("http://{}", proxy.local_addr().unwrap()));
+    let client =
+        ReqwestTransport::client_with_jar(Arc::new(reqwest::cookie::Jar::default()), true, &route)
+            .unwrap();
+    let server = std::thread::spawn(move || {
+        let (stream, headers) = receive(&proxy);
+        assert!(headers.starts_with("GET http://account-check.invalid/account HTTP/1.1\r\n"));
+        reply(stream, "200 OK", "");
+    });
+    let response = client
+        .get("http://account-check.invalid/account")
+        .timeout(Duration::from_secs(5))
+        .send()
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    server.join().unwrap();
+}
+
+#[test]
 fn request_cookie_snapshot_survives_concurrent_rotation_and_keeps_accounts_isolated() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());

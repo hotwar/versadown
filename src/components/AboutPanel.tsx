@@ -1,21 +1,29 @@
 import { version } from '../../src-tauri/tauri.conf.json';
 import type { AppUpdate } from '../lib/types';
 import { useTranslation } from '../i18n';
+import { BrandMark, StatusRegion, type FeedbackKind } from '../ui';
 
 export type AppUpdateCheckStatus = 'idle' | 'checking' | 'upToDate' | 'available' | 'error';
 
-export function AboutPanel({ icon, update, checkStatus = 'idle', openUpdateFailed = false, onCheckUpdate, onOpenUpdate }: {
-  icon: string;
+export function AboutPanel({ update, checkStatus = 'idle', openUpdateFailed = false, hideFeedback = false, onCheckUpdate, onOpenUpdate }: {
+  icon?: string;
   update?: AppUpdate | null;
   checkStatus?: AppUpdateCheckStatus;
   openUpdateFailed?: boolean;
+  hideFeedback?: boolean;
   onCheckUpdate?(): void;
   onOpenUpdate?(update: AppUpdate): void;
 }) {
   const { t } = useTranslation();
-  return <article className="about-panel">
+  const message = openUpdateFailed ? t('about.openUpdateFailed')
+    : checkStatus === 'error' ? t('about.checkUpdateFailed')
+    : checkStatus === 'checking' ? t('about.checkingUpdates')
+    : checkStatus === 'upToDate' ? t('about.noUpdate') : undefined;
+  const kind: FeedbackKind = openUpdateFailed || checkStatus === 'error' ? 'error' : checkStatus === 'checking' ? 'working' : checkStatus === 'upToDate' ? 'success' : 'info';
+  return <article className="about-panel vd-about-panel">
+    {!hideFeedback && <StatusRegion message={message} kind={kind}/>}
     <header className="about-heading">
-      <img src={icon} width="72" height="72" alt="" draggable={false} />
+      <BrandMark />
       <div>
         <h2>{t('app.title')}</h2>
         <span className="about-version">{t('about.versionLabel', { version })}</span>
@@ -23,19 +31,13 @@ export function AboutPanel({ icon, update, checkStatus = 'idle', openUpdateFaile
     </header>
     <section className="about-updates" aria-label={t('about.updatesTitle')}>
       <div className="about-update-actions">
-        <button type="button" className="secondary" disabled={checkStatus === 'checking'} onClick={onCheckUpdate}>{t('about.checkUpdates')}</button>
-        {update && <button type="button" className="primary" onClick={() => onOpenUpdate?.(update)}>{t('about.downloadOfficial')}</button>}
+        <button type="button" className="vd-secondary" disabled={checkStatus === 'checking'} onClick={onCheckUpdate}>{t('about.checkUpdates')}</button>
+        {update && <button type="button" className="vd-primary" onClick={() => onOpenUpdate?.(update)}>{t('about.downloadOfficial')}</button>}
       </div>
-      <div className="about-update-status" role="status">
-        {checkStatus === 'checking' && <p>{t('about.checkingUpdates')}</p>}
-        {checkStatus === 'upToDate' && <p>{t('about.noUpdate')}</p>}
-        {checkStatus === 'error' && <p className="about-update-error">{t('about.checkUpdateFailed')}</p>}
-        {update && <div className="about-update">
-          <strong>{t('about.newVersion', { version: update.version })}</strong>
-          <p>{update.notes || t('about.updateNotesFallback')}</p>
-        </div>}
-      </div>
-      {openUpdateFailed && <p className="about-update-error" role="alert">{t('about.openUpdateFailed')}</p>}
+      {update && <div className="about-update">
+        <strong>{t('about.newVersion', { version: update.version })}</strong>
+        <p>{update.notes || t('about.updateNotesFallback')}</p>
+      </div>}
     </section>
     <p className="about-intro">{t('about.intro')}</p>
     <section className="about-section" aria-labelledby="about-features-title">

@@ -11,12 +11,6 @@ function CloudManager(props: Omit<CloudManagerProps, 'descriptor'>) {
   return <NativeCloudManager descriptor={cloudCatalog.find(d => d.provider === props.provider)!} {...props} />;
 }
 
-async function confirmAllLocalUploads(user: ReturnType<typeof userEvent.setup>) {
-  const picker = await screen.findByRole('dialog', { name: '选择上传内容' });
-  await user.click(await within(picker).findByRole('checkbox', { name: '全选当前目录' }));
-  await user.click(within(picker).getByRole('button', { name: '确认上传' }));
-}
-
 it('refreshes a cached directory when its account is renewed externally', async () => {
   const client = createCloudFake();
   client.listCloudDirectory.mockRejectedValueOnce({ code: 'network_error', message: '会话连接已断开' });
@@ -34,10 +28,7 @@ it('shows the preparing notice before the first upload progress in a non-Chinese
     const client = createCloudFake({ uploadCloudFiles: vi.fn(() => new Promise(() => undefined)) });
     render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
     await screen.findByRole('tree');
-    await user.click(screen.getByRole('button', { name: t('cloud.action.upload'), exact: true }));
-    const picker = await screen.findByRole('dialog', { name: t('upload.selectContent') });
-    await user.click(await within(picker).findByRole('checkbox', { name: t('upload.selectCurrentFolder') }));
-    await user.click(within(picker).getByRole('button', { name: t('upload.confirm') }));
+    await user.click(screen.getByRole('button', { name: t('ui.cloud.uploadFiles'), exact: true }));
     expect(await screen.findByText(t('cloud.upload.preparing'))).toBeVisible();
   } finally {
     await setLocalePreference('auto');
@@ -54,13 +45,12 @@ it('shows live upload bytes, speed and confirmation phase in the existing operat
   }) });
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
   await screen.findByRole('tree');
-  await user.click(screen.getByRole('button', { name: '上传', exact: true }));
-  await confirmAllLocalUploads(user);
+  await user.click(screen.getByRole('button', { name: '上传文件', exact: true }));
   const progress = { provider: 'quark', phase: 'uploading', totalBytes: 1048576, uploadedBytes: 524288, speedBytesPerSecond: 262144, totalFiles: 2, completedFiles: 1, failedItems: 0, currentFiles: ['b.txt'], progress: 50 };
   await act(async () => { receive?.(progress); });
   const bar = screen.getByRole('progressbar', { name: '上传总进度' });
   expect(bar).toHaveAttribute('aria-valuenow', '50');
-  const notice = bar.closest('.cloud-operation-status')!;
+  const notice = bar.closest('.vd-cloud-upload-activity')!;
   expect(notice).toHaveTextContent('512.0 KB / 1.0 MB');
   expect(notice).toHaveTextContent('256.0 KB/s');
   expect(notice).toHaveTextContent('b.txt');
@@ -86,8 +76,7 @@ it('controls the current upload with pause resume and cancel and preserves compl
   const client = createCloudFake({ controlCloudUpload, uploadCloudFiles: vi.fn((_p, _d, _paths, callback) => { receive = callback; return new Promise(resolve => { finish = resolve; }); }) });
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
   await screen.findByRole('tree');
-  await user.click(screen.getByRole('button', { name: '上传', exact: true }));
-  await confirmAllLocalUploads(user);
+  await user.click(screen.getByRole('button', { name: '上传文件', exact: true }));
   const progress = { uploadId: 'upload-1', provider: 'quark', phase: 'uploading', totalBytes: 100, uploadedBytes: 40, speedBytesPerSecond: 10, totalFiles: 2, completedFiles: 1, failedItems: 0, currentFiles: ['b.txt'], progress: 40 };
   await act(async () => { receive(progress); });
   const trackRow = screen.getByRole('progressbar').parentElement!;
@@ -126,8 +115,7 @@ it('keeps real upload progress and offers control retry when pause fails', async
   const client = createCloudFake({ controlCloudUpload: vi.fn().mockRejectedValue(new Error('控制请求失败')), uploadCloudFiles: vi.fn((_p, _d, _paths, callback) => { receive = callback; return new Promise(() => {}); }) });
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
   await screen.findByRole('tree');
-  await user.click(screen.getByRole('button', { name: '上传', exact: true }));
-  await confirmAllLocalUploads(user);
+  await user.click(screen.getByRole('button', { name: '上传文件', exact: true }));
   await act(async () => { receive({ uploadId: 'upload-1', provider: 'quark', phase: 'uploading', totalBytes: 100, uploadedBytes: 40, speedBytesPerSecond: 10, totalFiles: 2, completedFiles: 1, failedItems: 0, currentFiles: ['b.txt'], progress: 40 }); });
   await user.click(screen.getByRole('button', { name: '暂停上传' }));
   expect(await screen.findByText('控制请求失败')).toBeVisible();
@@ -143,8 +131,7 @@ it('ignores a late control failure after the upload terminal event arrives', asy
   const client = createCloudFake({ controlCloudUpload: vi.fn(() => new Promise((_resolve, reject) => { rejectControl = reject; })), uploadCloudFiles: vi.fn((_p, _d, _paths, callback) => { receive = callback; return new Promise(() => {}); }) });
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
   await screen.findByRole('tree');
-  await user.click(screen.getByRole('button', { name: '上传', exact: true }));
-  await confirmAllLocalUploads(user);
+  await user.click(screen.getByRole('button', { name: '上传文件', exact: true }));
   const progress = { uploadId: 'upload-1', provider: 'quark', phase: 'uploading', totalBytes: 100, uploadedBytes: 40, speedBytesPerSecond: 10, totalFiles: 1, completedFiles: 0, failedItems: 0, currentFiles: ['a.txt'], progress: 40 };
   await act(async () => { receive(progress); });
   await user.click(screen.getByRole('button', { name: '暂停上传' }));
@@ -163,12 +150,11 @@ it('resumes only failed upload inputs after the cached account is renewed extern
   const account = { id: 'q', provider: 'quark' as const, displayName: 'alice', authMethod: 'web' as const };
   const view = render(<CloudManager provider="quark" client={client} initialAccount={account} restoreOnMount={false} showSessionActions={false} />);
   await screen.findByRole('tree');
-  await user.click(screen.getByRole('button', { name: '上传', exact: true }));
-  await confirmAllLocalUploads(user);
+  await user.click(screen.getByRole('button', { name: '上传文件', exact: true }));
   await screen.findByRole('button', { name: /授权并继续上传/ });
   view.rerender(<CloudManager provider="quark" client={client} initialAccount={{ ...account }} restoreOnMount={false} showSessionActions={false} />);
   await waitFor(() => expect(uploadCloudFiles).toHaveBeenCalledTimes(2));
-  expect(uploadCloudFiles).toHaveBeenLastCalledWith('quark', '0', ['C:/a.txt'], expect.any(Function));
+  expect(uploadCloudFiles).toHaveBeenLastCalledWith('quark', '0', ['C:/a.txt'], expect.any(Function), 'q');
   expect(await screen.findByText('已上传 1 项')).toBeVisible();
   expect(screen.queryByRole('button', { name: /授权并继续上传|重新网页授权/ })).not.toBeInTheDocument();
 });
@@ -179,8 +165,7 @@ it('retains the upload outcome even if refreshing the remote directory fails', a
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
   await screen.findByRole('tree');
   client.listCloudDirectory.mockRejectedValue(new Error('列表请求超时'));
-  await user.click(screen.getByRole('button', { name: '上传', exact: true }));
-  await confirmAllLocalUploads(user);
+  await user.click(screen.getByRole('button', { name: '上传文件', exact: true }));
   expect(await screen.findByText(/已上传 1 项.*列表刷新失败.*列表请求超时/)).toBeVisible();
   expect(screen.getByRole('tree')).toBeVisible();
 });
@@ -195,8 +180,7 @@ it('consumes external authorization received during upload after a delayed direc
   const account = { id: 'q', provider: 'quark' as const, displayName: 'alice', authMethod: 'web' as const };
   const view = render(<CloudManager provider="quark" client={client} initialAccount={account} restoreOnMount={false} showSessionActions={false} />);
   await screen.findByRole('tree');
-  await user.click(screen.getByRole('button', { name: '上传', exact: true }));
-  await confirmAllLocalUploads(user);
+  await user.click(screen.getByRole('button', { name: '上传文件', exact: true }));
   view.rerender(<CloudManager provider="quark" client={client} initialAccount={{ ...account }} restoreOnMount={false} showSessionActions={false} />);
   client.listCloudDirectory.mockImplementationOnce(() => new Promise(resolve => { finishRefresh = resolve; }));
   await act(async () => { finishUpload({ uploaded: [], failures: [{ inputIndex: 0, itemName: 'a.txt', code: 'web_auth_required', message: '需要验证' }] }); });
@@ -205,29 +189,25 @@ it('consumes external authorization received during upload after a delayed direc
   expect(await screen.findByText('已上传 1 项')).toBeVisible();
 });
 
-it('opens one neutral upload action and submits mixed local paths to the current directory', async () => {
+it('opens the native file and folder pickers directly and uses the same account-bound upload pipeline', async () => {
   const user = userEvent.setup();
   const client = createCloudFake({
-    listLocalUploadEntries: vi.fn().mockResolvedValue({ path: 'C:/Uploads', parentPath: 'C:/', roots: [], entries: [
-      { path: 'C:/Uploads/a.txt', name: 'a.txt', kind: 'file' },
-      { path: 'C:/Uploads/Photos', name: 'Photos', kind: 'directory' }
-    ] }),
+    pickCloudUploadFiles: vi.fn().mockResolvedValue(['C:/Uploads/a.txt', 'C:/Uploads/b.txt']),
+    pickCloudUploadDirectory: vi.fn().mockResolvedValue('C:/Uploads/Photos'),
     uploadCloudFiles: vi.fn().mockResolvedValue({ uploaded: [], failures: [] })
   });
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
   await screen.findByRole('tree', { name: '夸克网盘文件' });
   await user.dblClick(screen.getByText('归档'));
   await waitFor(() => expect(client.listCloudDirectory).toHaveBeenLastCalledWith('quark', 'folder-1'));
-  const upload = screen.getByRole('button', { name: '上传', exact: true });
-  expect(upload).toHaveTextContent('上传');
-  expect(upload).not.toHaveClass('cloud-toolbar-primary');
-  expect(screen.queryByRole('button', { name: '上传目录', exact: true })).not.toBeInTheDocument();
+  const upload = screen.getByRole('button', { name: '上传文件', exact: true });
+  expect(upload).toHaveTextContent('上传文件');
   await user.click(upload);
-  expect(await screen.findByRole('dialog', { name: '选择上传内容' })).toBeVisible();
-  await user.click(await screen.findByRole('checkbox', { name: '选择 a.txt' }));
-  await user.click(screen.getByRole('checkbox', { name: '选择 Photos' }));
-  await user.click(screen.getByRole('button', { name: '确认上传' }));
-  await waitFor(() => expect(client.uploadCloudFiles).toHaveBeenCalledWith('quark', 'folder-1', ['C:/Uploads/a.txt', 'C:/Uploads/Photos'], expect.any(Function)));
+  expect(client.pickCloudUploadFiles).toHaveBeenCalledOnce();
+  expect(client.uploadCloudFiles).toHaveBeenNthCalledWith(1, 'quark', 'folder-1', ['C:/Uploads/a.txt', 'C:/Uploads/b.txt'], expect.any(Function), 'q');
+  await user.click(screen.getByRole('button', { name: '上传文件夹', exact: true }));
+  expect(client.pickCloudUploadDirectory).toHaveBeenCalledOnce();
+  expect(client.uploadCloudFiles).toHaveBeenNthCalledWith(2, 'quark', 'folder-1', ['C:/Uploads/Photos'], expect.any(Function), 'q');
   expect(screen.queryByRole('dialog', { name: '选择上传内容' })).not.toBeInTheDocument();
   expect(client.pickAndUploadFiles).not.toHaveBeenCalled();
   expect(client.pickAndUploadDirectory).not.toHaveBeenCalled();
@@ -333,7 +313,7 @@ it('uses catalog authorization and directory identifiers instead of provider def
   rerender(<NativeCloudManager key="files" descriptor={descriptor} provider="quark" client={client} initialAccount={{ id: 'q1', provider: 'quark', displayName: 'q', authMethod: 'web' }} restoreOnMount={false} />);
   await screen.findByRole('tree', { name: '夸克网盘文件' });
   expect(client.listCloudDirectory).toHaveBeenCalledWith('quark', 'custom-root');
-  expect(screen.getByRole('treeitem', { name: /回收站/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: '回收站', exact: true })).toBeVisible();
 });
 
 function createCloudFake(overrides: Record<string, unknown> = {}) {
@@ -364,9 +344,8 @@ function createCloudFake(overrides: Record<string, unknown> = {}) {
     pickAndUploadFiles: vi.fn().mockResolvedValue({ uploaded: [], failures: [] }),
     pickAndUploadDirectory: vi.fn().mockResolvedValue({ uploaded: [], failures: [] }),
     uploadCloudFiles: vi.fn().mockResolvedValue({ uploaded: [], failures: [] }),
-    listLocalUploadEntries: vi.fn().mockResolvedValue({ path: 'C:/', parentPath: null, roots: [], entries: [
-      { path: 'C:/a.txt', name: 'a.txt', kind: 'file' }, { path: 'C:/b.txt', name: 'b.txt', kind: 'file' }
-    ] }),
+    pickCloudUploadFiles: vi.fn().mockResolvedValue(['C:/a.txt', 'C:/b.txt']),
+    pickCloudUploadDirectory: vi.fn().mockResolvedValue('C:/Photos'),
     downloadCloudFile: vi.fn().mockResolvedValue('https://download.example/file'),
     downloadCloudDirectory: vi.fn().mockResolvedValue({ task: { id: 'folder-download-empty', name: '空目录', kind: 'folder', status: 'queued', progress: 0 }, queuedCount: 0, failures: [] }),
     renameCloudFile: vi.fn().mockResolvedValue(undefined),
@@ -517,7 +496,7 @@ it('preserves the old share code on failure and reopens my shares with the succe
   const updateCloudSharePassCode = vi.fn().mockRejectedValueOnce(new Error('服务器拒绝')).mockResolvedValue(undefined);
   const client = createCloudFake({ updateCloudSharePassCode, listCloudShares: vi.fn().mockResolvedValue([{ id: 'share-p', url: 'https://pan.example/s/share-p', name: '已有分享.pdf', kind: 'file', sourceFileIds: ['file-1'], passCode: 'old1' }]) });
   render(<NativeCloudManager descriptor={shareCodeDescriptor()} provider="pikpak" client={client} initialAccount={{ id: 'p', displayName: 'alice', provider: 'pikpak', authMethod: 'web' }} restoreOnMount={false} />);
-  await user.dblClick(await screen.findByText('我的分享'));
+  await user.click(await screen.findByRole('button', { name: '我的分享', exact: true }));
   fireEvent.contextMenu(await screen.findByText('已有分享.pdf'));
   await user.click(screen.getByRole('menuitem', { name: '修改提取码' }));
   let result = await screen.findByRole('dialog', { name: '分享链接已创建' });
@@ -540,7 +519,7 @@ it('does not expose share-code updates when the provider capability is absent', 
   const user = userEvent.setup();
   const client = createCloudFake({ listCloudShares: vi.fn().mockResolvedValue([{ id: 'share-q', url: 'https://pan.example/s/share-q', name: '已有分享.pdf', kind: 'file', sourceFileIds: ['file-1'], passCode: 'old1' }]) });
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
-  await user.dblClick(await screen.findByText('我的分享'));
+  await user.click(await screen.findByRole('button', { name: '我的分享', exact: true }));
   fireEvent.contextMenu(await screen.findByText('已有分享.pdf'));
   expect(screen.queryByRole('button', { name: '修改提取码' })).not.toBeInTheDocument();
   expect(screen.queryByRole('menuitem', { name: '修改提取码' })).not.toBeInTheDocument();
@@ -552,7 +531,7 @@ it('keeps share-code editing pending until the server confirms and allows adding
   const updateCloudSharePassCode = vi.fn(() => new Promise<void>(resolve => { resolveUpdate = resolve; }));
   const client = createCloudFake({ updateCloudSharePassCode, listCloudShares: vi.fn().mockResolvedValue([{ id: 'share-p', url: 'https://pan.example/s/share-p', name: '无提取码.pdf', kind: 'file', sourceFileIds: ['file-1'] }]) });
   render(<NativeCloudManager descriptor={shareCodeDescriptor()} provider="pikpak" client={client} initialAccount={{ id: 'p', displayName: 'alice', provider: 'pikpak', authMethod: 'web' }} restoreOnMount={false} />);
-  await user.dblClick(await screen.findByText('我的分享'));
+  await user.click(await screen.findByRole('button', { name: '我的分享', exact: true }));
   await user.click(await screen.findByText('无提取码.pdf'));
   await user.click(screen.getByRole('button', { name: '修改提取码' }));
   const result = await screen.findByRole('dialog', { name: '分享链接已创建' });
@@ -657,7 +636,7 @@ it('refreshes my shares from the provider after cancelling a share', async () =>
   const client = createCloudFake({ listCloudShares, cancelCloudShares });
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
 
-  await user.dblClick(await screen.findByText('我的分享'));
+  await user.click(await screen.findByRole('button', { name: '我的分享', exact: true }));
   expect(await screen.findByText('共享目录')).toBeVisible();
   expect(listCloudShares).toHaveBeenCalledWith('quark');
   fireEvent.contextMenu(screen.getByText('共享目录'));
@@ -683,7 +662,7 @@ it('reports partial share cancellation and keeps only the failed shares selected
   const client = createCloudFake({ listCloudShares, cancelCloudShares });
   render(<CloudManager provider="xunlei" client={client} initialAccount={{ id: 'x', displayName: 'alice', provider: 'xunlei', authMethod: 'web' }} restoreOnMount={false} />);
 
-  await user.dblClick(await screen.findByText('我的分享'));
+  await user.click(await screen.findByRole('button', { name: '我的分享', exact: true }));
   await user.click(await screen.findByText('分享一'));
   await user.keyboard('{Control>}');
   await user.click(screen.getByText('分享二'));
@@ -710,15 +689,13 @@ it('keeps my-shares visually distinct from a same-named folder and read-only', a
   }) });
   const { container } = render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
 
-  await waitFor(() => expect(container.querySelector('[data-cloud-virtual-folder="my-shares"]')).toBeTruthy());
-  const virtualFolder = container.querySelector<HTMLElement>('[data-cloud-virtual-folder="my-shares"]');
-  expect(virtualFolder).toBeTruthy();
-  expect(virtualFolder?.querySelector('i.my-shares')).toBeTruthy();
-  expect(container.querySelector('[data-cloud-file-row]:not([data-cloud-virtual-folder]) i.folder')).toBeTruthy();
-
-  await user.dblClick(virtualFolder!);
+  await screen.findByRole('checkbox', { name: '选择 我的分享' });
+  const sharesTab = screen.getByRole('button', { name: '我的分享', exact: true });
+  expect(sharesTab).toHaveAttribute('aria-pressed', 'false');
+  expect(container.querySelector('[data-cloud-file-row] i.folder')).toBeTruthy();
+  await user.click(sharesTab);
   await screen.findByText('暂无分享文件');
-  expect(screen.queryByRole('button', { name: '上传', exact: true })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '上传文件', exact: true })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '新建目录', exact: true })).not.toBeInTheDocument();
 });
 
@@ -1074,8 +1051,7 @@ it('asks to repeat a mutation after the session was automatically restored', asy
   render(<CloudManager provider="baidu" client={client} initialAccount={{ id: 'account-1', displayName: 'alice', provider: 'baidu', authMethod: 'password' }} restoreOnMount={false} />);
 
   await screen.findByRole('tree', { name: '百度网盘文件' });
-  await user.click(screen.getByRole('button', { name: '上传' }));
-  await confirmAllLocalUploads(user);
+  await user.click(screen.getByRole('button', { name: '上传文件' }));
 
   expect(await screen.findByRole('alert')).toHaveTextContent('已自动恢复登录，请重新执行本次操作');
   expect(screen.getByRole('alert')).not.toHaveTextContent('this provider response must not be shown');
@@ -1286,8 +1262,8 @@ it('uses real checkboxes for row selection and supports select all', async () =>
   expect(folderCheckbox).toBeChecked();
   expect(fileCheckbox).toBeChecked();
   const selectionHeader = screen.getByText('已选择 2 项');
-  expect(selectionHeader.closest('.cloud-columns')).not.toBeNull();
-  expect(screen.queryByText('名称')).not.toBeInTheDocument();
+  expect(selectionHeader.closest('.vd-cloud-selection')).not.toBeNull();
+  expect(screen.getByRole('button', { name: '按名称排序' })).toBeVisible();
   expect(container.querySelector('.cloud-selection-summary')).not.toBeInTheDocument();
 });
 
@@ -1533,7 +1509,7 @@ it('uses readable file-manager text with compact file rows', async () => {
     expect(getComputedStyle(row).fontSize).toBe('14px');
     expect(getComputedStyle(row).minHeight).toBe('44px');
     expect(getComputedStyle(document.querySelector('.cloud-columns')!).fontSize).toBe('13px');
-    expect(getComputedStyle(screen.getByRole('button', { name: '上传', exact: true })).fontSize).toBe('14px');
+    expect(getComputedStyle(screen.getByRole('button', { name: '上传文件', exact: true })).fontSize).toBe('14px');
   } finally { style.remove(); }
 });
 
@@ -1704,18 +1680,19 @@ it('normalizes provider modified times in the list while preserving valid Tianyi
   render(<CloudManager provider="tianyi" client={client} initialAccount={{ id: 't-1', displayName: 'alice', provider: 'tianyi', authMethod: 'web' }} restoreOnMount={false} />);
 
   const tree = await screen.findByRole('tree', { name: '天翼云盘文件' });
-  expect(within(tree).getByText('seconds.txt').closest('[role="treeitem"]')).toHaveTextContent(localTimestamp);
-  expect(within(tree).getByText('milliseconds.txt').closest('[role="treeitem"]')).toHaveTextContent(localTimestamp);
-  expect(within(tree).getByText('iso.txt').closest('[role="treeitem"]')).toHaveTextContent(localTimestamp);
-  expect(within(tree).getByText('iso-offset.txt').closest('[role="treeitem"]')).toHaveTextContent(localOffsetTimestamp);
-  expect(within(tree).getByText('date-only.txt').closest('[role="treeitem"]')).toHaveTextContent('2025-06-07 00:00:00');
-  expect(within(tree).getByText('minute.txt').closest('[role="treeitem"]')).toHaveTextContent('2025-06-07 08:09:00');
-  expect(within(tree).getByText('tianyi.txt').closest('[role="treeitem"]')).toHaveTextContent('2025-06-07 08:09:10');
-  expect(within(tree).getByText('dst-canonical.txt').closest('[role="treeitem"]')).toHaveTextContent('2025-03-09 02:30:00');
-  expect(within(tree).getByText('invalid-canonical.txt').closest('[role="treeitem"]')).toHaveTextContent('—');
-  expect(within(tree).getByText('invalid-time.txt').closest('[role="treeitem"]')).toHaveTextContent('—');
-  expect(within(tree).getByText('unknown.txt').closest('[role="treeitem"]')).toHaveTextContent('—');
-  expect(within(tree).getByText('missing.txt').closest('[role="treeitem"]')).toHaveTextContent('—');
+  expect(within(tree).getByText('tianyi.txt').closest('[role="treeitem"]')!.querySelector('.cloud-file-modified')).toHaveTextContent('2025-06-07');
+  expect(within(tree).getByText('seconds.txt').closest('[role="treeitem"]')!.querySelector('.cloud-file-modified')).toHaveAttribute('data-tooltip', localTimestamp);
+  expect(within(tree).getByText('milliseconds.txt').closest('[role="treeitem"]')!.querySelector('.cloud-file-modified')).toHaveAttribute('data-tooltip', localTimestamp);
+  expect(within(tree).getByText('iso.txt').closest('[role="treeitem"]')!.querySelector('.cloud-file-modified')).toHaveAttribute('data-tooltip', localTimestamp);
+  expect(within(tree).getByText('iso-offset.txt').closest('[role="treeitem"]')!.querySelector('.cloud-file-modified')).toHaveAttribute('data-tooltip', localOffsetTimestamp);
+  expect(within(tree).getByText('date-only.txt').closest('[role="treeitem"]')!.querySelector('.cloud-file-modified')).toHaveAttribute('data-tooltip', '2025-06-07 00:00:00');
+  expect(within(tree).getByText('minute.txt').closest('[role="treeitem"]')!.querySelector('.cloud-file-modified')).toHaveAttribute('data-tooltip', '2025-06-07 08:09:00');
+  expect(within(tree).getByText('tianyi.txt').closest('[role="treeitem"]')!.querySelector('.cloud-file-modified')).toHaveAttribute('data-tooltip', '2025-06-07 08:09:10');
+  expect(within(tree).getByText('dst-canonical.txt').closest('[role="treeitem"]')!.querySelector('.cloud-file-modified')).toHaveAttribute('data-tooltip', '2025-03-09 02:30:00');
+  expect(within(tree).getByText('invalid-canonical.txt').closest('[role="treeitem"]')!.querySelector('.cloud-file-modified')).toHaveAttribute('data-tooltip', '—');
+  expect(within(tree).getByText('invalid-time.txt').closest('[role="treeitem"]')!.querySelector('.cloud-file-modified')).toHaveAttribute('data-tooltip', '—');
+  expect(within(tree).getByText('unknown.txt').closest('[role="treeitem"]')!.querySelector('.cloud-file-modified')).toHaveAttribute('data-tooltip', '—');
+  expect(within(tree).getByText('missing.txt').closest('[role="treeitem"]')!.querySelector('.cloud-file-modified')).toHaveAttribute('data-tooltip', '—');
 
 });
 
@@ -1745,7 +1722,7 @@ it('shows create, upload and refresh commands when right-clicking file-list whit
   expect(screen.getByRole('checkbox', { name: '选择 报告.pdf' })).not.toBeChecked();
   expect(screen.getByRole('menu', { name: '文件区菜单' })).toBeVisible();
   expect(screen.getByRole('menuitem', { name: '新建目录' })).toBeVisible();
-  expect(screen.getByRole('menuitem', { name: '上传' })).toBeVisible();
+  expect(screen.getByRole('menuitem', { name: '上传文件' })).toBeVisible();
   expect(screen.getByRole('menuitem', { name: '刷新' })).toBeVisible();
 });
 
@@ -1800,7 +1777,7 @@ it('requires a recycle-bin confirmation before deleting selected files', async (
   expect(await screen.findByRole('status')).toHaveTextContent('删除成功');
 });
 
-it.each(['quark', 'pikpak', 'baidu', 'tianyi', 'aliyun', 'xunlei', 'uc'] as const)('renders the %s virtual recycle bin with a trash-can icon', async (provider) => {
+it.each(['quark', 'pikpak', 'baidu', 'tianyi', 'aliyun', 'xunlei', 'uc'] as const)('offers the %s recycle-bin tab separately from ordinary files', async (provider) => {
   const client = createCloudFake({
     listCloudDirectory: vi.fn().mockResolvedValue({ id: cloudRootDirectoryId[provider], items: [
       { id: 'ordinary-folder', parentId: cloudRootDirectoryId[provider], name: '普通文件夹', kind: 'folder' },
@@ -1809,8 +1786,9 @@ it.each(['quark', 'pikpak', 'baidu', 'tianyi', 'aliyun', 'xunlei', 'uc'] as cons
   });
   render(<CloudManager provider={provider} client={client} initialAccount={{ id: `${provider}-1`, displayName: 'alice', provider, authMethod: 'web' }} restoreOnMount={false} />);
 
-  const recycleBinName = await screen.findByTitle('回收站');
-  expect(recycleBinName.previousElementSibling).toHaveClass('recycle-bin');
+  await screen.findByTitle('普通文件夹');
+  expect(screen.getByRole('button', { name: '回收站', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.queryByRole('checkbox', { name: '选择 回收站' })).not.toBeInTheDocument();
   expect(screen.getByTitle('普通文件夹').previousElementSibling).toHaveClass('folder');
   expect(screen.getByTitle('普通文件.txt').previousElementSibling).toHaveClass('file');
 });
@@ -1825,9 +1803,9 @@ it.each(['quark', 'uc', 'baidu', 'tianyi', 'aliyun', 'xunlei', 'pikpak'] as cons
   });
   render(<CloudManager provider={provider} client={client} initialAccount={{ id: `${provider}-1`, displayName: 'alice', provider, authMethod: 'web' }} restoreOnMount={false} />);
 
-  await user.dblClick(await screen.findByText('回收站'));
+  await user.click(await screen.findByRole('button', { name: '回收站', exact: true }));
   await screen.findByText('已删除文件.txt');
-  expect(screen.queryByRole('button', { name: '上传' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '上传文件' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '新建目录' })).not.toBeInTheDocument();
 
   await user.click(screen.getByText('已删除文件.txt'));
@@ -1848,7 +1826,7 @@ it('restores and permanently deletes non-PikPak recycle records after confirmati
   });
   render(<CloudManager provider={provider} client={client} initialAccount={{ id: 'q-1', displayName: 'alice', provider, authMethod: 'web' }} restoreOnMount={false} />);
 
-  await user.dblClick(await screen.findByText('回收站'));
+  await user.click(await screen.findByRole('button', { name: '回收站', exact: true }));
   await user.click(await screen.findByText('已删除文件.txt'));
   await user.click(screen.getByRole('button', { name: '恢复' }));
   expect(client.restoreCloudFiles).toHaveBeenCalledWith('quark', ['quark-recycle-record']);
@@ -1880,10 +1858,10 @@ it('limits PikPak recycle-bin items to restore and permanent deletion without fo
   render(<CloudManager provider="pikpak" client={client} initialAccount={{ id: 'p-1', displayName: 'alice', provider: 'pikpak', authMethod: 'web' }} restoreOnMount={false} />);
 
   await screen.findByText('回收站');
-  fireEvent.doubleClick(screen.getByText('回收站'));
+  fireEvent.click(screen.getByRole('button', { name: '回收站', exact: true }));
   const tree = await screen.findByRole('tree', { name: 'PikPak 网盘文件' });
   await screen.findByText('已删除文件.txt');
-  expect(screen.queryByRole('button', { name: '上传' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '上传文件' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '新建目录' })).not.toBeInTheDocument();
 
   fireEvent.contextMenu(tree, { clientX: 260, clientY: 220 });
@@ -1977,38 +1955,24 @@ it('treats the root PikPak recycle-bin folder as navigation-only', async () => {
   });
   render(<CloudManager provider="pikpak" client={client} initialAccount={{ id: 'p-1', displayName: 'alice', provider: 'pikpak', authMethod: 'web' }} restoreOnMount={false} />);
 
-  const recycleBin = await screen.findByText('回收站');
-  expect(screen.getByRole('checkbox', { name: '选择 回收站' })).toBeDisabled();
+  const recycleBin = await screen.findByRole('button', { name: '回收站', exact: true });
+  expect(screen.queryByRole('checkbox', { name: '选择 回收站' })).not.toBeInTheDocument();
   await user.click(recycleBin);
-  expect(screen.queryByRole('toolbar', { name: /已选择/ })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: '下载' })).not.toBeInTheDocument();
+  await waitFor(() => expect(client.listCloudDirectory).toHaveBeenLastCalledWith('pikpak', recycleBinId));
+  expect(screen.queryByRole('button', { name: '下载', exact: true })).not.toBeInTheDocument();
   fireEvent.keyDown(screen.getByRole('tree', { name: 'PikPak 网盘文件' }), { key: 'Delete' });
   expect(screen.queryByRole('alertdialog', { name: '确认移入回收站' })).not.toBeInTheDocument();
-
-  fireEvent.contextMenu(recycleBin, { clientX: 300, clientY: 240 });
-  expect(screen.getByRole('menuitem', { name: '打开' })).toBeVisible();
-  expect(screen.queryByRole('menuitem', { name: '下载' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('menuitem', { name: '删除' })).not.toBeInTheDocument();
-  fireEvent.doubleClick(recycleBin);
-  await waitFor(() => expect(client.listCloudDirectory).toHaveBeenLastCalledWith('pikpak', recycleBinId));
 });
 
-it('keeps root virtual folders out of selection while retaining their navigation menu', async () => {
+it('keeps share and recycle routes in tabs, outside file selection', async () => {
   const user = userEvent.setup();
   const client = createCloudFake();
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
-
-  const recycleBin = await screen.findByText('回收站');
-  const myShares = screen.getByText('我的分享');
-  expect(screen.getByRole('checkbox', { name: '选择 回收站' })).toBeDisabled();
-  expect(screen.getByRole('checkbox', { name: '选择 我的分享' })).toBeDisabled();
-
-  await user.click(recycleBin);
-  await user.click(myShares);
-  expect(screen.queryByRole('toolbar', { name: /已选择/ })).not.toBeInTheDocument();
-
-  fireEvent.contextMenu(myShares, { clientX: 300, clientY: 240 });
-  expect(screen.getByRole('menuitem', { name: '打开' })).toBeVisible();
+  await screen.findByRole('checkbox', { name: '选择 报告.pdf' });
+  expect(screen.queryByRole('checkbox', { name: '选择 回收站' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('checkbox', { name: '选择 我的分享' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '我的分享', exact: true }));
+  expect(client.listCloudShares).toHaveBeenCalledWith('quark');
   expect(screen.queryByRole('toolbar', { name: /已选择/ })).not.toBeInTheDocument();
 });
 
@@ -2158,7 +2122,7 @@ it('reauthorizes from the operation error and resumes the exact recycle-bin acti
   });
   render(<CloudManager provider="pikpak" client={client} initialAccount={{ id: 'p-1', displayName: 'alice', provider: 'pikpak', authMethod: 'web' }} restoreOnMount={false} />);
 
-  await user.dblClick(await screen.findByText('回收站'));
+  await user.click(await screen.findByRole('button', { name: '回收站', exact: true }));
   await user.click(await screen.findByText('待永久删除.txt'));
   await user.click(screen.getByRole('button', { name: '永久删除' }));
   await user.click(within(screen.getByRole('alertdialog', { name: '确认永久删除' })).getByRole('button', { name: '永久删除', exact: true }));
@@ -2206,7 +2170,7 @@ it('opens PikPak operation verification without reauthorizing or replaying perma
   });
   Object.assign(client, { openCloudOperationVerification });
   render(<CloudManager provider="pikpak" client={client} initialAccount={{ id: 'p-1', displayName: 'alice', provider: 'pikpak', authMethod: 'web' }} restoreOnMount={false} />);
-  await user.dblClick(await screen.findByText('回收站'));
+  await user.click(await screen.findByRole('button', { name: '回收站', exact: true }));
   await user.click(await screen.findByText('待验证.txt'));
   await user.click(screen.getByRole('button', { name: '永久删除' }));
   await user.click(within(screen.getByRole('alertdialog', { name: '确认永久删除' })).getByRole('button', { name: '永久删除', exact: true }));
@@ -2232,7 +2196,7 @@ it('keeps operation verification available when deletion succeeds but directory 
   });
   Object.assign(client, { openCloudOperationVerification: vi.fn().mockResolvedValue(undefined) });
   render(<CloudManager provider="pikpak" client={client} initialAccount={{ id: 'p-1', displayName: 'alice', provider: 'pikpak', authMethod: 'web' }} restoreOnMount={false} />);
-  await user.dblClick(await screen.findByText('回收站'));
+  await user.click(await screen.findByRole('button', { name: '回收站', exact: true }));
   await user.click(await screen.findByText('已删除.txt'));
   await user.click(screen.getByRole('button', { name: '永久删除' }));
   await user.click(within(screen.getByRole('alertdialog', { name: '确认永久删除' })).getByRole('button', { name: '永久删除', exact: true }));
@@ -2253,7 +2217,7 @@ it('unblocks controls when deletion succeeds but refreshing the directory loses 
     }),
   });
   render(<CloudManager provider="pikpak" client={client} initialAccount={{ id: 'p-1', displayName: 'alice', provider: 'pikpak', authMethod: 'web' }} restoreOnMount={false} />);
-  await user.dblClick(await screen.findByText('回收站'));
+  await user.click(await screen.findByRole('button', { name: '回收站', exact: true }));
   await user.click(await screen.findByText('网络测试.txt'));
   await user.click(screen.getByRole('button', { name: '永久删除' }));
   await user.click(within(screen.getByRole('alertdialog', { name: '确认永久删除' })).getByRole('button', { name: '永久删除', exact: true }));
@@ -2281,7 +2245,7 @@ it.each(['provider_error', 'invalid_response', 'credentials_expired'])(
 
       expect(client.completeCloudAuthorization).toHaveBeenCalledTimes(1);
       expect(onAccountAuthorized).not.toHaveBeenCalled();
-      expect(screen.getByRole('status')).toHaveTextContent('迅雷授权验证失败，请重新授权。');
+      expect(screen.getByRole('alert')).toHaveTextContent('迅雷授权验证失败，请重新授权。');
       expect(screen.queryByRole('button', { name: '我已完成授权' })).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: '使用网页授权' }));
       await act(async () => { await Promise.resolve(); });
@@ -2359,7 +2323,7 @@ it('keeps Baidu signed in and retries the same share listing after operation ver
   client.listCloudShares.mockRejectedValueOnce({ code: 'baidu_drive_verification_required', message: '网页验证' });
   render(<CloudManager provider="baidu" client={client} initialAccount={{ id: 'b-1', displayName: 'alice', provider: 'baidu', authMethod: 'web' }} restoreOnMount={false} />);
 
-  await user.dblClick(await screen.findByText('我的分享'));
+  await user.click(await screen.findByRole('button', { name: '我的分享', exact: true }));
   expect(await screen.findByRole('alert')).toHaveTextContent(t('cloud.verification.baidu.drive'));
   expect(screen.getByRole('button', { name: '退出授权' })).toBeVisible();
   expect(screen.queryByRole('button', { name: /重新网页授权|打开百度网盘官方回收站验证/ })).not.toBeInTheDocument();
@@ -2388,7 +2352,7 @@ it.each(['success', 'challenge'])('ignores a late share %s after the user return
   const user = userEvent.setup();
   const client = createCloudFake();
   render(<CloudManager provider="baidu" client={client} initialAccount={{ id: 'b-1', displayName: 'alice', provider: 'baidu', authMethod: 'web' }} restoreOnMount={false} />);
-  await user.dblClick(await screen.findByText('我的分享'));
+  await user.click(await screen.findByRole('button', { name: '我的分享', exact: true }));
   await screen.findByText(t('cloud.empty.myShares.title'));
   let finish!: () => void;
   client.listCloudShares.mockImplementationOnce(() => new Promise((resolve, reject) => {
@@ -2480,7 +2444,7 @@ it('surfaces the message when opening a web authorization window fails', async (
 
   await user.click(await screen.findByRole('button', { name: '使用网页授权' }));
 
-  expect(await screen.findByRole('status')).toHaveTextContent('无法打开授权窗口');
+  expect(await screen.findByRole('alert')).toHaveTextContent('无法打开授权窗口');
 });
 
 it('prevents duplicate directory submissions while the first operation is pending', async () => {
@@ -2503,17 +2467,42 @@ it('prevents duplicate directory submissions while the first operation is pendin
   expect(await screen.findByRole('status')).toHaveTextContent('新建目录成功');
 });
 
-it('treats closing the upload picker as a cancellation instead of a success', async () => {
+it.each(['上传文件', '上传文件夹'])('treats cancelling the native %s picker as a cancellation instead of a success', async (label) => {
   const user = userEvent.setup();
-  const client = createCloudFake({ pickAndUploadFiles: vi.fn().mockResolvedValue({ uploaded: [], failures: [] }) });
+  const client = createCloudFake({ pickCloudUploadFiles: vi.fn().mockResolvedValue([]), pickCloudUploadDirectory: vi.fn().mockResolvedValue(null) });
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
 
   await screen.findByRole('tree', { name: '夸克网盘文件' });
-  await user.click(screen.getByRole('button', { name: '上传' }));
-  await user.click(within(await screen.findByRole('dialog', { name: '选择上传内容' })).getByRole('button', { name: '取消' }));
+  await user.click(screen.getByRole('button', { name: label, exact: true }));
   expect(client.uploadCloudFiles).not.toHaveBeenCalled();
   expect(client.pickAndUploadFiles).not.toHaveBeenCalled();
   expect(screen.queryByText(/上传成功|已上传/)).not.toBeInTheDocument();
+  expect(client.listCloudDirectory).toHaveBeenCalledTimes(1);
+});
+
+it('prevents duplicate native pickers and ignores a pending selection after leaving the workspace', async () => {
+  let select!: (paths: string[]) => void;
+  const client = createCloudFake({ pickCloudUploadFiles: vi.fn(() => new Promise<string[]>(resolve => { select = resolve; })) });
+  const props = { provider: 'quark' as const, client, initialAccount: { id: 'q-1', displayName: 'alice', provider: 'quark' as const, authMethod: 'web' as const }, restoreOnMount: false };
+  const { rerender } = render(<CloudManager {...props} />);
+  await screen.findByRole('tree');
+  const upload = screen.getByRole('button', { name: '上传文件', exact: true });
+  fireEvent.click(upload); fireEvent.click(upload);
+  expect(client.pickCloudUploadFiles).toHaveBeenCalledOnce();
+  expect(screen.getByRole('button', { name: '上传文件夹', exact: true })).toBeDisabled();
+  rerender(<CloudManager {...props} workspaceVisible={false} />);
+  await act(async () => { select(['C:/a.txt']); });
+  expect(client.uploadCloudFiles).not.toHaveBeenCalled();
+});
+
+it('reports native picker failures through the fixed feedback region', async () => {
+  const client = createCloudFake({ pickCloudUploadDirectory: vi.fn().mockRejectedValue(new Error('系统窗口不可用')) });
+  render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
+  await screen.findByRole('tree');
+  await userEvent.click(screen.getByRole('button', { name: '上传文件夹', exact: true }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('系统窗口不可用');
+  expect(screen.getByRole('button', { name: '上传文件夹', exact: true })).toBeEnabled();
+  expect(client.uploadCloudFiles).not.toHaveBeenCalled();
 });
 
 it.each([false, true])('preserves the upload receipt when directory confirmation asks for authorization (partial=%s)', async (partial) => {
@@ -2532,8 +2521,7 @@ it.each([false, true])('preserves the upload receipt when directory confirmation
   render(<CloudManager provider="baidu" client={client} initialAccount={{ id: 'b-1', displayName: 'alice', provider: 'baidu', authMethod: 'web' }} restoreOnMount={false} />);
 
   await screen.findByText('现有文件.txt');
-  await user.click(screen.getByRole('button', { name: '上传', exact: true }));
-  await confirmAllLocalUploads(user);
+  await user.click(screen.getByRole('button', { name: '上传文件', exact: true }));
   const receipt = partial ? /成功 1 项，失败 1 项.*HTTP 200, errno -6/ : /已上传 1 项/;
   expect((await screen.findAllByText(text => receipt.test(text) && text.includes('列表刷新失败')))[0]).toBeVisible();
   expect(screen.getByText('现有文件.txt')).toBeVisible();
@@ -2564,8 +2552,7 @@ it.each([
   render(<CloudManager provider="baidu" client={client} initialAccount={{ id: 'b-1', displayName: 'alice', provider: 'baidu', authMethod: 'web' }} restoreOnMount={false} />);
 
   await screen.findByRole('tree');
-  await user.click(screen.getByRole('button', { name: '上传', exact: true }));
-  await confirmAllLocalUploads(user);
+  await user.click(screen.getByRole('button', { name: '上传文件', exact: true }));
   expect((await screen.findAllByText(notice))[0]).toBeVisible();
   expect(screen.getByRole('tree')).toBeVisible();
   expect(screen.queryByRole('button', { name: /授权并继续上传|重新网页授权/ })).not.toBeInTheDocument();
@@ -2586,13 +2573,12 @@ it('resumes a Baidu password upload once after the user authorizes the same acco
   render(<CloudManager provider="baidu" client={client} initialAccount={account} restoreOnMount={false} />);
   await user.dblClick(await screen.findByText('归档'));
   await screen.findByText('说明.txt');
-  await user.click(screen.getByRole('button', { name: '上传', exact: true }));
-  await confirmAllLocalUploads(user);
+  await user.click(screen.getByRole('button', { name: '上传文件', exact: true }));
 
   const authorize = { name: /授权并继续上传/ };
   expect(await screen.findByRole('button', authorize)).toBeVisible();
   expect(client.beginCloudAuthorization).not.toHaveBeenCalled();
-  expect(uploadCloudFiles).toHaveBeenNthCalledWith(1, 'baidu', 'folder-1', ['C:/a.txt', 'C:/b.txt'], expect.any(Function));
+  expect(uploadCloudFiles).toHaveBeenNthCalledWith(1, 'baidu', 'folder-1', ['C:/a.txt', 'C:/b.txt'], expect.any(Function), 'b-1');
   await user.click(screen.getByRole('button', authorize));
   expect(client.beginCloudAuthorization).toHaveBeenCalledWith('baidu', 'b-1');
   await act(async () => { client.emitAuthorization(account); });
@@ -2604,7 +2590,7 @@ it('resumes a Baidu password upload once after the user authorizes the same acco
   await act(async () => { client.emitAuthorization({ ...account, authMethod: 'web' }); });
   await waitFor(() => expect(uploadCloudFiles).toHaveBeenCalledTimes(2));
   expect(uploadCloudFiles).toHaveBeenNthCalledWith(2, 'baidu', 'folder-1', ['C:/b.txt'], expect.any(Function), 'b-1');
-  expect(client.listLocalUploadEntries).toHaveBeenCalledTimes(1);
+  expect(client.pickCloudUploadFiles).toHaveBeenCalledTimes(1);
   expect(client.listCloudDirectory).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole('button', authorize)).not.toBeInTheDocument();
   expect(client.beginCloudAuthorization).toHaveBeenCalledTimes(2);
@@ -2620,11 +2606,11 @@ it('preserves the Baidu upload receipt when the account changes before the autho
   });
   render(<CloudManager provider="baidu" client={client} initialAccount={{ id: 'b-1', displayName: 'alice', provider: 'baidu', authMethod: 'password' }} restoreOnMount={false} />);
   await screen.findByRole('tree');
-  await user.click(screen.getByRole('button', { name: '上传', exact: true }));
-  await confirmAllLocalUploads(user);
+  await user.click(screen.getByRole('button', { name: '上传文件', exact: true }));
   await user.click(await screen.findByRole('button', { name: /授权并继续上传/ }));
   expect(await screen.findByText(/授权账号与当前会话不一致/)).toBeVisible();
-  expect(screen.getByText(/成功 0 项，失败 1 项/)).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '查看详情' }));
+  expect(within(screen.getByRole('dialog', { name: '详细信息' })).getByText(/成功 0 项，失败 1 项/)).toBeVisible();
   expect(client.uploadCloudFiles).toHaveBeenCalledTimes(1);
 });
 
@@ -2637,8 +2623,7 @@ it.each([[undefined], [2], [0, 0]])('keeps a Baidu upload with unmatchable faile
   });
   render(<CloudManager provider="baidu" client={client} initialAccount={{ id: 'b-1', displayName: 'alice', provider: 'baidu', authMethod: 'password' }} restoreOnMount={false} />);
   await screen.findByRole('tree');
-  await user.click(screen.getByRole('button', { name: '上传', exact: true }));
-  await confirmAllLocalUploads(user);
+  await user.click(screen.getByRole('button', { name: '上传文件', exact: true }));
   expect((await screen.findAllByText(/百度网盘登录已失效/))[0]).toBeVisible();
   expect(screen.queryByRole('button', { name: /授权并继续上传/ })).not.toBeInTheDocument();
   expect(client.uploadCloudFiles).toHaveBeenCalledTimes(1);
@@ -2665,15 +2650,14 @@ it('keeps selected upload paths and retries only authorization-failed files afte
   render(<CloudManager provider="pikpak" client={client} initialAccount={{ id: 'p-1', displayName: 'alice', provider: 'pikpak', authMethod: 'web' }} restoreOnMount={false} />);
 
   await screen.findByRole('tree', { name: 'PikPak 网盘文件' });
-  await user.click(screen.getByRole('button', { name: '上传' }));
-  await confirmAllLocalUploads(user);
+  await user.click(screen.getByRole('button', { name: '上传文件' }));
   await user.click(await screen.findByRole('button', { name: '打开 PikPak 网盘 授权并继续上传' }));
   await act(async () => { client.emitAuthorization({ id: 'p-1', displayName: 'alice', provider: 'pikpak', authMethod: 'web' }); });
 
   await waitFor(() => expect(uploadCloudFiles).toHaveBeenCalledTimes(2));
-  expect(uploadCloudFiles).toHaveBeenNthCalledWith(1, 'pikpak', '0', ['C:/a.txt', 'C:/b.txt'], expect.any(Function));
-  expect(uploadCloudFiles).toHaveBeenNthCalledWith(2, 'pikpak', '0', ['C:/b.txt'], expect.any(Function));
-  expect(client.listLocalUploadEntries).toHaveBeenCalledTimes(1);
+  expect(uploadCloudFiles).toHaveBeenNthCalledWith(1, 'pikpak', '0', ['C:/a.txt', 'C:/b.txt'], expect.any(Function), 'p-1');
+  expect(uploadCloudFiles).toHaveBeenNthCalledWith(2, 'pikpak', '0', ['C:/b.txt'], expect.any(Function), 'p-1');
+  expect(client.pickCloudUploadFiles).toHaveBeenCalledTimes(1);
 });
 
 it.each([
@@ -2694,9 +2678,8 @@ it.each([
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
 
   await screen.findByRole('tree', { name: '夸克网盘文件' });
-  await user.click(screen.getByRole('button', { name: '上传' }));
+  await user.click(screen.getByRole('button', { name: '上传文件' }));
 
-  await confirmAllLocalUploads(user);
   expect(await screen.findByRole('alert')).toHaveTextContent(`成功 ${uploaded.length} 项，失败 1 项：失败.txt：网络中断`);
   expect(listCloudDirectory).toHaveBeenCalledTimes(uploaded.length ? 2 : 1);
 });
@@ -2719,7 +2702,7 @@ it('opens Baidu recycle-bin verification and waits for an explicit retry of perm
   });
   render(<CloudManager provider="baidu" client={client} initialAccount={{ id: 'b-1', displayName: 'alice', provider: 'baidu', authMethod: 'web' }} restoreOnMount={false} />);
 
-  await user.dblClick(await screen.findByText('回收站'));
+  await user.click(await screen.findByRole('button', { name: '回收站', exact: true }));
   await user.click(await screen.findByText('待验证.txt'));
   await user.click(screen.getByRole('button', { name: '永久删除' }));
   await user.click(within(screen.getByRole('alertdialog', { name: '确认永久删除' })).getByRole('button', { name: '永久删除', exact: true }));
@@ -2756,7 +2739,7 @@ it('localizes a Baidu verification account mismatch without retrying permanent d
   });
   render(<CloudManager provider="baidu" client={client} initialAccount={{ id: 'b-1', displayName: 'alice', provider: 'baidu', authMethod: 'web' }} restoreOnMount={false} />);
 
-  await user.dblClick(await screen.findByText('回收站'));
+  await user.click(await screen.findByRole('button', { name: '回收站', exact: true }));
   await user.click(await screen.findByText('verify.txt'));
   await user.click(screen.getByRole('button', { name: '永久删除' }));
   await user.click(within(screen.getByRole('alertdialog', { name: '确认永久删除' })).getByRole('button', { name: '永久删除', exact: true }));
@@ -2783,8 +2766,7 @@ it.each(['quark', 'pikpak', 'baidu', 'tianyi', 'aliyun', 'xunlei', 'uc'] as cons
   render(<CloudManager provider={provider} client={client} initialAccount={{ id: `${provider}-1`, displayName: 'alice', provider, authMethod: 'web' }} restoreOnMount={false} />);
 
   await screen.findByRole('tree');
-  await user.click(screen.getByRole('button', { name: '上传' }));
-  await confirmAllLocalUploads(user);
+  await user.click(screen.getByRole('button', { name: '上传文件' }));
 
   expect(await screen.findByText('已确认.txt')).toBeVisible();
   expect(listCloudDirectory).toHaveBeenCalledTimes(3);
@@ -2801,8 +2783,7 @@ it('confirms redirected PikPak uploads in the actual destination and displays th
   const client = createCloudFake({ listCloudDirectory, uploadCloudFiles: vi.fn().mockResolvedValue({ uploaded: [uploaded], failures: [] }) });
   render(<CloudManager provider="pikpak" client={client} initialAccount={{ id: 'p-1', displayName: 'alice', provider: 'pikpak', authMethod: 'web' }} restoreOnMount={false} />);
   await screen.findByRole('tree');
-  await user.click(screen.getByRole('button', { name: '上传' }));
-  await confirmAllLocalUploads(user);
+  await user.click(screen.getByRole('button', { name: '上传文件' }));
   expect(await screen.findByText('上传成功.txt')).toBeVisible();
   expect(await screen.findByText('已上传 1 项；已转到上传目录：My Upload')).toBeVisible();
   expect(screen.queryByText(/服务端目录尚未同步/)).not.toBeInTheDocument();
@@ -2819,8 +2800,7 @@ it.each([false, true])('confirms directory upload roots without mistaking descen
   const client = createCloudFake({ listCloudDirectory, uploadCloudFiles: vi.fn().mockResolvedValue({ uploaded: mixed ? [folder, child, redirected] : [folder, child], failures: [] }) });
   render(<CloudManager provider="pikpak" client={client} initialAccount={{ id: 'p-1', displayName: 'alice', provider: 'pikpak', authMethod: 'web' }} restoreOnMount={false} />);
   await screen.findByRole('tree');
-  await user.click(screen.getByRole('button', { name: '上传' }));
-  await confirmAllLocalUploads(user);
+  await user.click(screen.getByRole('button', { name: '上传文件' }));
   await waitFor(() => expect(listCloudDirectory).toHaveBeenCalledTimes(mixed ? 3 : 2));
   expect(screen.getByText('新上传目录')).toBeVisible();
   expect(listCloudDirectory).not.toHaveBeenCalledWith('pikpak', folder.id);
@@ -2843,27 +2823,27 @@ it('refreshes an upload outcome before offering inline reauthorization for expir
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
 
   await screen.findByRole('tree', { name: '夸克网盘文件' });
-  await user.click(screen.getByRole('button', { name: '上传' }));
+  await user.click(screen.getByRole('button', { name: '上传文件' }));
 
-  await confirmAllLocalUploads(user);
   expect(await screen.findByRole('alert')).toHaveTextContent('上传需要网页验证');
   expect(screen.getByRole('alert')).toHaveTextContent('登录已过期');
   expect(screen.getByRole('button', { name: '打开 夸克网盘 授权并继续上传' })).toBeVisible();
   expect(listCloudDirectory).toHaveBeenCalledTimes(2);
 });
 
-it('opens the same mixed picker from the file-area upload context command', async () => {
+it.each([
+  ['上传文件', 'pickCloudUploadFiles', ['C:/a.txt', 'C:/b.txt']],
+  ['上传文件夹', 'pickCloudUploadDirectory', ['C:/Photos']],
+] as const)('opens the native picker from the file-area %s context command', async (label, picker, paths) => {
   const user = userEvent.setup();
   const client = createCloudFake();
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
 
   const tree = await screen.findByRole('tree', { name: '夸克网盘文件' });
   fireEvent.contextMenu(tree, { clientX: 100, clientY: 100 });
-  await user.click(screen.getByRole('menuitem', { name: '上传' }));
-
-  expect(await screen.findByRole('dialog', { name: '选择上传内容' })).toBeVisible();
-  await confirmAllLocalUploads(user);
-  expect(client.uploadCloudFiles).toHaveBeenCalledWith('quark', '0', ['C:/a.txt', 'C:/b.txt'], expect.any(Function));
+  await user.click(screen.getByRole('menuitem', { name: label }));
+  expect(client[picker]).toHaveBeenCalledOnce();
+  expect(client.uploadCloudFiles).toHaveBeenCalledWith('quark', '0', paths, expect.any(Function), 'q-1');
 });
 
 it('automatically completes a renewed web authorization after credentials expire', async () => {
@@ -2893,7 +2873,7 @@ it.each([
     { id: 'copy-test', url, name: '复制测试.pdf', kind: 'file', sourceFileIds: ['file-1'], passCode: 'a7B2' }
   ]) });
   render(<CloudManager provider={provider} client={client} initialAccount={{ id: 'test', displayName: 'alice', provider, authMethod: 'web' }} restoreOnMount={false} />);
-  await user.dblClick(await screen.findByText('我的分享'));
+  await user.click(await screen.findByRole('button', { name: '我的分享', exact: true }));
   fireEvent.contextMenu(await screen.findByText('复制测试.pdf'));
   await user.click(screen.getByRole('menuitem', { name: '复制分享链接' }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(expected));
@@ -2915,15 +2895,14 @@ it.each([
   render(<CloudManager provider="xunlei" client={client} initialAccount={{ id: 'x-1', displayName: 'alice', provider: 'xunlei', authMethod: 'web' }} restoreOnMount={false} />);
   await screen.findByRole('tree');
   if (operation === 'shares') {
-    await user.dblClick(await screen.findByText('我的分享'));
+    await user.click(await screen.findByRole('button', { name: '我的分享', exact: true }));
   } else if (operation === 'mkdir') {
     await user.click(screen.getByRole('button', { name: '新建目录' }));
     await user.type(screen.getByLabelText('目录名称'), 'diagnostic');
     await user.click(screen.getByRole('button', { name: '确认新建目录' }));
   } else {
-    await user.click(screen.getByRole('button', { name: '上传', exact: true }));
-    await confirmAllLocalUploads(user);
-  }
+    await user.click(screen.getByRole('button', { name: '上传文件', exact: true }));
+    }
   expect((await screen.findAllByText(reason === 'metadata_missing' ? /XL-LOCAL-MISSING/ : /XL-LOCAL-EXPIRED/)).length).toBeGreaterThan(0);
   expect(screen.getByText('报告.pdf')).toBeVisible();
   expect(screen.queryByRole('button', { name: '重新网页授权' })).not.toBeInTheDocument();
@@ -2980,7 +2959,7 @@ it('shows the MEGA recycle bin and shared-with-me virtual folders at the root', 
   expect(await screen.findByText('报告.pdf')).toBeVisible();
   expect(screen.getByText('回收站')).toBeVisible();
   expect(screen.getByText('与我共享')).toBeVisible();
-  expect(screen.getByRole('button', { name: '上传', exact: true })).toBeVisible();
+  expect(screen.getByRole('button', { name: '上传文件', exact: true })).toBeVisible();
   expect(screen.getByRole('button', { name: '新建目录' })).toBeVisible();
 });
 
@@ -2991,11 +2970,11 @@ it('opens MEGA shared-with-me read-only: no upload or new-folder entries, at any
   await user.dblClick(await screen.findByText('与我共享'));
   expect(await screen.findByText('朋友的资料')).toBeVisible();
   expect(client.listCloudDirectory).toHaveBeenCalledWith('mega', incomingSharesId);
-  expect(screen.queryByRole('button', { name: '上传', exact: true })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '上传文件', exact: true })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '新建目录' })).not.toBeInTheDocument();
   await user.dblClick(screen.getByText('朋友的资料'));
   expect(await screen.findByText('共享说明.txt')).toBeVisible();
-  expect(screen.queryByRole('button', { name: '上传', exact: true })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '上传文件', exact: true })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '新建目录' })).not.toBeInTheDocument();
 });
 
@@ -3022,4 +3001,50 @@ it('keeps pass code and expiration controls in the Quark share dialog', async ()
   expect(within(dialog).getByRole('textbox', { name: '提取码' })).toBeVisible();
   expect(within(dialog).getByRole('combobox', { name: '有效期' })).toBeVisible();
   expect(dialog).not.toHaveTextContent(t('cloud.share.linkOnlyNote'));
+});
+
+it('applies provider capabilities to toolbar, tabs, contextual and keyboard actions', async () => {
+  const user = userEvent.setup();
+  const descriptor = { ...cloudCatalog[0], capabilities: { ...cloudCatalog[0].capabilities, upload: false, createDirectory: false, rename: false, move: false, copy: false, trash: false, delete: false, restore: false, shareCreate: false, shareList: false } };
+  const client = createCloudFake();
+  render(<NativeCloudManager descriptor={descriptor} provider="quark" client={client} initialAccount={{ id: 'q', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false}/>);
+  const file = await screen.findByText('报告.pdf');
+  expect(screen.queryByRole('button', { name: '上传文件', exact: true })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '新建目录', exact: true })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '我的分享', exact: true })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '回收站', exact: true })).not.toBeInTheDocument();
+  fireEvent.contextMenu(file);
+  expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['下载']);
+  await user.keyboard('{Escape}');
+  fireEvent.keyDown(screen.getByRole('tree'), { key: 'F2' });
+  fireEvent.keyDown(screen.getByRole('tree'), { key: 'Delete' });
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  expect(client.renameCloudFile).not.toHaveBeenCalled();
+  expect(client.trashCloudFiles).not.toHaveBeenCalled();
+});
+
+it('preserves the same real file selection between list and icon views', async () => {
+  const user = userEvent.setup();
+  render(<CloudManager provider="quark" client={createCloudFake()} initialAccount={{ id: 'q', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false}/>);
+  const checkbox = await screen.findByRole('checkbox', { name: '选择 报告.pdf' });
+  await user.click(checkbox);
+  await user.click(screen.getByRole('button', { name: '图标', exact: true }));
+  expect(screen.getByRole('tree')).toHaveClass('cloud-list--grid');
+  expect(checkbox).toBeChecked();
+  expect(screen.getByRole('button', { name: '报告.pdf的更多操作' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '列表', exact: true }));
+  expect(screen.getByRole('tree')).toHaveClass('cloud-list--list');
+  expect(checkbox).toBeChecked();
+});
+
+it('keeps share creation failures in the active dialog feedback region', async () => {
+  const user = userEvent.setup();
+  render(<CloudManager provider="quark" client={createCloudFake({ createCloudShare: vi.fn().mockRejectedValue(new Error('分享服务不可用')) })} initialAccount={{ id: 'q', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false}/>);
+  fireEvent.contextMenu(await screen.findByText('报告.pdf'));
+  await user.click(screen.getByRole('menuitem', { name: '分享' }));
+  const dialog = screen.getByRole('dialog', { name: '创建分享链接' });
+  await user.click(within(dialog).getByRole('button', { name: '创建分享链接' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('分享服务不可用');
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
 });

@@ -440,3 +440,11 @@ it('does not fabricate a connection configuration outside the desktop runtime', 
   await expect(getAgentConnectionInfo('en')).rejects.toThrow('桌面程序');
   expect(native.invoke).not.toHaveBeenCalled();
 });
+
+it('returns structured provider authorization requirements without treating them as download tasks', async () => {
+  const { parseDownload } = await import('./api');
+  native.invoke.mockResolvedValueOnce({ kind: 'authorization_required', provider: 'quark', reason: 'credentials_expired' });
+  await expect(parseDownload('https://pan.quark.cn/s/example', undefined, true)).resolves.toEqual({
+    shareAuthorizationRequired: { provider: 'quark', reason: 'credentials_expired' },
+  });
+});

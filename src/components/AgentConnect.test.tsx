@@ -32,12 +32,14 @@ it('offers JSON as the primary copy action and keeps the AI setup prompt availab
   const jsonButton = screen.getByRole('button', { name: '复制 MCP JSON' });
   const promptButton = screen.getByRole('button', { name: '复制 AI 接入提示词' });
   expect(screen.getAllByRole('button')).toEqual([jsonButton, promptButton]);
-  expect(jsonButton).toHaveClass('primary');
-  expect(promptButton).toHaveClass('secondary');
+  expect(jsonButton).toHaveClass('vd-primary');
+  expect(promptButton).toHaveClass('vd-secondary');
   expect(jsonButton).toBeDisabled();
   await waitFor(() => expect(jsonButton).toBeEnabled());
   expect(load).toHaveBeenCalledWith('zh-CN');
-  expect(screen.getByText(info.executablePath)).toBeVisible();
+  const program = screen.getByText(info.executablePath);
+  expect(program).toBeVisible();
+  expect(program.compareDocumentPosition(jsonButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   await user.click(jsonButton);
   expect(clipboard).toHaveBeenLastCalledWith(info.configJson);
   expect(screen.getByRole('status')).toHaveTextContent('MCP JSON 已复制');
@@ -85,4 +87,13 @@ it('keeps copying disabled when loading fails and lets the user retry', async ()
   expect(screen.getByRole('button', { name: '复制 MCP JSON' })).toBeDisabled();
   await user.click(screen.getByRole('button', { name: '重新检查' }));
   await waitFor(() => expect(screen.getByRole('button', { name: '复制 MCP JSON' })).toBeEnabled());
+});
+
+
+it('routes connection failures to the shared channel without a second local alert', async () => {
+  const onNotice = vi.fn();
+  render(<AgentConnect loadConnectionInfo={vi.fn().mockRejectedValue(new Error('offline'))} onNotice={onNotice} />);
+  await waitFor(() => expect(onNotice).toHaveBeenCalledWith({ kind: 'error', message: expect.stringContaining('无法读取接入信息') }));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '重新检查' })).toBeVisible();
 });

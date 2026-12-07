@@ -50,8 +50,6 @@
 }
 :root[data-theme="night-violet"]{color-scheme:dark;--canvas:#171421;--header:#1d1828;--sidebar:#211b2e;--surface:#241e31;--surface-soft:#2b243a;--surface-hover:#382e4d;--text:#f3eefb;--muted:#b2a8c0;--soft:#82778f;--border:#3a3148;--border-strong:#4a3e5c;--accent:#ae91f5;--accent-hover:#bea7f8;--accent-soft:#44356a;--accent-text:#c8b5fb;--launcher-logo-left:#eee6ff;--launcher-logo-right:#dcd0f4;--success:#51c69d;--danger:#ff8093;--warning:#efb76b;--modal-scrim:rgba(10,15,24,.58);--modal-shadow:0 25px 80px rgba(0,0,0,.42);--shadow:0 16px 46px rgba(0,0,0,.32)}
 *{box-sizing:border-box}
-#root,#root *{-webkit-user-select:none;user-select:none}
-#root input,#root textarea,#root [contenteditable="true"]{-webkit-user-select:text;user-select:text}
 html,body,#root{width:100%;min-width:320px;min-height:100%;margin:0}
 body{min-height:100vh;overflow:hidden;background:var(--canvas);color:var(--text);transition:background .18s,color .18s}
 html.launcher-window,html.launcher-window body,html.launcher-window #root{min-width:0;min-height:0;overflow:hidden;background:transparent!important}html.launcher-window body{transition:none}
@@ -312,8 +310,8 @@ button,input,textarea{font:inherit}button{color:inherit}
 .cloud-share-options .cloud-share-checkbox input[type="checkbox"]{flex:0 0 auto;margin:0}
 
 /* Typography stays regular by default; hierarchy comes from size, color, and spacing. */
-body *{font-weight:400!important}
-.brand h1,.speed-summary strong,.transfer-live .transfer-speed{font-weight:700!important}
+body:not(:has(.v009-workspace)) *{font-weight:400!important}
+body:not(:has(.v009-workspace)) :is(.brand h1,.speed-summary strong,.transfer-live .transfer-speed){font-weight:700!important}
 .cloud-provider-auths .cloud-manager{font-size:13px}.cloud-provider-auths .cloud-heading h2{font-size:18px}.cloud-provider-auths .cloud-manager button,.cloud-provider-auths .cloud-manager input{font-size:13px}.cloud-provider-auths .cloud-authorization-feedback,.cloud-provider-auths .cloud-operation-status{font-size:11px}.cloud-provider-auths .cloud-connected-account .cloud-account-name{font-size:13px}
 .cloud-operation-status{display:flex;align-items:center;justify-content:space-between;gap:12px}.cloud-authorization-continuation{flex:0 0 auto}
 .cloud-upload-status-content{display:grid;gap:6px;min-width:0;flex:1;overflow-wrap:anywhere}.cloud-upload-status-content p{margin:0}

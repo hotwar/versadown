@@ -1,9 +1,19 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { useState } from 'react';
 import { vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { DownloadQueue, taskContextMenuPosition } from './DownloadQueue';
+
+function taskRow(name: string): HTMLElement {
+  return screen.getByText(name).closest<HTMLElement>('.task-row, .child-row')!;
+}
+function taskState(name: string): HTMLElement {
+  return taskRow(name).querySelector<HTMLElement>('.task-state')!;
+}
+function expectStateDetails(name: string, text: string) {
+  expect(taskState(name).getAttribute('title')).toContain(text);
+}
 
 it('reorders all selected top-level tasks with pointer events when native HTML dragging is unavailable', () => {
   class TestPointerEvent extends MouseEvent {
@@ -71,6 +81,11 @@ it('does not hijack Ctrl+A while editing or when a dialog is open', () => {
       selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} /></>);
   expect(fireEvent.keyDown(document, { key: 'a', ctrlKey: true })).toBe(true);
   expect(document.querySelectorAll('.task-row[aria-selected="true"]')).toHaveLength(0);
+  rerender(<><dialog open>Upload picker</dialog>
+    <DownloadQueue tasks={[{ id: 'one', name: 'one.zip', kind: 'file', status: 'paused', progress: 0 }]}
+      selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} /></>);
+  expect(fireEvent.keyDown(document, { key: 'a', ctrlKey: true })).toBe(true);
+  expect(document.querySelectorAll('.task-row[aria-selected="true"]')).toHaveLength(0);
 });
 
 it('shows downloading peer counts after the peer-to-peer task type', () => {
@@ -82,31 +97,27 @@ it('shows downloading peer counts after the peer-to-peer task type', () => {
     { id: 'file', name: 'file.iso', kind: 'file', status: 'downloading', progress: 25, connections: 99 },
   ]} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
 
-  const magnetPeers = screen.getByText('(3/8)');
-  const torrentPeers = screen.getByText('(1/4)');
-  const ed2kPeers = screen.getByText('(2/0)');
-  expect(magnetPeers.closest('.task-subtitle')).toHaveTextContent('磁力任务(3/8)');
-  expect(torrentPeers.closest('.task-subtitle')).toHaveTextContent('BT 种子(1/4)');
-  expect(ed2kPeers.closest('.task-subtitle')).toHaveTextContent('ED2K 下载(2/0)');
-  expect(magnetPeers.closest('.task-copy')).toBeNull();
-  expect(screen.queryByText('(6/9)')).not.toBeInTheDocument();
-  expect(screen.queryByText('(99/0)')).not.toBeInTheDocument();
+  expectStateDetails('movie.mkv', '(3/8)');
+  expectStateDetails('bundle', '(1/4)');
+  expectStateDetails('archive.zip', '(2/0)');
+  expect(taskRow('movie.mkv').querySelector('.task-source')).toHaveTextContent('Magnet');
+  expect(taskState('paused.torrent').getAttribute('title')).not.toContain('(6/9)');
+  expect(taskState('file.iso').getAttribute('title')).not.toContain('(99/0)');
 });
 
-it('uses one queued control with the regular task menu until aria2 promotes the task', async () => {
+it('lets queued tasks pause and use the regular menu before aria2 promotes them', async () => {
   const user = userEvent.setup();
   const onCommand = vi.fn();
   const { rerender } = render(<DownloadQueue tasks={[
     { id: 'queued-task', name: 'waiting.zip', kind: 'file', status: 'queued', progress: 0 },
   ]} selectedTaskId={null} onSelect={() => {}} onCommand={onCommand} />);
 
-  const queued = screen.getByRole('button', { name: 'waiting.zip 排队中' });
-  expect(queued).toHaveTextContent('排队中');
-  expect(queued).toBeEnabled();
-  expect(queued).toHaveAttribute('aria-haspopup', 'menu');
-  expect(screen.queryByRole('button', { name: '更多操作 waiting.zip' })).not.toBeInTheDocument();
-  expect(queued.closest('.task-actions')?.querySelectorAll('button')).toHaveLength(1);
-  await user.click(queued);
+  expect(taskState('waiting.zip')).toHaveTextContent('排队中');
+  const pause = screen.getByRole('button', { name: '暂停 waiting.zip' });
+  expect(pause).toBeEnabled();
+  await user.click(pause);
+  expect(onCommand).toHaveBeenCalledWith('queued-task', 'pause');
+  await user.click(screen.getByRole('button', { name: '更多操作 waiting.zip' }));
   expect(screen.getByRole('menu', { name: 'waiting.zip任务菜单' })).toBeVisible();
   expect(screen.getByRole('menuitem', { name: '打开下载目录' })).toBeVisible();
   expect(screen.getByRole('menuitem', { name: '删除任务' })).toBeVisible();
@@ -127,7 +138,8 @@ it('shows a sharing marker only for completed peer-to-peer tasks that are still 
   ]} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
 
   expect(screen.getByText('P2P 分享中')).toBeVisible();
-  expect(screen.getAllByText(/2026-09-11 11:02/)).toHaveLength(2);
+  expectStateDetails('sharing.mkv', '2026-09-11 11:02');
+  expectStateDetails('finished.zip', '2026-09-11 11:02');
   expect(screen.getAllByText('P2P 分享中')).toHaveLength(1);
 });
 
@@ -150,8 +162,10 @@ it('shows live speed and downloaded bytes for expanded directory and file rows',
   await user.click(screen.getByRole('button', { name: '展开 传输目录' }));
   await user.click(screen.getByRole('button', { name: '展开 子目录' }));
   const rows = container.querySelectorAll('.child-row');
-  expect(rows[0].querySelector('.child-transfer-size')).toHaveTextContent('512 KB / 2 MB');
-  expect(rows[1].querySelector('.child-transfer-size')).toHaveTextContent('512 KB / 2 MB');
+  expect(rows[0].querySelector('.child-downloaded')).toHaveTextContent('512 KB');
+  expect(rows[0].querySelector('.child-total')).toHaveTextContent('2 MB');
+  expect(rows[1].querySelector('.child-downloaded')).toHaveTextContent('512 KB');
+  expect(rows[1].querySelector('.child-total')).toHaveTextContent('2 MB');
   expect(rows[0].querySelector('.child-speed')).toHaveTextContent('256 KB/s');
   expect(rows[1].querySelector('.child-speed')).toHaveTextContent('128 KB/s');
 });
@@ -171,49 +185,35 @@ it('preserves completed file sizes and hides stale speed for paused children', a
   }]} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
   await user.click(screen.getByRole('button', { name: '展开 大小目录' }));
   const rows = container.querySelectorAll('.child-row');
-  expect(rows[0].querySelector('.child-transfer-size')).toHaveTextContent('512 KB / 2 MB');
-  expect(rows[0].querySelector('.child-speed')).toBeNull();
-  expect(rows[1].querySelector('.child-transfer-size')).toHaveTextContent('128 KB / 未知');
+  expect(rows[0].querySelector('.child-downloaded')).toHaveTextContent('512 KB');
+  expect(rows[0].querySelector('.child-total')).toHaveTextContent('2 MB');
+  expect(rows[0].querySelector('.child-speed')).toHaveTextContent('—');
+  expect(rows[1].querySelector('.child-downloaded')).toHaveTextContent('128 KB');
+  expect(rows[1].querySelector('.child-total')).toHaveTextContent('—');
   expect(rows[1].querySelector('.child-speed')).toHaveTextContent('0 B/s');
-  expect(rows[2].querySelector('.child-transfer-size')).toHaveTextContent('4 MB');
-  expect(rows[2].querySelector('.child-speed')).toBeNull();
+  expect(rows[2].querySelector('.child-total')).toHaveTextContent('4 MB');
+  expect(rows[2].querySelector('.child-downloaded')).toHaveTextContent('4 MB');
+  expect(rows[2].querySelector('.child-speed')).toHaveTextContent('—');
 });
 
 it('places multi-file controls and child progress in stable aligned columns', async () => {
   const user = userEvent.setup();
   const stylesheet = document.createElement('style');
-  stylesheet.textContent = readFileSync('src/styles.css', 'utf8');
+  stylesheet.textContent = readFileSync('src/styles.css', 'utf8') + readFileSync('src/styles/queue-workspace.css', 'utf8');
   document.head.appendChild(stylesheet);
   try {
     const { container } = render(<DownloadQueue tasks={[folderTask]} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
     await user.click(screen.getByRole('button', { name: '展开 Season 1' }));
 
-    const expandSlot = container.querySelector('.expand-slot');
-    const childRow = container.querySelector('.child-row');
-    const childMarker = container.querySelector('.child-name i');
-    const childProgress = container.querySelector('.child-progress');
-    const childProgressValue = container.querySelector('.child-progress-value');
-    const childTransferSize = container.querySelector('.child-transfer-size');
-    const childAction = container.querySelector('.child-actions button');
-
-    expect(getComputedStyle(expandSlot!).gridArea).toBe('auto');
-    expect(getComputedStyle(expandSlot!).left).toBe('0px');
-    expect(getComputedStyle(expandSlot!).width).toBe('22px');
-    expect(getComputedStyle(childRow!).paddingLeft).toBe('21px');
-    expect(getComputedStyle(childRow!).paddingTop).toBe('6px');
-    expect(getComputedStyle(childRow!).paddingBottom).toBe('6px');
-    expect(getComputedStyle(childRow!).fontSize).toBe('13px');
-    expect(childMarker).toBeNull();
-    expect(getComputedStyle(childRow!).gridTemplateColumns).toBe('minmax(0,1fr) minmax(140px,220px) 44px 120px 56px');
-    expect(getComputedStyle(childRow!).paddingRight).toBe('24px');
-    expect(getComputedStyle(childProgress!).justifySelf).toBe('end');
-    expect(childProgress!.querySelector('small')).toBeNull();
-    expect(childProgressValue).toHaveTextContent('50%');
-    expect(childTransferSize).toHaveTextContent('8 MB / 161.2 MB');
-    expect(getComputedStyle(childProgressValue!).textAlign).toBe('right');
-    expect(getComputedStyle(childTransferSize!).textAlign).toBe('right');
-    expect(getComputedStyle(childAction!).width).toBe('26px');
-    expect(getComputedStyle(childAction!).height).toBe('26px');
+    const topRow = container.querySelector('.task-row')!;
+    const childRow = container.querySelector('.child-row')!;
+    expect(topRow.querySelectorAll('[role="cell"]')).toHaveLength(10);
+    expect(childRow.querySelectorAll('[role="cell"]')).toHaveLength(10);
+    expect(getComputedStyle(childRow).gridTemplateColumns).toBe(getComputedStyle(topRow).gridTemplateColumns);
+    expect(childRow.querySelector('.progress-number')).toHaveTextContent('50%');
+    expect(childRow.querySelector('.child-downloaded')).toHaveTextContent('8 MB');
+    expect(childRow.querySelector('.child-total')).toHaveTextContent('161.2 MB');
+    expect(within(childRow as HTMLElement).getByRole('button', { name: '暂停 episode-01.mkv' })).toBeVisible();
   } finally {
     stylesheet.remove();
   }
@@ -244,7 +244,7 @@ it('keeps a folder as one row until the user expands it', async () => {
 it('skips offscreen rendering for collapsed task groups but restores full layout when expanded', async () => {
   const user = userEvent.setup();
   const stylesheet = document.createElement('style');
-  stylesheet.textContent = readFileSync('src/styles.css', 'utf8');
+  stylesheet.textContent = readFileSync('src/styles.css', 'utf8') + readFileSync('src/styles/queue-workspace.css', 'utf8');
   document.head.appendChild(stylesheet);
   try {
     const { container } = render(<DownloadQueue tasks={[folderTask]} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
@@ -302,14 +302,15 @@ it('shows an active cloud directory with the standard transfer metrics', () => {
     onCommand={() => {}}
   />);
 
-  expect(screen.getByText('15.8 MB / 178 MB')).toBeVisible();
+  expect(taskRow('YM-JFSMBYHS').querySelector('.task-downloaded')).toHaveTextContent('15.8 MB');
+  expect(taskRow('YM-JFSMBYHS').querySelector('.task-total')).toHaveTextContent('178 MB');
   expect(screen.queryByText('网盘下载任务')).not.toBeInTheDocument();
-  expect(screen.getByText('剩余 8 分 49 秒')).toBeVisible();
+  expectStateDetails('YM-JFSMBYHS', '剩余 8 分 49 秒');
   expect(screen.getByText('313.5 KB/s')).toBeVisible();
   expect(screen.queryByText('目录任务 · 1 个文件')).not.toBeInTheDocument();
 });
 
-it('places remaining time at the right edge of the task title row', () => {
+it('keeps ETA in the status tooltip and speed in its own column', () => {
   render(<DownloadQueue
     tasks={[{
       id: 'stable-live-metrics', name: 'large-file.bin', kind: 'file', status: 'downloading', progress: 34,
@@ -321,17 +322,14 @@ it('places remaining time at the right edge of the task title row', () => {
     onCommand={() => {}}
   />);
 
-  const eta = screen.getByText('剩余 49 秒');
-  expect(eta).toHaveClass('task-title-eta');
-  expect(eta.closest('.task-copy')).not.toBeNull();
-  expect(eta.closest('.task-progress')).toBeNull();
-  expect(eta.parentElement?.lastElementChild).toBe(eta);
-  expect(screen.getByText('6.6 MB/s')).toHaveClass('transfer-speed');
+  expectStateDetails('large-file.bin', '剩余 49 秒');
+  expect(screen.getByText('6.6 MB/s')).toHaveClass('task-speed');
+  expect(taskRow('large-file.bin').querySelector('.task-progress')).toHaveTextContent('34%');
 });
 
 it('renders completed and active task rows with the same geometry', () => {
   const stylesheet = document.createElement('style');
-  stylesheet.textContent = readFileSync('src/styles.css', 'utf8');
+  stylesheet.textContent = readFileSync('src/styles.css', 'utf8') + readFileSync('src/styles/queue-workspace.css', 'utf8');
   document.head.appendChild(stylesheet);
   try {
     const { container } = render(<DownloadQueue
@@ -354,9 +352,9 @@ it('renders completed and active task rows with the same geometry', () => {
   }
 });
 
-it('renders task download speed in bold', () => {
+it('renders task speed at the compact table weight', () => {
   const stylesheet = document.createElement('style');
-  stylesheet.textContent = readFileSync('src/styles.css', 'utf8');
+  stylesheet.textContent = readFileSync('src/styles.css', 'utf8') + readFileSync('src/styles/queue-workspace.css', 'utf8');
   document.head.appendChild(stylesheet);
   try {
     render(<DownloadQueue
@@ -369,7 +367,8 @@ it('renders task download speed in bold', () => {
       onCommand={() => {}}
     />);
 
-    expect(getComputedStyle(screen.getByText('6.6 MB/s')).fontWeight).toBe('700');
+    expect(screen.getByText('6.6 MB/s')).toHaveClass('task-speed');
+    expect(getComputedStyle(taskRow('large-file.bin')).fontWeight).toBe('400');
   } finally {
     stylesheet.remove();
   }
@@ -468,9 +467,9 @@ it('renders completed cloud-directory media children with full sizes and playbac
 
   await user.click(screen.getByRole('button', { name: '展开 已完成媒体目录' }));
 
-  expect(screen.getByText('1 MB')).toBeVisible();
-  expect(screen.getByText('2 MB')).toBeVisible();
-  expect(screen.getByText('3 MB')).toBeVisible();
+  expect(taskRow('episode.mp4').querySelector('.child-total')).toHaveTextContent('1 MB');
+  expect(taskRow('commentary.mp3').querySelector('.child-total')).toHaveTextContent('2 MB');
+  expect(taskRow('cached.mp4').querySelector('.child-total')).toHaveTextContent('3 MB');
   expect(screen.queryByText('网盘分享下载失败，请重试或重新解析分享链接')).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: '播放 episode.mp4' }));
   expect(onCommand).toHaveBeenLastCalledWith('completed-video-child', 'play_videos');
@@ -478,7 +477,7 @@ it('renders completed cloud-directory media children with full sizes and playbac
   expect(onCommand).toHaveBeenLastCalledWith('completed-audio-child', 'play_videos');
 });
 
-it('shows each completed file time instead of progress in a completed cloud directory', async () => {
+it('keeps each completed file time in its status tooltip alongside full progress', async () => {
   const user = userEvent.setup();
   const onCommand = vi.fn();
   const { container } = render(<DownloadQueue
@@ -497,10 +496,9 @@ it('shows each completed file time instead of progress in a completed cloud dire
   await user.click(screen.getByRole('button', { name: '展开 已完成归档' }));
 
   const fileRow = container.querySelector('.child-row')!;
-  expect(fileRow).toHaveTextContent('2026-09-11 11:02');
+  expectStateDetails('finale.mp4', '2026-09-11 11:02');
   expect(fileRow).toHaveTextContent('1 MB');
-  expect(fileRow.querySelector('.child-progress')).toBeNull();
-  expect(fileRow.querySelector('.child-progress-value')).toBeNull();
+  expect(fileRow.querySelector('.task-progress')).toHaveTextContent('100%');
   await user.click(screen.getByRole('button', { name: '播放 finale.mp4' }));
   expect(onCommand).toHaveBeenLastCalledWith('completed-time-file', 'play_videos');
 });
@@ -527,11 +525,11 @@ it('keeps completed nested directories on their existing progress display', asyn
 
   const directoryRow = container.querySelector('.child-row')!;
   expect(directoryRow).toHaveTextContent('100%');
-  expect(directoryRow.querySelector('.child-progress')).not.toBeNull();
+  expect(directoryRow.querySelector('.task-progress')).not.toBeNull();
   expect(directoryRow.querySelector('.child-completion-time')).toBeNull();
 
   await user.click(screen.getByRole('button', { name: '展开 第二季' }));
-  expect(screen.getByText('2026-09-11 11:02')).toBeVisible();
+  expectStateDetails('finale.mp4', '2026-09-11 11:02');
 });
 
 it('uses file operations instead of transfer status for expanded multi-file tasks and removes local path noise', async () => {
@@ -558,8 +556,9 @@ it('uses file operations instead of transfer status for expanded multi-file task
   expect(screen.getByText('episode-01.mkv')).toBeVisible();
   expect(screen.getByText('readme.txt')).toBeVisible();
   expect(screen.queryByText('D://演示合集/episode-01.mkv')).not.toBeInTheDocument();
-  expect(screen.queryByText('下载中')).not.toBeInTheDocument();
-  expect(screen.getByTitle('1.5 MB / 1 GB')).toBeVisible();
+  expect(taskState('episode-01.mkv')).toHaveTextContent('下载中');
+  expect(taskRow('episode-01.mkv').querySelector('.child-downloaded')).toHaveTextContent('1.5 MB');
+  expect(taskRow('episode-01.mkv').querySelector('.child-total')).toHaveTextContent('1 GB');
   expect(screen.queryByText('1572864 B / 1073741824 B')).not.toBeInTheDocument();
 
   await user.click(screen.getByRole('button', { name: '暂停 episode-01.mkv' }));
@@ -633,11 +632,9 @@ it('keeps magnet metadata on the compact transfer-metrics row', () => {
 
   expect(screen.getByText('Lanterns.S01E04.1080p.HMAX.WEBRip.AAC5.1.10bits.x265-Rapta')).toBeVisible();
   expect(screen.queryByText(source)).not.toBeInTheDocument();
-  const metadata = screen.getByText('磁力任务 · 正在获取文件信息');
-  expect(metadata).toBeVisible();
-  expect(metadata.closest('.transfer-metrics')).not.toBeNull();
-  expect(metadata.closest('.task-copy')).toBeNull();
-  expect(metadata.querySelector('.task-metadata-indicator')).toBeVisible();
+  expectStateDetails('Lanterns.S01E04.1080p.HMAX.WEBRip.AAC5.1.10bits.x265-Rapta', '磁力任务 · 正在获取文件信息');
+  expect(screen.getByRole('progressbar')).toHaveClass('indeterminate');
+  expect(screen.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow');
 });
 
 it('shows the shared loading indicator while a restored cloud task waits for login', () => {
@@ -651,10 +648,9 @@ it('shows the shared loading indicator while a restored cloud task waits for log
     onCommand={() => {}}
   />);
 
-  const message = screen.getByText('恢复网盘登录后继续下载');
-  expect(message).toBeVisible();
-  expect(message.closest('.task-subtitle')).not.toHaveClass('task-error');
-  expect(message.querySelector('.task-metadata-indicator')).toBeVisible();
+  expectStateDetails('cloud.bin', '恢复网盘登录后继续下载');
+  expect(taskState('cloud.bin')).not.toHaveClass('state-failed');
+  expect(screen.getByRole('progressbar')).toHaveClass('indeterminate');
   expect(screen.getByRole('button', { name: '重新授权 cloud.bin' })).toBeVisible();
   expect(screen.queryByRole('button', { name: '继续 cloud.bin' })).not.toBeInTheDocument();
 });
@@ -669,9 +665,9 @@ it('renders silent login recovery and native SVIP acceleration as non-error stat
     onSelect={() => {}}
     onCommand={() => {}}
   />);
-  const recovering = screen.getByText('正在自动恢复网盘登录');
-  expect(recovering).not.toHaveClass('task-error');
-  expect(recovering.querySelector('.task-metadata-indicator')).toBeVisible();
+  expectStateDetails('cloud.bin', '正在自动恢复网盘登录');
+  expect(taskState('cloud.bin')).not.toHaveClass('state-failed');
+  expect(screen.getByRole('progressbar')).toHaveClass('indeterminate');
   expect(screen.getByText('登录恢复中')).toBeVisible();
 
   rerender(<DownloadQueue
@@ -683,8 +679,8 @@ it('renders silent login recovery and native SVIP acceleration as non-error stat
     onSelect={() => {}}
     onCommand={() => {}}
   />);
-  const svip = screen.getByText('迅雷网盘 · SVIP 加速');
-  expect(svip).not.toHaveClass('task-error');
+  expectStateDetails('cloud.bin', '迅雷网盘 · SVIP 加速');
+  expect(taskState('cloud.bin')).not.toHaveClass('state-failed');
   expect(screen.queryByText('正在使用迅雷svip加速')).not.toBeInTheDocument();
 });
 
@@ -700,7 +696,8 @@ it('does not show file-information loading after a magnet transfer has started',
     onCommand={() => {}}
   />);
 
-  expect(screen.getByText('磁力任务')).toBeVisible();
+  expect(screen.getByText('Magnet')).toBeVisible();
+  expect(screen.getByRole('progressbar')).not.toHaveClass('indeterminate');
   expect(screen.queryByText(/正在获取文件信息/)).not.toBeInTheDocument();
 });
 
@@ -719,7 +716,8 @@ it('does not render a changing BT file-count summary after metadata is available
     onCommand={() => {}}
   />);
 
-  expect(screen.getByText('磁力任务')).toBeVisible();
+  expect(screen.getByText('Magnet')).toBeVisible();
+  expect(screen.getByRole('progressbar')).not.toHaveClass('indeterminate');
   expect(screen.queryByText(/个文件/)).not.toBeInTheDocument();
 });
 
@@ -731,9 +729,8 @@ it('keeps the live magnet metadata stage in the transfer-metrics row', () => {
     onCommand={() => {}}
   />);
 
-  const metadata = screen.getByText('正在获取种子信息，暂无节点连接');
-  expect(metadata).toBeVisible();
-  expect(metadata.closest('.transfer-metrics')).not.toBeNull();
+  expectStateDetails('磁力下载', '正在获取种子信息，暂无节点连接');
+  expect(screen.getByRole('progressbar')).toHaveClass('indeterminate');
 });
 
 it('labels protocol and cloud-provider tasks without exposing raw protocol links', () => {
@@ -756,17 +753,17 @@ it('labels protocol and cloud-provider tasks without exposing raw protocol links
     onCommand={() => {}}
   />);
 
-  expect(screen.getByText('ED2K 下载')).toBeVisible();
-  expect(screen.getByText('FTP 下载')).toBeVisible();
-  expect(screen.getByText('HLS 流媒体下载')).toBeVisible();
-  expect(screen.getByText('MPEG-DASH 流媒体下载')).toBeVisible();
-  expect(screen.getByText('夸克网盘任务')).toBeVisible();
-  expect(screen.getByText('PikPak 网盘任务')).toBeVisible();
-  expect(screen.getByText('百度网盘任务')).toBeVisible();
-  expect(screen.getByText('天翼云盘任务')).toBeVisible();
-  expect(screen.getByText('阿里云盘任务')).toBeVisible();
-  expect(screen.getByText('迅雷网盘任务')).toBeVisible();
-  expect(screen.getByText('UC 网盘任务')).toBeVisible();
+  expect(screen.getByTitle(/ED2K 下载/)).toHaveClass('task-state');
+  expect(screen.getByTitle(/FTP 下载/)).toHaveClass('task-state');
+  expect(screen.getByTitle(/HLS 流媒体下载/)).toHaveClass('task-state');
+  expect(screen.getByTitle(/MPEG-DASH 流媒体下载/)).toHaveClass('task-state');
+  expect(screen.getByTitle(/夸克网盘任务/)).toHaveClass('task-state');
+  expect(screen.getByTitle(/PikPak 网盘任务/)).toHaveClass('task-state');
+  expect(screen.getByTitle(/百度网盘任务/)).toHaveClass('task-state');
+  expect(screen.getByTitle(/天翼云盘任务/)).toHaveClass('task-state');
+  expect(screen.getByTitle(/阿里云盘任务/)).toHaveClass('task-state');
+  expect(screen.getByTitle(/迅雷网盘任务/)).toHaveClass('task-state');
+  expect(screen.getByTitle(/UC 网盘任务/)).toHaveClass('task-state');
   expect(screen.queryByText(/demo:secret/)).not.toBeInTheDocument();
   expect(screen.queryByText(/cloud-directory:|cloud-share:/)).not.toBeInTheDocument();
 });
@@ -783,15 +780,16 @@ it('shows transferred bytes, live speed and ETA without exposing peer-count nois
     onCommand={() => {}}
   />);
 
-  expect(screen.getByText('1 MB / 4 MB')).toBeVisible();
+  expect(taskRow('movie.mkv').querySelector('.task-downloaded')).toHaveTextContent('1 MB');
+  expect(taskRow('movie.mkv').querySelector('.task-total')).toHaveTextContent('4 MB');
   expect(screen.getByText('512 KB/s')).toBeVisible();
-  expect(screen.getByText('剩余 1 分 1 秒')).toBeVisible();
+  expectStateDetails('movie.mkv', '剩余 1 分 1 秒');
   expect(screen.queryByText('99 个连接')).not.toBeInTheDocument();
 });
 
 it('replaces paused transfer estimates with a single paused label and no status pill', () => {
   const stylesheet = document.createElement('style');
-  stylesheet.textContent = readFileSync('src/styles.css', 'utf8');
+  stylesheet.textContent = readFileSync('src/styles.css', 'utf8') + readFileSync('src/styles/queue-workspace.css', 'utf8');
   document.head.appendChild(stylesheet);
   try {
     render(<DownloadQueue
@@ -807,8 +805,9 @@ it('replaces paused transfer estimates with a single paused label and no status 
 
     const paused = screen.getByText('已暂停');
     expect(paused).toBeVisible();
-    expect(getComputedStyle(paused).gridColumn).toBe('2');
-    expect(getComputedStyle(paused).justifyContent).toBe('flex-end');
+    expect(paused).toHaveClass('task-state', 'state-paused');
+    expect(taskRow('episode.mkv').querySelector('.task-speed')).toHaveTextContent('—');
+    expect(taskState('episode.mkv').getAttribute('title')).not.toContain('剩余');
     expect(screen.queryByText('剩余 15 分 21 秒')).not.toBeInTheDocument();
     expect(screen.queryByText('322.0 KB/s')).not.toBeInTheDocument();
     expect(screen.queryByText('失败')).not.toBeInTheDocument();
@@ -817,7 +816,7 @@ it('replaces paused transfer estimates with a single paused label and no status 
   }
 });
 
-it('does not render a failure status pill in task rows', () => {
+it('shows a failed state with its actionable error in the shared tooltip', () => {
   render(<DownloadQueue
     tasks={[{ id: 'failed-transfer', name: 'archive.zip', kind: 'file', status: 'failed', progress: 30, error: '服务器拒绝连接' }]}
     selectedTaskId={null}
@@ -825,8 +824,8 @@ it('does not render a failure status pill in task rows', () => {
     onCommand={() => {}}
   />);
 
-  expect(screen.getByText('服务器拒绝连接')).toBeVisible();
-  expect(screen.queryByText('失败')).not.toBeInTheDocument();
+  expectStateDetails('archive.zip', '服务器拒绝连接');
+  expect(taskState('archive.zip')).toHaveClass('state-failed');
 });
 
 it('offers reauthorization instead of a normal retry for a cloud task blocked by verification', async () => {
@@ -845,7 +844,7 @@ it('offers reauthorization instead of a normal retry for a cloud task blocked by
   render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onCommand={onCommand} />);
 
   expect(screen.getByRole('button', { name: '重新授权 blocked.zip' })).toBeVisible();
-  expect(screen.getByText('重新授权')).toBeVisible();
+  expect(screen.getByRole('cell', { name: '重新授权' })).toBeVisible();
   expect(screen.queryByRole('button', { name: '重新下载 blocked.zip' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: '更多操作 blocked.zip' }));
   expect(screen.getByRole('menuitem', { name: '重新授权' })).toBeVisible();
@@ -871,7 +870,7 @@ it('offers reopening the share page for a browser-captured download whose link e
   } as unknown as import('../lib/types').QueueTask;
   render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onCommand={onCommand} />);
 
-  expect(screen.getByText('Gofile 下载链接已过期，请重新打开分享页')).toBeVisible();
+  expectStateDetails('report.pdf', 'Gofile 下载链接已过期，请重新打开分享页');
   await user.click(screen.getByRole('button', { name: '重新打开分享页 report.pdf' }));
   expect(onCommand).toHaveBeenCalledWith('expired-gofile-task', 'reopen_share');
   await user.click(screen.getByRole('button', { name: '更多操作 report.pdf' }));
@@ -921,8 +920,8 @@ it('opens the directory when a completed task mixes video and other files', asyn
     onCommand={onCommand}
   />);
 
-  expect(screen.getByText('2026-09-10 08:00')).toBeVisible();
-  expect(screen.getByText('1.0 GB')).toBeVisible();
+  expectStateDetails('纪录片合集', '2026-09-10 08:00');
+  expect(taskRow('纪录片合集').querySelector('.task-total')).toHaveTextContent('1.0 GB');
   expect(screen.getByRole('progressbar', { name: '纪录片合集 下载进度' })).toHaveAttribute('aria-valuenow', '100');
   expect(screen.getByText('下载完成')).toBeVisible();
 
@@ -1022,7 +1021,7 @@ it('opens the download directory for a completed task without video files', asyn
     onCommand={onCommand}
   />);
 
-  expect(screen.getByText('1.5 MB')).toBeVisible();
+  expect(taskRow('archive.zip').querySelector('.task-total')).toHaveTextContent('1.5 MB');
   await user.click(screen.getByRole('button', { name: '打开 archive.zip 所在目录' }));
   expect(onCommand).toHaveBeenCalledWith('completed-archive', 'open_directory');
 });
@@ -1491,7 +1490,7 @@ it('uses the same deletion action for a legacy recycled task', () => {
   expect(screen.queryByRole('menuitem', { name: '重新下载' })).not.toBeInTheDocument();
 });
 
-it('selects a task on ordinary click without emitting a task-details command', async () => {
+it('opens details when the task name is clicked', async () => {
   const user = userEvent.setup();
   const onSelect = vi.fn();
   const onCommand = vi.fn();
@@ -1504,7 +1503,7 @@ it('selects a task on ordinary click without emitting a task-details command', a
 
   await user.click(screen.getByText('archive.zip'));
   expect(onSelect).toHaveBeenCalledWith('task-1');
-  expect(onCommand).not.toHaveBeenCalled();
+  expect(onCommand).toHaveBeenCalledWith('task-1', 'details');
 });
 
 it('emits details only after its right-click menu item is selected', async () => {
@@ -1532,14 +1531,14 @@ it.each([
 ])('localizes the Mac native channel status %s', (statusMessage, label) => {
   render(<DownloadQueue tasks={[{ id: 'native', name: 'file.bin', source: 'cloud://xunlei/file', kind: 'cloud', status: 'downloading', progress: 20, statusMessage }]}
     selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
-  expect(screen.getByText(label)).toBeVisible();
+  expectStateDetails('file.bin', label);
   expect(screen.queryByText(statusMessage)).not.toBeInTheDocument();
 });
 
 it('marks a public MEGA link download that uses the account quota', () => {
   render(<DownloadQueue tasks={[{ id: 'mega', name: 'file.bin', source: 'cloud-share://mega/file/AbC12345/AbC12345', kind: 'cloud', status: 'downloading', progress: 20, statusMessage: 'download.mega.accountQuota' }]}
     selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
-  expect(screen.getByText('使用 MEGA 账号配额')).toBeVisible();
+  expectStateDetails('file.bin', '使用 MEGA 账号配额');
   expect(screen.queryByText('download.mega.accountQuota')).not.toBeInTheDocument();
 });
 
@@ -1548,9 +1547,10 @@ it('keeps the Mac native channel fallback reason available after a quick downloa
   const props = { selectedTaskId: null, onSelect() {}, onCommand() {} };
   const reason = '本机迅雷版本不受支持，已改用普通下载。支持的版本为 5.80.7 (66660)。';
   const { rerender } = render(<DownloadQueue {...props} tasks={[{ ...task, status: 'downloading', progress: 5 }]} />);
-  expect(screen.getByText(reason)).toBeVisible();
+  expectStateDetails('file.bin', reason);
   rerender(<DownloadQueue {...props} tasks={[{ ...task, status: 'completed', progress: 100 }]} />);
-  expect(screen.getByText('已完成 · 普通下载')).toHaveAttribute('title', reason);
+  expectStateDetails('file.bin', reason);
+  expect(taskState('file.bin')).toHaveClass('state-completed');
 });
 
 it('shows the Mac native channel failure for both the directory and its expanded file', async () => {
@@ -1560,9 +1560,9 @@ it('shows the Mac native channel failure for both the directory and its expanded
     id: 'dir', name: 'files', kind: 'folder', status: 'failed', progress: 5, error,
     children: [{ id: 'leaf', name: 'video.mp4', kind: 'cloud', status: 'failed', progress: 5, error }],
   }]} privacyEnabled={false} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
-  expect(screen.getByText(message)).toBeVisible();
+  expectStateDetails('files', message);
   await userEvent.click(screen.getByRole('button', { name: '展开 files' }));
-  expect(screen.getAllByText(message)).toHaveLength(2);
+  expectStateDetails('video.mp4', message);
 });
 
 it('shows a Mac native channel fallback on the affected file in an expanded directory', async () => {

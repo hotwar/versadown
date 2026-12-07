@@ -2,7 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { loadActiveLocale } from './i18n';
 import { isLauncherWindow } from './lib/launcherWindow';
-import './styles.css';
+import './styles/index.css';
 
 // Each window loads only its own UI: the launcher renderer never parses the
 // manager's code, and vice versa.

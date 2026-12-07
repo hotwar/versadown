@@ -1,3 +1,5 @@
+import { taskTransferBytes } from '../lib/taskMetrics';
+import { Icon } from '../ui';
 import { videoMessage } from '../lib/webVideo';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -11,9 +13,12 @@ import { xunleiDownloadMessage, xunleiFallbackMessage } from '../i18n/xunleiDown
 
 interface DownloadQueueProps {
   tasks: readonly QueueTask[];
+  sortMode?: string;
+  onColumnSort?(field: QueueSortField): void;
   privacyEnabled: boolean;
   selectedTaskId: string | null;
   selectedTaskIds?: readonly string[];
+  hideSelectAll?: boolean;
   onSelect(id: string): void;
   onSelectionChange?(ids: readonly string[]): void;
   onCommand(id: string, command: TaskCommand): void;
@@ -24,6 +29,8 @@ interface DownloadQueueProps {
   /** A manual proxy address exists in the settings, whatever the mode. */
   manualProxyAvailable?: boolean;
 }
+
+export type QueueSortField = 'name' | 'source' | 'state' | 'progress' | 'downloaded' | 'size' | 'speed';
 
 export type BatchTaskCommand = 'resume' | 'pause' | 'delete' | 'copy_link' | 'move_to_private' | 'move_to_normal';
 
@@ -46,6 +53,26 @@ export function displayTaskName(task: QueueTask): string {
   if (task.kind === 'magnet' && candidate.toLowerCase().startsWith('magnet:')) return magnetName(candidate);
   return candidate || t('download.name.unnamed');
 }
+
+export function taskSourceLabel(task: QueueTask): string {
+  const provider = task.source?.match(/^cloud(?:-share|-directory|-directory-item)?:\/\/([^/]+)/i)?.[1]?.toLowerCase();
+  if (provider && cloudProviderTaskLabels[provider]) return t(cloudProviderTaskLabels[provider] as Parameters<typeof t>[0]);
+  if (provider === 'gofile') return 'Gofile';
+  if (task.kind === 'web_video') return t('video.taskKind');
+  if (task.kind === 'folder') return t('download.column.task');
+  if (task.kind === 'magnet') return 'Magnet';
+  if (task.kind === 'torrent') return 'BitTorrent';
+  if (task.kind !== 'file' && task.kind !== 'cloud') return task.kind.toUpperCase();
+  try { return new URL(task.source ?? '').protocol.replace(':', '').toUpperCase(); } catch { return '—'; }
+}
+export function taskStateLabel(task: QueueTask): string {
+  if (task.reauthorization_required || isWaitingForCloudAuthorization(task)) return t('download.action.reauthorize');
+  if (isRecoveringCloudAuthorization(task)) return t('download.status.recoveringLogin');
+  if (['completed', 'failed', 'paused', 'queued', 'processing'].includes(task.status)) return t(`download.status.${task.status}` as Parameters<typeof t>[0]);
+  if (task.status === 'parsing' || task.status === 'awaiting_user' || task.status === 'draft') return t('download.status.processing');
+  return t('download.status.active');
+}
+function knownBytes(value?: number, fallback = '—') { return value !== undefined && Number.isFinite(value) ? formatBytes(value) : fallback; }
 
 function childPathParts(value: string): string[] {
   const parts = value.trim().replace(/\\/g, '/').replace(/\/{2,}/g, '/').split('/').filter(Boolean);
@@ -307,11 +334,7 @@ function taskPeerMetric(task: QueueTask): string | undefined {
 }
 
 function TaskKindIcon({ kind }: { kind: QueueTask['kind'] }) {
-  if (kind === 'folder') return <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3.5 7.5h6l1.7 2h9.3v8.8a2.2 2.2 0 0 1-2.2 2.2H5.7a2.2 2.2 0 0 1-2.2-2.2z" /><path d="M3.5 7.5V5.7a2.2 2.2 0 0 1 2.2-2.2h4.2l1.7 2h6.7a2.2 2.2 0 0 1 2.2 2.2v1.8" /></svg>;
-  if (kind === 'magnet' || kind === 'torrent') return <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 4v8a5 5 0 0 0 10 0V4" /><path d="M7 8h4M13 8h4M7 4h4M13 4h4" /></svg>;
-  if (kind === 'ed2k') return <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8.5 8.5 5 12l3.5 3.5M15.5 8.5 19 12l-3.5 3.5" /><path d="M10 17 14 7" /></svg>;
-  if (kind === 'hls' || kind === 'dash') return <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" /><path d="m10 8 5 4-5 4z" /></svg>;
-  return <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12" /><path d="m7.5 11 4.5 4.5 4.5-4.5" /><path d="M5 20h14" /></svg>;
+  return <Icon name={kind === 'folder' || kind === 'magnet' || kind === 'torrent' ? 'folder' : 'file'} size={15} />;
 }
 
 function ActionIcon({ action }: { action: 'pause' | 'resume' | 'cancel' | 'retry' | 'reauthorize' | 'reopen_share' | 'play' | 'audio' | 'folder' | AssociatedFileType | 'more' }) {
@@ -479,9 +502,10 @@ interface QueueTreeRowsProps {
   parentTaskId: string;
   isBtFileTree: boolean;
   completedRoot: boolean;
+  sourceLabel: string;
 }
 
-function QueueTreeRows({ nodes, depth, expanded, onToggle, onCommand, onFileSelection, onFileCancel, parentTaskId, isBtFileTree, completedRoot }: QueueTreeRowsProps) {
+function QueueTreeRows({ nodes, depth, expanded, onToggle, onCommand, onFileSelection, onFileCancel, parentTaskId, isBtFileTree, completedRoot, sourceLabel }: QueueTreeRowsProps) {
   return <>{nodes.map((node) => {
     const nodeChildren = node.children ?? [];
     const hasChildren = nodeChildren.length > 0;
@@ -504,6 +528,7 @@ function QueueTreeRows({ nodes, depth, expanded, onToggle, onCommand, onFileSele
     const fallback = !isFolder && xunleiFallbackMessage(node.statusMessage);
     const detailText = error || fallback;
     const transferSize = childFileSize(node);
+    const bytes = taskTransferBytes(node);
     const childSpeed = node.status === 'downloading'
       ? node.speed ?? (node.download_speed !== undefined
         ? formatSpeed(node.download_speed) : undefined)
@@ -512,17 +537,19 @@ function QueueTreeRows({ nodes, depth, expanded, onToggle, onCommand, onFileSele
     const completionTime = completedRoot && isFileLeaf && node.status === 'completed' ? completedAt(node.completed_at) : undefined;
     const showsCompletionSummary = completedRoot && isFileLeaf && node.status === 'completed';
     return <div className="queue-tree-node" key={node.id}>
-      <article className={`child-row queue-tree-row${hasChildren ? ' has-children' : ''}`} style={{ paddingLeft: `${21 + depth * 22}px` }}>
-        <span className="child-name">
+      <article className={`child-row queue-tree-row state-${node.status}${hasChildren ? ' has-children' : ''}`} role="row">
+        <span className="child-select" role="cell" />
+        <span role="cell" />
+        <span className="child-name" role="cell" style={{ paddingLeft: `${13 + depth * 12}px` }}>
           {hasChildren && <button className="queue-tree-expand" aria-label={t(isExpanded ? 'common.collapse' : 'common.expand', { name: nodeName })} onClick={() => onToggle(node.id)}><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m7 4 6 6-6 6" /></svg></button>}
-          <b title={nodeName}>{nodeName}</b>
+          <Icon name={isFolder ? 'folder' : 'file'} size={14} /><b title={nodeName}>{nodeName}</b>
           {detailText && <small className={error ? 'queue-tree-error' : 'queue-tree-note'} title={detailText}>{node.status === 'completed' ? t('download.xunlei.completedFallback') : detailText}</small>}
         </span>
-        {showsCompletionSummary
-          ? <small className="child-completion-time" style={{ gridColumn: 'span 2' }}>{completionTime}</small>
-          : <><span className="child-progress"><i aria-hidden="true"><b style={{ width: `${node.progress}%` }} /></i>{childSpeed !== undefined && <span className="child-speed" aria-label={t('download.childSpeed', { name: nodeName })}>{childSpeed}</span>}</span><small className="child-progress-value">{node.progress}%</small></>}
-        <small className="child-transfer-size" title={transferSize}>{transferSize}</small>
-        {(canUseFileSelection || canUseTaskCommand || canPlay || openableFileType) && <span className="child-actions">
+        <span className="task-source" role="cell">{node.source ? taskSourceLabel(node) : sourceLabel}</span>
+        <span className={`task-state state-${node.status}`} role="cell" title={detailText || completionTime}>{taskStateLabel(node)}</span>
+        <span className="task-progress" role="cell"><span className="progress-track"><i style={{ width: `${node.progress}%` }} /></span><span className="progress-number">{node.progress}%</span></span>
+        <span className="child-downloaded" role="cell">{knownBytes(bytes.downloaded, node.size?.includes(' / ') ? node.size.split(' / ')[0] : '—')}</span><span className="child-total" role="cell">{knownBytes(bytes.total, node.size?.split(' / ').at(-1) || '—')}</span><span role="cell" className="child-speed" aria-label={t('download.childSpeed', { name: nodeName })}>{childSpeed || '—'}</span>
+        {(canUseFileSelection || canUseTaskCommand || canPlay || openableFileType) && <span className="child-actions" role="cell">
           {canPlay ? <button aria-label={t('download.playNamed', { name: nodeName })} title={t('download.action.play')} onClick={(event) => { event.stopPropagation(); onCommand(node.id, 'play_videos'); }}><ActionIcon action="play" /></button> : <>
             {openableFileType ? <button aria-label={`${t(associatedFileLabels[openableFileType] as Parameters<typeof t>[0])} ${nodeName}`} title={t('download.openDefaultApp')} onClick={(event) => { event.stopPropagation(); onCommand(node.id, 'open_file'); }}><ActionIcon action={openableFileType} /></button> : <button aria-label={`${primaryAction === 'reauthorize' ? t('download.action.reauthorize') : primaryAction === 'retry' ? t('download.action.retry') : selectionAction === 'pause' ? t('download.action.pause') : t('download.action.resume')} ${nodeName}`} title={primaryAction === 'reauthorize' ? t('download.action.reauthorize') : primaryAction === 'retry' ? t('download.action.retry') : t(selectionAction === 'pause' ? 'download.cancelFile' : 'download.resumeFile')} onClick={(event) => {
               event.stopPropagation();
@@ -538,12 +565,22 @@ function QueueTreeRows({ nodes, depth, expanded, onToggle, onCommand, onFileSele
           </>}
         </span>}
       </article>
-      {hasChildren && isExpanded && <div className="queue-tree-children"><QueueTreeRows nodes={nodeChildren} depth={depth + 1} expanded={expanded} onToggle={onToggle} onCommand={onCommand} onFileSelection={onFileSelection} onFileCancel={onFileCancel} parentTaskId={parentTaskId} isBtFileTree={isBtFileTree} completedRoot={completedRoot} /></div>}
+      {hasChildren && isExpanded && <div className="queue-tree-children"><QueueTreeRows nodes={nodeChildren} depth={depth + 1} expanded={expanded} onToggle={onToggle} onCommand={onCommand} onFileSelection={onFileSelection} onFileCancel={onFileCancel} parentTaskId={parentTaskId} isBtFileTree={isBtFileTree} completedRoot={completedRoot} sourceLabel={node.source ? taskSourceLabel(node) : sourceLabel} /></div>}
     </div>;
   })}</>;
 }
 
-export function DownloadQueue({ tasks, privacyEnabled, selectedTaskId, selectedTaskIds: controlledSelectedTaskIds, onSelect, onSelectionChange, onCommand, onBatchCommand, onReorder, onFileSelection, onFileCancel, manualProxyAvailable = false }: DownloadQueueProps) {
+export function QueueSelectAll({ tasks, selectedTaskIds, onSelectionChange }: Pick<DownloadQueueProps, 'tasks'> & { selectedTaskIds: readonly string[]; onSelectionChange(ids: string[]): void }) {
+  const { t } = useTranslation();
+  const selected = new Set(selectedTaskIds);
+  const all = tasks.length > 0 && tasks.every(task => selected.has(task.id));
+  const partial = !all && tasks.some(task => selected.has(task.id));
+  return <input type="checkbox" aria-label={t('ui.workspace.selectAll')} checked={all} disabled={!tasks.length}
+    ref={element => { if (element) element.indeterminate = partial; }}
+    onChange={event => onSelectionChange(event.target.checked ? tasks.map(task => task.id) : [])} />;
+}
+
+export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, selectedTaskId, selectedTaskIds: controlledSelectedTaskIds, hideSelectAll = false, onSelect, onSelectionChange, onCommand, onBatchCommand, onReorder, onFileSelection, onFileCancel, manualProxyAvailable = false }: DownloadQueueProps) {
   const { t: translate } = useTranslation();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [localSelectedTaskIds, setLocalSelectedTaskIds] = useState<string[]>(() => selectedTaskId ? [selectedTaskId] : []);
@@ -606,7 +643,7 @@ export function DownloadQueue({ tasks, privacyEnabled, selectedTaskId, selectedT
         || event.key.toLowerCase() !== 'a' || !tasks.length) return;
       const target = event.target instanceof Element ? event.target : document.activeElement;
       if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
-      const modalOpen = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')]
+      const modalOpen = [...document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]')]
         .some(dialog => !dialog.closest('[hidden], [aria-hidden="true"]'));
       if (modalOpen) return;
       event.preventDefault();
@@ -777,8 +814,13 @@ export function DownloadQueue({ tasks, privacyEnabled, selectedTaskId, selectedT
     ? previewOrder.map((id) => taskById.get(id)).filter((task): task is QueueTask => task !== undefined)
     : tasks;
   return (
-    <section className="download-queue" aria-label={translate('download.queue')} onPointerMove={updateTaskDrop} onPointerUp={finishTaskDrop} onPointerCancel={cancelTaskDrag} onContextMenu={(event) => { if (event.target === event.currentTarget) event.preventDefault(); }}>
-      <div className="queue-heading"><span>{translate('download.column.task')}</span><span>{translate('download.column.progress')}</span><span>{translate('download.column.status')}</span></div>
+    <section className="download-queue queue-table" role="table" aria-label={translate('download.queue')} onPointerMove={updateTaskDrop} onPointerUp={finishTaskDrop} onPointerCancel={cancelTaskDrag} onContextMenu={(event) => { if (event.target === event.currentTarget) event.preventDefault(); }}>
+      <div className="queue-heading" role="row">
+        <span role="columnheader">{!hideSelectAll && <QueueSelectAll tasks={tasks} selectedTaskIds={selectedTaskIds} onSelectionChange={updateSelectedTaskIds} />}</span>
+        <span role="columnheader" />
+        {([['name', 'download.sort.name'], ['source', 'ui.workspace.source'], ['state', 'ui.workspace.state'], ['progress', 'download.column.progress'], ['downloaded', 'ui.workspace.downloaded'], ['size', 'ui.workspace.total'], ['speed', 'ui.workspace.speed']] as const).map(([field, label]) => <span key={field} role="columnheader" aria-sort={sortMode?.startsWith(field + '-') ? sortMode.endsWith('asc') ? 'ascending' : 'descending' : 'none'}><button type="button" onClick={() => onColumnSort?.(field)}>{translate(label)}{sortMode?.startsWith(field + '-') && <small aria-hidden="true">{sortMode.endsWith('asc') ? '↑' : '↓'}</small>}</button></span>)}
+        <span role="columnheader" className="queue-actions-heading">{translate('ui.workspace.actions')}</span>
+      </div>
       {tasks.length === 0 ? <p className="queue-empty">{translate('download.empty')}</p> : displayedTasks.map((task) => {
         const isExpanded = expanded[task.id] ?? false;
         const isCompleted = task.status === 'completed';
@@ -790,6 +832,7 @@ export function DownloadQueue({ tasks, privacyEnabled, selectedTaskId, selectedT
           && (task.kind === 'folder' || taskChildren!.length > 1 || taskChildren!.some((child) => child.kind === 'folder'))
           && (!isCompleted || (task.kind === 'folder' && hasPersistentChildren) || isBtFileTree);
         const taskName = displayTaskName(task);
+        const bytes = taskTransferBytes(task);
         const isPaused = task.status === 'paused';
         const isDownloading = task.status === 'downloading';
         const speed = !isPaused ? task.speed ?? formatSpeed(task.download_speed) : undefined;
@@ -803,7 +846,7 @@ export function DownloadQueue({ tasks, privacyEnabled, selectedTaskId, selectedT
         const peerMetric = taskPeerMetric(task);
         const primaryAction = task.reauthorization_required ? 'reauthorize' as const
           : needsShareReopen(task) ? 'reopen_share' as const
-          : task.status === 'downloading' ? 'pause' as const
+          : ['downloading', 'queued'].includes(task.status) ? 'pause' as const
           : task.status === 'paused' ? 'resume' as const
           : task.status === 'failed' ? (task.reauthorization_required ? 'reauthorize' as const : 'retry' as const) : null;
         const networkRetry = networkRetryCommand(task, manualProxyAvailable);
@@ -815,24 +858,25 @@ export function DownloadQueue({ tasks, privacyEnabled, selectedTaskId, selectedT
         const isDragged = dragState?.movingIds.includes(task.id) ?? false;
         const dropPosition = dragState?.targetId === task.id ? (dragState.placeAfter ? ' drop-after' : ' drop-before') : '';
         return <div data-task-id={task.id} className={`task-group${isCompleted ? ' completed-task-group' : ''}${isExpanded ? ' is-expanded' : ''}${isDragged ? ' is-dragging' : ''}${dropPosition}`} key={task.id}>
-          <article data-task-id={task.id} className={`task-row ${isCompleted ? 'completed-task' : ''} ${hasChildren ? 'has-children' : ''} ${selectedTaskIds.includes(task.id) ? 'selected' : ''}`} aria-selected={selectedTaskIds.includes(task.id)} onPointerDown={(event) => beginTaskDrag(event, task)} onClick={(event) => selectTask(event, task)} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); openContextMenu(task, event.clientX, event.clientY); }}>
-            <div className="task-name">
-              <span className="expand-slot">{hasChildren && <button className="expand-button" aria-label={t(isExpanded ? 'common.collapse' : 'common.expand', { name: taskName })} onClick={(event) => { event.stopPropagation(); setExpanded((current) => ({ ...current, [task.id]: !isExpanded })); }}><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m7 4 6 6-6 6" /></svg></button>}</span>
-              <span className={`kind-icon ${task.kind}`}><TaskKindIcon kind={task.kind} /></span>
-              <span className="task-copy"><b title={taskName}>{taskName}</b>{eta && <span className="task-title-eta">{t('download.remaining', { eta })}</span>}</span>
-            </div>
-            <div className="task-progress"><div className="progress-track" role="progressbar" aria-label={t('download.progressNamed', { name: taskName })} aria-valuemin={0} aria-valuemax={100} aria-valuenow={isCompleted ? 100 : task.progress}><i style={{ width: `${isCompleted ? 100 : task.progress}%` }} /></div><div className="transfer-metrics">{isCompleted ? <>{completedSize && <strong>{completedSize}</strong>}{completionTime && <span>{completionTime}</span>}{task.p2p_sharing && <span>{t('download.p2pSharing')}</span>}<span className="transfer-live"><span className="transfer-paused transfer-completed" title={completedFallback}>{t(completedFallback ? 'download.xunlei.completedFallback' : 'download.status.completed')}</span></span></> : <>{transferSize && <strong>{transferSize}</strong>}{subtitle && <span className={`task-subtitle${task.error && !waitingForCloudAuthorization ? ' task-error' : ''}`} title={subtitle}>{subtitle}{peerMetric && <span className="task-peer-metric">{peerMetric}</span>}{fetchingMetadata && <i className="task-metadata-indicator" aria-hidden="true" />}</span>}<span className="transfer-live">{isPaused ? <span className="transfer-paused">{recoveringCloudAuthorization ? t('download.status.recoveringLogin') : t('download.status.paused')}</span> : <>{hasSpeed && <span className="transfer-speed">{speed}</span>}</>}</span></>}</div></div>
-            <div className="task-actions">
+          <article role="row" data-task-id={task.id} className={`task-row state-${task.status} ${isCompleted ? 'completed-task' : ''} ${hasChildren ? 'has-children' : ''} ${selectedTaskIds.includes(task.id) ? 'selected' : ''}`} aria-selected={selectedTaskIds.includes(task.id)} onPointerDown={(event) => beginTaskDrag(event, task)} onClick={(event) => selectTask(event, task)} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); openContextMenu(task, event.clientX, event.clientY); }}>
+            <span className="task-select" role="cell"><input type="checkbox" checked={selectedTaskIds.includes(task.id)} aria-label={translate('ui.workspace.selectTask', { name: taskName })} onClick={event => event.stopPropagation()} onChange={event => { updateSelectedTaskIds(event.target.checked ? [...selectedTaskIds.filter(id => id !== task.id), task.id] : selectedTaskIds.filter(id => id !== task.id)); selectionAnchor.current = task.id; }} /></span>
+            <span className="expand-slot" role="cell">{hasChildren && <button className="expand-button" aria-expanded={isExpanded} aria-label={t(isExpanded ? 'common.collapse' : 'common.expand', { name: taskName })} onClick={(event) => { event.stopPropagation(); setExpanded((current) => ({ ...current, [task.id]: !isExpanded })); }}><Icon name="chevronRight" size={14} /></button>}</span>
+            <div className="task-name" role="cell"><span className={`kind-icon ${task.kind}`}><TaskKindIcon kind={task.kind} /></span><span className="task-copy"><button className="task-details-link" title={taskName} onClick={event => { event.stopPropagation(); selectTask(event, task); const modifiers = selectionModifiers(event); if (!modifiers.controlOrMeta && !modifiers.shift) onCommand(task.id, 'details'); }}>{taskName}</button>{isPrivateTask(task) && <Icon name="eyeOff" size={12} />}</span></div>
+            <span className="task-source" role="cell" title={task.source}>{taskSourceLabel(task)}</span>
+            <span className={`task-state state-${task.status}`} role="cell" title={[subtitle, completedFallback, completionTime, task.p2p_sharing && t('download.p2pSharing'), peerMetric, eta && t('download.remaining', { eta })].filter(Boolean).join(' · ')}>{isCompleted && task.p2p_sharing ? t('download.p2pSharing') : taskStateLabel(task)}{task.error && !waitingForCloudAuthorization && <span className="task-error-dot" aria-label={subtitle}>!</span>}</span>
+            <div className="task-progress" role="cell"><div className={`progress-track${fetchingMetadata || task.status === 'processing' || task.status === 'parsing' ? ' indeterminate' : ''}`} role="progressbar" aria-label={t('download.progressNamed', { name: taskName })} aria-valuemin={0} aria-valuemax={100} aria-valuenow={fetchingMetadata || task.status === 'processing' || task.status === 'parsing' ? undefined : isCompleted ? 100 : task.progress}><i style={{ width: `${isCompleted ? 100 : task.progress}%` }} /></div><span className="progress-number">{fetchingMetadata || task.status === 'processing' || task.status === 'parsing' ? '—' : `${isCompleted ? 100 : Math.floor(task.progress)}%`}</span></div>
+            <span className="task-downloaded" role="cell">{knownBytes(bytes.downloaded, completedSize || '—')}</span>
+            <span className="task-total" role="cell">{knownBytes(bytes.total, task.size?.split(' / ').at(-1) || completedSize || '—')}</span>
+            <span className="task-speed" role="cell">{isDownloading && hasSpeed ? speed : '—'}</span>
+            <div className="task-actions" role="cell">
               {isCompleted && task.cleanup_pending && <button className="completed-quick-action" aria-label={`${t('download.action.retryCleanup')} ${taskName}`} title={t('download.action.retryCleanup')} onClick={(event) => { event.stopPropagation(); onCommand(task.id, 'retry_cleanup'); }}><ActionIcon action="retry" /></button>}
-              {completedAction && completedActionText && <button className="completed-quick-action" aria-label={completedActionText.aria} title={completedActionText.title} onClick={(event) => { event.stopPropagation(); onCommand(task.id, completedAction === 'image' ? 'open_file' : completedAction === 'directory' ? 'open_directory' : 'play_videos'); }}><ActionIcon action={completedAction === 'video' ? 'play' : completedAction === 'directory' ? 'folder' : completedAction} /></button>}
-              {task.status === 'queued'
-                ? <button className="queued-action" aria-label={`${taskName} ${t('download.status.queued')}`} aria-haspopup="menu" title={t('download.moreActions')} onClick={(event) => { event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); openContextMenu(task, rect.left, rect.bottom + 6); }}>{t('download.status.queued')}</button>
-                : <>{networkRetry && <button className="reauthorize-action" aria-label={`${t(networkRetryLabels[networkRetry])} ${taskName}`} title={t(networkRetryLabels[networkRetry])} onClick={(event) => { event.stopPropagation(); onCommand(task.id, networkRetry); }}><ActionIcon action="retry" /><span>{t(networkRetryLabels[networkRetry])}</span></button>}
-                {primaryAction && <button className={primaryAction === 'reauthorize' ? 'reauthorize-action' : undefined} aria-label={`${primaryLabel} ${taskName}`} title={primaryLabel} onClick={(event) => { event.stopPropagation(); onCommand(task.id, primaryAction); }}><ActionIcon action={primaryAction} />{primaryAction === 'reauthorize' && <span>{t('download.action.reauthorize')}</span>}</button>}</>}
-              {task.status !== 'queued' && <button className="task-more-button" aria-label={`${t('download.moreActions')} ${taskName}`} title={t('download.moreActions')} onClick={(event) => { event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); openContextMenu(task, rect.left, rect.bottom + 6); }}><ActionIcon action="more" /></button>}
+              {!task.cleanup_pending && completedAction && completedActionText && <button className="completed-quick-action" aria-label={completedActionText.aria} title={completedActionText.title} onClick={(event) => { event.stopPropagation(); onCommand(task.id, completedAction === 'image' ? 'open_file' : completedAction === 'directory' ? 'open_directory' : 'play_videos'); }}>{t('ui.workspace.open')}</button>}
+              {networkRetry && <button className="task-quick-action" aria-label={`${t(networkRetryLabels[networkRetry])} ${taskName}`} title={t(networkRetryLabels[networkRetry])} onClick={event => { event.stopPropagation(); onCommand(task.id, networkRetry); }}>{t('ui.workspace.retry')}</button>}
+              {!networkRetry && primaryAction && <button className="task-quick-action" aria-label={`${primaryLabel} ${taskName}`} title={primaryLabel} onClick={event => { event.stopPropagation(); onCommand(task.id, primaryAction); }}>{primaryAction === 'retry' ? t('ui.workspace.retry') : primaryLabel}</button>}
+              <button className="task-more-button" aria-label={`${t('download.moreActions')} ${taskName}`} title={t('download.moreActions')} onClick={(event) => { event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); openContextMenu(task, rect.left, rect.bottom + 6); }}><ActionIcon action="more" /></button>
             </div>
           </article>
-          {hasChildren && isExpanded && <div className="children queue-tree"><QueueTreeRows nodes={taskChildren!} depth={0} expanded={expanded} onToggle={(id) => setExpanded((current) => ({ ...current, [id]: !current[id] }))} onCommand={onCommand} onFileSelection={onFileSelection} onFileCancel={onFileCancel} parentTaskId={task.id} isBtFileTree={isBtFileTree} completedRoot={isCompleted} /></div>}
+          {hasChildren && isExpanded && <div className="children queue-tree"><QueueTreeRows nodes={taskChildren!} depth={0} expanded={expanded} onToggle={(id) => setExpanded((current) => ({ ...current, [id]: !current[id] }))} onCommand={onCommand} onFileSelection={onFileSelection} onFileCancel={onFileCancel} parentTaskId={task.id} isBtFileTree={isBtFileTree} completedRoot={isCompleted} sourceLabel={taskSourceLabel(task)} /></div>}
         </div>;
       })}
       {contextMenu && <TaskContextMenu state={contextMenu} privacyEnabled={privacyEnabled} manualProxyAvailable={manualProxyAvailable} onClose={closeContextMenu} onCommand={runCommand} />}

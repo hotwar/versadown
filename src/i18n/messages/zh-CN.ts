@@ -1,4 +1,14 @@
+import { cloudZhCN } from './ui-v009-cloud';
+import { downloadsZhCN } from './ui-v009-downloads';
+import { settingsZhCN } from './ui-v009-settings';
+import { foundationZhCN } from './ui-v009-foundation';
+import { workspaceZhCN } from './ui-v009-workspace';
 const messages = {
+  ...cloudZhCN,
+  ...downloadsZhCN,
+  ...settingsZhCN,
+  ...foundationZhCN,
+  ...workspaceZhCN,
   "agentInteraction.operation.add": "下载文件",
   "agentInteraction.operation.batch_add": "下载文件",
   "agentInteraction.operation.confirm": "下载文件",
@@ -9,7 +19,7 @@ const messages = {
   "agentInteraction.operation.unknown": "处理文件",
 
   "agentConnect.title": "MCP 连接配置",
-  "agentConnect.description": "复制 JSON，粘贴到 AI 客户端的 MCP 配置并在客户端保存。需要 AI 帮忙时，可复制接入提示词。",
+  "agentConnect.description": "复制 JSON 到 AI 客户端的 MCP 配置中。",
   "agentConnect.loading": "正在读取接入信息…",
   "agentConnect.program": "配套 MCP 程序",
   "agentConnect.copyPrompt": "复制 AI 接入提示词",
@@ -60,7 +70,7 @@ const messages = {
   'agent.error.CLOUD_WRITE_REQUIRED': '此分享需要云端转存，请在 VD 中审阅并操作。',
   'settings.agent.title': 'Agent 接入',
   'settings.agent.enabled': '允许本机 Agent 调用',
-  'settings.agent.scope': '允许 CLI 和 MCP 客户端查看、控制全部非隐私任务；隐私任务始终不可访问。',
+  'settings.agent.scope': '仅访问非隐私任务；文件、目录和网盘账号首次使用时按需授权。',
   "settings.agent.description": "同一系统用户下的 CLI 和 MCP 客户端共用此开关。任务需要本地文件或目录时，VD 会请求确认。",
   'settings.agent.directories': '允许的下载目录',
   'settings.agent.directoriesHint': '每行一个已存在的绝对目录，最多 16 个。新建、继续已有下载和读取结果路径均须位于这些目录内。留空时不授予下载目录权限。',
@@ -378,11 +388,11 @@ const messages = {
   'search.noMatches': '没有匹配的下载任务',
   'navigation.expandSidebar': '展开侧边栏',
   'navigation.collapseSidebar': '收起侧边栏',
-  'privacy.lock': '锁定隐私任务',
-  'privacy.unlock': '解锁隐私任务',
-  'privacy.unlockTitle': '输入隐私密码解锁',
-  'privacy.unlocking': '正在解锁…',
-  'privacy.unlockAction': '解锁',
+  'privacy.lock': '隐藏隐私任务',
+  'privacy.unlock': '显示隐私任务',
+  'privacy.unlockTitle': '验证后显示隐私任务',
+  'privacy.unlocking': '正在验证…',
+  'privacy.unlockAction': '显示隐私任务',
   'privacy.passwordRequired': '请输入隐私模式密码',
   'duplicate.title': '检测到重复下载',
   'duplicate.active.text': '这个内容已经在下载队列中，不能重复创建任务。',
@@ -862,7 +872,7 @@ const messages = {
   'about.features.protocols.title': '多类型下载',
   'about.features.protocols.body': '统一处理常见下载链接、磁力链接、种子及网盘分享链接。',
   'about.features.privacy.title': '隐私下载',
-  'about.features.privacy.body': '通过密码保护私密任务，解锁后才显示任务内容；下载文件本身不会加密。',
+  'about.features.privacy.body': '隐藏私密任务记录，验证身份后显示；下载文件本身不会加密。',
   'about.features.cloud.title': '网盘管理',
   'about.features.cloud.body': '连接网盘账号，浏览文件并执行下载、上传等操作；具体功能以各网盘支持情况为准。',
   'about.features.smart.title': '智能下载',

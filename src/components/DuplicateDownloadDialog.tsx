@@ -1,10 +1,14 @@
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import type { DuplicateDownloadState, QueueTask } from '../lib/types';
 import { t, useTranslation } from '../i18n';
+import { Dialog, Icon, StatusRegion } from '../ui';
 
 interface DuplicateDownloadDialogProps {
   task: QueueTask;
   state: DuplicateDownloadState;
+  error?: string;
+  busy?: boolean;
+  onShowExisting(): void;
   onOpenDirectory(): void;
   onResolve(action: 'resume' | 'overwrite'): void;
   onRestartMissing(): void;
@@ -34,35 +38,21 @@ const content: Record<DuplicateDownloadState, { text: string; action: string }> 
   },
 } satisfies Record<DuplicateDownloadState, { text: string; action: string }>;
 
-export function DuplicateDownloadDialog({ task, state, onOpenDirectory, onResolve, onRestartMissing, onClose }: DuplicateDownloadDialogProps) {
+export function DuplicateDownloadDialog({ task, state, error, busy = false, onShowExisting, onOpenDirectory, onResolve, onRestartMissing, onClose }: DuplicateDownloadDialogProps) {
   const { t } = useTranslation();
   const closeRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    closeRef.current?.focus();
-    const closeForEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
-    document.addEventListener('keydown', closeForEscape);
-    return () => document.removeEventListener('keydown', closeForEscape);
-  }, [onClose]);
   const details = content[state];
   const performAction = () => {
-    if (state === 'existing_active') onClose();
+    if (busy) return;
+    if (state === 'existing_active') onShowExisting();
     else if (state === 'completed_files_present') onOpenDirectory();
     else if (state === 'completed_files_missing') onRestartMissing();
     else onResolve(state === 'resume_available' ? 'resume' : 'overwrite');
   };
 
-  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) event.preventDefault(); }}>
-    <section className="duplicate-download-dialog" role="dialog" aria-modal="true" aria-labelledby="duplicate-download-title">
-      <div className="dialog-warning" aria-hidden="true">!</div>
-      <div>
-        <h2 id="duplicate-download-title">{t('duplicate.title')}</h2>
-        <p>“{task.name}”</p>
-        <small>{t(details.text as Parameters<typeof t>[0])}</small>
-      </div>
-      <footer>
-        <button ref={closeRef} onClick={onClose}>{t('dialog.cancel')}</button>
-        <button className={state === 'overwrite_required' ? 'danger-button' : 'primary'} onClick={performAction}>{t(details.action as Parameters<typeof t>[0])}</button>
-      </footer>
-    </section>
-  </div>;
+  return <Dialog open title={t('duplicate.title')} onClose={onClose} closeDisabled={busy} initialFocusRef={closeRef} className="duplicate-download-dialog vd-task-confirm-dialog"
+    footer={<><button ref={closeRef} className="vd-secondary" onClick={onClose} disabled={busy}>{t('dialog.cancel')}</button><button className={state === 'overwrite_required' ? 'vd-danger' : 'vd-primary'} onClick={performAction} disabled={busy}>{busy && <Icon name="loading" size={15}/>} {t(details.action as Parameters<typeof t>[0])}</button></>}>
+    <div className="vd-confirm-copy"><Icon name="info" size={25}/><div><p>“{task.name}”</p><small>{t(details.text as Parameters<typeof t>[0])}</small></div></div>
+    <StatusRegion scope="dialog" message={error} kind="error"/>
+  </Dialog>;
 }

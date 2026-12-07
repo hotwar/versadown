@@ -1,0 +1,12 @@
+@layer legacy, tokens, controls, workspace;
+@import '../styles.css' layer(legacy);
+@import '../components/VideoFormatCard.css' layer(legacy);
+@import './design-tokens.css' layer(tokens);
+@import './shared-controls.css' layer(controls);
+@import './workspace.css' layer(workspace);
+@import './settings-workspace.css' layer(workspace);
+@import './download-composer.css' layer(workspace);
+@import './queue-workspace.css' layer(workspace);
+@import './cloud-workspace.css' layer(workspace);
+@import './about-workspace.css' layer(workspace);
+@import './desktop-interaction.css' layer(workspace);

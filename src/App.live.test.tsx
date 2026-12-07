@@ -16,7 +16,7 @@ const state = vi.hoisted(() => ({
   moveToRecycle: vi.fn(), purgeTasks: vi.fn(), deleteTasks: vi.fn(), setTaskPrivacy: vi.fn(), clipboardWrite: vi.fn(), clipboardRead: vi.fn(),
   updateAiSettings: vi.fn(), listAiModels: vi.fn(), startDragging: vi.fn().mockResolvedValue(undefined),
   reauthorizeFailedCloudTask: vi.fn(), completeCloudAuthorization: vi.fn(), getCompletedCloudAuthorization: vi.fn(),
-  getSettings: vi.fn(), updateSettings: vi.fn(), openNativeFile: vi.fn(), configurePrivacy: vi.fn(), privacyVisibility: vi.fn(), windowSnapshot: vi.fn(),
+  getSettings: vi.fn(), updateSettings: vi.fn(), openNativeFile: vi.fn(), configurePrivacy: vi.fn(), privacyVisibility: vi.fn(), lockPrivacy: vi.fn(), windowSnapshot: vi.fn(),
   updateCheck: vi.fn(), openExternalUrl: vi.fn(), cloudInvoke: vi.fn(),
   dragDropHandler: undefined as undefined | ((event: { payload: unknown }) => void),
   onDragDropEvent: vi.fn(), scaleFactor: vi.fn(), takeExternalLinks: vi.fn()
@@ -30,9 +30,9 @@ vi.mock('./lib/api', () => ({
   scanDownloadInputs: vi.fn().mockResolvedValue([]),
   confirmDownload: state.confirm, confirmCloudShareDownload: state.confirmCloud, discardPreparedDownload: state.discardPrepared, runTaskAction: state.taskAction, retryTaskWithNetwork: state.retryWithNetwork, selectDownloadFiles: state.selectFiles, cancelDownloadFile: state.cancelFile,
   getDownloadEngineState: state.getEngineState, retryDownloadEngine: state.retryEngine,
-  getPrivacyTaskVisibility: state.privacyVisibility,
+  getPrivacyTaskVisibility: state.privacyVisibility, lockPrivacyTasks: state.lockPrivacy,
   checkForAppUpdate: state.updateCheck, openExternalUrl: state.openExternalUrl,
-  defaultSettings: { downloadDirectory: 'C:\\Downloads', launcherVisibility: 'always', proxy: { enabled: false, protocol: 'http', host: '', port: 7890, username: '', password: '' }, magnetMetadata: { enabled: true, baseUrl: 'http://peer.aigutta.com:8080' }, aria2: { rpcPort: 6800, rpcToken: '', maxConcurrentDownloads: 5, maxConnectionsPerServer: 4, btSeedRatio: 1.5, debugLogging: false } },
+  defaultSettings: { downloadDirectory: 'C:\\Downloads', launcherVisibility: 'always', ai: { enabled: false, baseUrl: '', model: '', apiKeyConfigured: false }, proxy: { enabled: false, protocol: 'http', host: '', port: 7890, username: '', password: '' }, magnetMetadata: { enabled: true, baseUrl: 'http://peer.aigutta.com:8080' }, aria2: { rpcPort: 6800, rpcToken: '', maxConcurrentDownloads: 5, maxConnectionsPerServer: 4, btSeedRatio: 1.5, debugLogging: false } },
   getSettings: state.getSettings, configurePrivacyDownload: state.configurePrivacy,
   updateSettings: state.updateSettings, updateAiSettings: state.updateAiSettings, listAiModels: state.listAiModels, openTaskDirectory: state.openDirectory,
   moveTaskToRecycle: state.moveToRecycle, purgeRecycledTasks: state.purgeTasks, deleteTasks: state.deleteTasks, setTaskPrivacy: state.setTaskPrivacy, resolveDuplicateDownload: state.resolveDuplicate
@@ -81,6 +81,15 @@ import { App } from './App';
 const oldTask: QueueTask = { id: 'task-1', name: 'archive.iso', kind: 'file', status: 'downloading', progress: 10, total_length: 100, completed_length: 10 };
 const liveTask: QueueTask = { ...oldTask, progress: 40, completed_length: 40 };
 
+async function openComposer() {
+  await userEvent.click(screen.getByRole('button', { name: '新建下载', exact: true }));
+  return screen.getByRole('textbox', { name: '下载内容' });
+}
+async function openSearch() {
+  await userEvent.click(screen.getByRole('button', { name: '搜索任务', exact: true }));
+  return screen.getByRole('searchbox', { name: '搜索任务' });
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -89,6 +98,7 @@ function deferred<T>() {
 }
 
 beforeEach(() => {
+  vi.mocked(scanDownloadInputs).mockReset().mockResolvedValue([]);
   window.localStorage.removeItem('remove-task-delete-files');
   state.cloudInvoke.mockReset().mockImplementation((command: string) => Promise.reject(new Error(`Unexpected command: ${command}`)));
   state.windowSnapshot.mockReset();
@@ -125,10 +135,11 @@ beforeEach(() => {
   state.getSettings.mockReset();
   state.updateSettings.mockReset().mockImplementation(async settings => settings);
   state.openNativeFile.mockReset().mockResolvedValue(null);
-  state.getSettings.mockResolvedValue({ downloadDirectory: 'C:\\Downloads', launcherVisibility: 'always', proxy: { enabled: false, protocol: 'http', host: '', port: 7890, username: '', password: '' }, magnetMetadata: { enabled: true, baseUrl: 'http://peer.aigutta.com:8080' }, aria2: { rpcPort: 6800, rpcToken: '', maxConcurrentDownloads: 5, maxConnectionsPerServer: 4, btSeedRatio: 1.5, debugLogging: false } });
+  state.getSettings.mockResolvedValue({ downloadDirectory: 'C:\\Downloads', launcherVisibility: 'always', ai: { enabled: false, baseUrl: '', model: '', apiKeyConfigured: false }, proxy: { enabled: false, protocol: 'http', host: '', port: 7890, username: '', password: '' }, magnetMetadata: { enabled: true, baseUrl: 'http://peer.aigutta.com:8080' }, aria2: { rpcPort: 6800, rpcToken: '', maxConcurrentDownloads: 5, maxConnectionsPerServer: 4, btSeedRatio: 1.5, debugLogging: false } });
   state.configurePrivacy.mockReset();
   state.privacyVisibility.mockReset();
   state.privacyVisibility.mockResolvedValue({ enabled: false, unlocked: false });
+  state.lockPrivacy.mockReset().mockResolvedValue({ enabled: true, unlocked: false });
   state.updateCheck.mockReset();
   state.updateCheck.mockResolvedValue(null);
   state.openExternalUrl.mockReset();
@@ -155,7 +166,8 @@ it('selects a video cookie file through the native picker only after a user clic
   const user = userEvent.setup();
   render(<App />);
   await user.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '设置' }));
-  await user.click(screen.getByRole('tab', { name: '网络' }));
+  await user.click(screen.getByRole('button', { name: '高级与诊断', exact: true }));
+  await user.click(screen.getByText('视频解析', { selector: 'summary' }));
   expect(state.openNativeFile).not.toHaveBeenCalled();
   await user.click(screen.getByRole('button', { name: '选择 Cookie 文件' }));
 
@@ -166,6 +178,7 @@ it('selects a video cookie file through the native picker only after a user clic
     title: '选择 Cookie 文件',
     filters: [{ name: 'Cookie 文本文件', extensions: ['txt'] }, { name: '所有文件', extensions: ['*'] }]
   }));
+  await user.click(screen.getByRole('button', { name: '保存视频解析' }));
   await waitFor(() => expect(state.updateSettings).toHaveBeenCalledWith(expect.objectContaining({ videoCookieFile: 'C:\\Cookies\\session.cookies' })));
   expect(screen.getByRole('textbox', { name: 'Cookie 文件路径' })).toHaveValue('C:\\Cookies\\session.cookies');
 });
@@ -191,27 +204,26 @@ it('shows privacy task controls immediately after enabling an existing privacy p
 
   const navigation = screen.getByRole('navigation', { name: '主导航' });
   await user.click(within(navigation).getByRole('button', { name: '设置' }));
-  await user.click(screen.getByRole('tab', { name: '高级' }));
+  await user.click(screen.getByRole('button', { name: '高级与诊断', exact: true }));
+  await user.click(screen.getByText('隐私任务', { selector: 'summary' }));
   await user.click(screen.getByRole('checkbox', { name: '开启隐私下载' }));
 
   await waitFor(() => expect(state.configurePrivacy).toHaveBeenCalledWith(true, undefined, undefined));
-  await user.click(within(navigation).getByRole('button', { name: /^任务/ }));
-  expect(await screen.findByRole('button', { name: '解锁隐私任务' })).toBeVisible();
+  await user.click(within(navigation).getByRole('button', { name: /^下载任务/ }));
+  expect(await screen.findByRole('button', { name: '显示隐私任务' })).toBeVisible();
 
-  fireEvent.paste(screen.getByRole('textbox', { name: '搜索任务或粘贴下载链接' }), {
-    clipboardData: { getData: () => 'https://example.test/private.zip' },
-  });
-  expect(within(await screen.findByRole('dialog', { name: '新建下载' })).getByRole('button', { name: '新建隐私任务' })).toBeVisible();
+  fireEvent.change(await openComposer(), { target: { value: 'https://example.test/private.zip' } });
+  expect(within(await screen.findByRole('dialog', { name: '新建下载' })).getByRole('checkbox', { name: '隐藏这些任务' })).toBeVisible();
 });
 
 it('opens application information from About and returns to the task list', async () => {
   state.list.mockResolvedValueOnce([oldTask]);
   await act(async () => { render(<App />); });
   const navigation = screen.getByRole('navigation', { name: '主导航' });
-  const about = within(navigation).getByRole('button', { name: '关于' });
+  const about = screen.getByRole('button', { name: '关于', exact: true });
   await userEvent.click(about);
 
-  expect(about).toHaveClass('nav-active');
+  expect(about).toHaveClass('nav-about');
   expect(about).toHaveAttribute('aria-current', 'page');
   const page = screen.getByRole('region', { name: '关于' });
   expect(within(page).getByRole('heading', { name: '万能下载 VersaDown' })).toBeVisible();
@@ -221,7 +233,7 @@ it('opens application information from About and returns to the task list', asyn
   expect(within(page).getByRole('heading', { name: '使用说明' })).toBeVisible();
   expect(screen.queryByText('Windows Beta')).not.toBeInTheDocument();
 
-  await userEvent.click(within(navigation).getByRole('button', { name: /^任务/ }));
+  await userEvent.click(within(navigation).getByRole('button', { name: /^下载任务/ }));
   expect(screen.queryByRole('region', { name: '关于' })).not.toBeInTheDocument();
   expect(screen.getByText('archive.iso')).toBeVisible();
   expect(about).not.toHaveClass('nav-active');
@@ -230,14 +242,14 @@ it('opens application information from About and returns to the task list', asyn
 
 it('anchors About at the bottom of the sidebar without the Beta footer', async () => {
   const stylesheet = document.createElement('style');
-  stylesheet.textContent = readFileSync('src/styles.css', 'utf8');
+  stylesheet.textContent = ['src/styles.css', 'src/styles/shared-controls.css', 'src/styles/workspace.css', 'src/styles/queue-workspace.css'].map(path => readFileSync(path, 'utf8')).join('\n');
   document.head.appendChild(stylesheet);
   try {
     await act(async () => { render(<App />); });
     const navigation = screen.getByRole('navigation', { name: '主导航' });
-    const about = within(navigation).getByRole('button', { name: '关于' });
-    expect(within(navigation).getAllByRole('button').at(-1)).toBe(about);
-    expect(getComputedStyle(about).marginTop).toBe('auto');
+    const about = screen.getByRole('button', { name: '关于', exact: true });
+    expect(about.parentElement).toHaveClass('workspace-sidebar');
+    expect(about).toHaveClass('nav-about');
     expect(screen.queryByText('Windows Beta')).not.toBeInTheDocument();
   } finally {
     stylesheet.remove();
@@ -255,7 +267,7 @@ it('highlights a newer release and opens its official download page from About',
   await act(async () => { render(<App />); });
 
   const navigation = screen.getByRole('navigation', { name: '主导航' });
-  const about = within(navigation).getByRole('button', { name: '关于 有更新' });
+  const about = screen.getByRole('button', { name: '关于 有更新' });
   expect(within(about).getByText('关于')).toBeVisible();
   expect(within(about).getByText('有更新')).toBeVisible();
   await user.click(about);
@@ -345,11 +357,11 @@ it('selects WebView2 caption regions without also registering Tauri JavaScript d
   vi.stubGlobal('CSS', { supports: () => true });
   try {
     await act(async () => { render(<App />); });
-    const header = document.querySelector('.app-header')!;
+    const header = document.querySelector('.workspace-header')!;
     expect(header).toHaveAttribute('data-native-window-drag', 'true');
     expect(header.querySelector('[data-tauri-drag-region]')).not.toBeInTheDocument();
-    expect(header.querySelector('.brand img')).toHaveAttribute('draggable', 'false');
-    expect(screen.getByRole('textbox', { name: '搜索任务或粘贴下载链接' }).closest('[data-window-no-drag]')).not.toBeNull();
+    expect(document.querySelector('.brand svg')).toHaveAttribute('focusable', 'false');
+    expect(screen.getByRole('button', { name: '搜索任务' }).closest('[data-window-no-drag]')).not.toBeNull();
   } finally {
     vi.unstubAllGlobals();
     platform.mockRestore();
@@ -364,25 +376,26 @@ it('retains the Tauri drag fallback when WebView2 caption support is unavailable
 it('keeps title-bar controls outside native drag regions', async () => {
   await act(async () => { render(<App />); });
 
-  expect(screen.getByRole('textbox', { name: '搜索任务或粘贴下载链接' })).not.toHaveAttribute('data-tauri-drag-region');
+  expect(screen.getByRole('button', { name: '搜索任务' })).not.toHaveAttribute('data-tauri-drag-region');
   expect(screen.getByRole('button', { name: '最小化' })).not.toHaveAttribute('data-tauri-drag-region');
 
-  fireEvent.mouseDown(screen.getByRole('textbox', { name: '搜索任务或粘贴下载链接' }), { button: 0 });
+  fireEvent.mouseDown(screen.getByRole('button', { name: '搜索任务' }), { button: 0 });
   fireEvent.mouseDown(screen.getByRole('button', { name: '最小化' }), { button: 0 });
 
   expect(state.startDragging).not.toHaveBeenCalled();
 });
 
-it('uses equal square hit targets for every main-window control', () => {
-  const styles = readFileSync('src/styles.css', 'utf8');
-  expect(styles).toContain('.window-controls{position:relative;z-index:1;display:flex;height:64px;flex:0 0 auto;align-items:center;margin-left:auto}');
-  expect(styles).toContain('.window-controls button{display:grid;width:48px;height:48px;flex:0 0 48px;padding:0;place-items:center;border:0;border-radius:8px;');
-  expect(styles).not.toContain('.window-controls button{width:34px}');
+it('keeps each window control outside the main action group', async () => {
+  await act(async () => { render(<App />); });
+  const controls = screen.getByLabelText('窗口控制');
+  expect(controls.querySelectorAll('button')).toHaveLength(3);
+  expect(controls.closest('.workspace-top-actions')).toBeNull();
+  expect(controls.closest('.workspace-header')).not.toBeNull();
 });
 
 it('uses regular font weight for task tabs and file titles', async () => {
   const stylesheet = document.createElement('style');
-  stylesheet.textContent = readFileSync('src/styles.css', 'utf8');
+  stylesheet.textContent = ['src/styles.css', 'src/styles/shared-controls.css', 'src/styles/workspace.css', 'src/styles/queue-workspace.css'].map(path => readFileSync(path, 'utf8')).join('\n');
   document.head.appendChild(stylesheet);
   try {
     state.list.mockResolvedValueOnce([oldTask]);
@@ -400,13 +413,13 @@ it('uses regular font weight for task tabs and file titles', async () => {
 
 it('keeps the application title bold as the typography exception', async () => {
   const stylesheet = document.createElement('style');
-  stylesheet.textContent = readFileSync('src/styles.css', 'utf8');
+  stylesheet.textContent = ['src/styles.css', 'src/styles/shared-controls.css', 'src/styles/workspace.css', 'src/styles/queue-workspace.css'].map(path => readFileSync(path, 'utf8')).join('\n');
   document.head.appendChild(stylesheet);
   try {
     render(<App />);
 
-    const title = await screen.findByRole('heading', { name: '万能下载' });
-    expect(getComputedStyle(title).fontWeight).toBe('700');
+    const title = await screen.findByRole('heading', { name: '下载任务', level: 1 });
+    expect(getComputedStyle(title).fontWeight).toBe('600');
   } finally {
     stylesheet.remove();
   }
@@ -423,7 +436,7 @@ it('shows an unavailable engine and clears it after a successful manual retry', 
   render(<App />);
 
   expect(await screen.findByText('下载引擎不可用')).toBeVisible();
-  await user.click(screen.getByRole('button', { name: '重试下载引擎' }));
+  await user.click(screen.getByRole('button', { name: '重新启动' }));
   await waitFor(() => expect(screen.queryByText('下载引擎不可用')).not.toBeInTheDocument());
   expect(state.retryEngine).toHaveBeenCalledOnce();
 });
@@ -437,7 +450,7 @@ it('keeps a live snapshot when the initial list returns an older copy', async ()
   await act(async () => { initial.resolve([oldTask]); });
 
   expect(screen.getByRole('progressbar', { name: 'archive.iso 下载进度' })).toHaveAttribute('aria-valuenow', '40');
-  expect(within(screen.getByRole('region', { name: '下载队列' })).getAllByText('archive.iso')).toHaveLength(1);
+  expect(within(screen.getByRole('table', { name: '下载队列' })).getAllByText('archive.iso')).toHaveLength(1);
 });
 
 it('keeps Ctrl and Shift task selections through live progress updates', async () => {
@@ -448,9 +461,9 @@ it('keeps Ctrl and Shift task selections through live progress updates', async (
   render(<App />);
 
   await screen.findByText('first.iso');
-  fireEvent.click(screen.getByText('first.iso'));
-  fireEvent.click(screen.getByText('second.iso'), { ctrlKey: true });
-  fireEvent.click(screen.getByText('third.iso'), { shiftKey: true });
+  fireEvent.click(screen.getByText('first.iso').closest('.task-row')!);
+  fireEvent.click(screen.getByText('second.iso').closest('.task-row')!, { ctrlKey: true });
+  fireEvent.click(screen.getByText('third.iso').closest('.task-row')!, { shiftKey: true });
   expect(document.querySelectorAll('.task-row[aria-selected="true"]')).toHaveLength(3);
 
   act(() => { state.onTask?.({ ...first, progress: 20, completed_length: 20 }); });
@@ -523,7 +536,7 @@ it('shows a native authorization failure and allows the Baidu authorization butt
   render(<App />);
   await user.click(screen.getByRole('tab', { name: /失败/ }));
   await user.click(await screen.findByRole('button', { name: '重新授权 book.pdf' }));
-  expect(await screen.findByRole('status')).toHaveTextContent('授权窗口打开失败，请重试');
+  expect(await screen.findByRole('alert')).toHaveTextContent('授权窗口打开失败，请重试');
   await user.click(screen.getByRole('button', { name: '重新授权 book.pdf' }));
   expect(state.reauthorizeFailedCloudTask).toHaveBeenCalledTimes(2);
 });
@@ -534,7 +547,7 @@ it.each([
 ] as const)('%s switches the failed task network and retries it', async (label, failure, network, proxy) => {
   const failed: QueueTask = { id: 'network-retry', name: 'clip.mp4', kind: 'web_video', status: 'failed', progress: 0, source: 'https://www.bilibili.com/video/BV1', ...failure };
   state.list.mockResolvedValue([failed]);
-  state.getSettings.mockResolvedValue({ downloadDirectory: 'C:\\Downloads', launcherVisibility: 'always', proxy: { protocol: 'http', host: '', port: 7890, username: '', password: '', ...proxy }, magnetMetadata: { enabled: true, baseUrl: 'http://peer.aigutta.com:8080' }, aria2: { rpcPort: 6800, rpcToken: '', maxConcurrentDownloads: 5, maxConnectionsPerServer: 4, btSeedRatio: 1.5, debugLogging: false } });
+  state.getSettings.mockResolvedValue({ downloadDirectory: 'C:\\Downloads', launcherVisibility: 'always', ai: { enabled: false, baseUrl: '', model: '', apiKeyConfigured: false }, proxy: { protocol: 'http', host: '', port: 7890, username: '', password: '', ...proxy }, magnetMetadata: { enabled: true, baseUrl: 'http://peer.aigutta.com:8080' }, aria2: { rpcPort: 6800, rpcToken: '', maxConcurrentDownloads: 5, maxConnectionsPerServer: 4, btSeedRatio: 1.5, debugLogging: false } });
   state.retryWithNetwork.mockResolvedValue({ task: { ...failed, status: 'queued', network } });
   const user = userEvent.setup();
   render(<App />);
@@ -569,13 +582,13 @@ it('optimistically queues a refresh and restores its failed state when the actio
 
   await user.click(await screen.findByRole('button', { name: '重新下载 retry-pending.zip' }));
   await user.click(screen.getByRole('tab', { name: /下载中/ }));
-  expect(screen.getByRole('button', { name: 'retry-pending.zip 排队中' })).toBeEnabled();
-  expect(screen.getByText('正在提交下载任务…')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'retry-pending.zip', exact: true }).closest('.task-row')).toHaveTextContent('排队中');
+  expect(screen.getByRole('button', { name: 'retry-pending.zip', exact: true }).closest('.task-row')?.querySelector('.task-state')).toHaveAttribute('title', expect.stringContaining('正在提交下载任务'));
 
   await act(async () => { action.reject(new Error('下载引擎暂时不可用')); });
   await user.click(screen.getByRole('tab', { name: /失败/ }));
   expect(await screen.findByRole('button', { name: '重新下载 retry-pending.zip' })).toBeVisible();
-  expect(screen.getByRole('status')).toHaveTextContent('下载引擎暂时不可用');
+  expect(screen.getByRole('alert')).toHaveTextContent('下载引擎暂时不可用');
 });
 
 it.each(['event', 'watchdog'])('shows a reauthorized Baidu task after authorization via %s', async (delivery) => {
@@ -661,14 +674,17 @@ it('opens a unified task window and parses a typed download link immediately', a
   state.confirm.mockResolvedValueOnce({ id: 'torrent-batch', name: 'collection', kind: 'torrent', status: 'downloading', progress: 0 });
 
   render(<App />);
-  await user.type(screen.getByRole('textbox', { name: '搜索任务或粘贴下载链接' }), 'magnet:?xt=urn:btih:abc{Enter}');
+  await user.type(await openComposer(), 'magnet:?xt=urn:btih:abc');
   const dialog = screen.getByRole('dialog', { name: '新建下载' });
   expect(dialog).toHaveClass('batch-download-dialog', 'modal');
-  expect(screen.getByRole('textbox', { name: '搜索任务或粘贴下载链接' })).toBeDisabled();
+  expect(dialog).toHaveAttribute('aria-modal', 'true');
   expect(await within(dialog).findByText('collection')).toBeVisible();
-  await user.click(within(dialog).getByRole('button', { name: '新建任务' }));
+  await user.click(within(dialog).getByRole('button', { name: '创建下载' }));
 
-  await waitFor(() => expect(screen.getByRole('tab', { name: /下载中/ })).toHaveAttribute('aria-selected', 'true'));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建下载' })).not.toBeInTheDocument());
+  expect(screen.queryByRole('button', { name: '取消选择' })).not.toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: '选择collection' })).not.toBeChecked();
+  expect(screen.getByRole('tab', { name: /下载中/ })).toHaveAttribute('aria-selected', 'true');
   expect(state.parse).toHaveBeenCalledWith('magnet:?xt=urn:btih:abc', undefined, true);
 });
 
@@ -688,12 +704,12 @@ it('shows a structured Baidu share preflight error in the batch task dialog', as
   });
 
   render(<App />);
-  await user.type(screen.getByRole('textbox', { name: '搜索任务或粘贴下载链接' }), `${share}{Enter}`);
+  await user.type(await openComposer(), share);
   const dialog = await screen.findByRole('dialog', { name: '新建下载' });
   await within(dialog).findByText('archive.7z');
-  await user.click(within(dialog).getByRole('button', { name: '新建任务' }));
+  await user.click(within(dialog).getByRole('button', { name: '创建下载' }));
 
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent('网盘要求完成官方操作验证后重试');
+  expect(await within(dialog).findByText('网盘要求完成官方操作验证后重试', { selector: '.parse-failure' })).toBeVisible();
   expect(within(dialog).queryByText('[object Object]')).not.toBeInTheDocument();
 });
 
@@ -713,30 +729,29 @@ it('keeps a Baidu share task unsubmitted and asks for login when authorization i
   });
 
   render(<App />);
-  await user.type(screen.getByRole('textbox', { name: '搜索任务或粘贴下载链接' }), `${share}{Enter}`);
+  await user.type(await openComposer(), share);
   const dialog = await screen.findByRole('dialog', { name: '新建下载' });
   await within(dialog).findByText('archive.7z');
-  await user.click(within(dialog).getByRole('button', { name: '新建任务' }));
+  await user.click(within(dialog).getByRole('button', { name: '创建下载' }));
 
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent('尚未授权此网盘，请登录后使用');
+  expect(await within(dialog).findByText('尚未授权此网盘，请登录后使用', { selector: '.parse-failure' })).toBeVisible();
   expect(state.confirmCloud).toHaveBeenCalledTimes(1);
   expect(dialog).toBeVisible();
 });
 
-it('uses the supplied dark SVG icon and vector icons in the primary navigation', async () => {
+it('uses the theme-colored product mark and vector icons in the primary navigation', async () => {
   const previousTheme = getThemeMode();
-  setThemeMode('deep-ocean');
+  setThemeMode('graphite');
   const app = render(<App />);
 
   try {
-    await screen.findByRole('heading', { name: '万能下载' });
+    await screen.findByRole('heading', { name: '下载任务', level: 1 });
     const brandMark = document.querySelector('.brand-mark');
-    expect(brandMark).toHaveAttribute('data-icon-variant', 'dark');
-    expect(brandMark?.querySelector('img')).toHaveAttribute('src', expect.stringContaining('dark_mint.svg'));
+    expect(brandMark?.querySelector('svg')).toHaveAttribute('fill', 'currentColor');
 
     const navigation = screen.getByRole('navigation', { name: '主导航' });
-    for (const button of within(navigation).getAllByRole('button')) {
-      expect(button.querySelector('.nav-icon svg')).toBeInTheDocument();
+    for (const name of ['下载任务', '我的网盘', '设置']) {
+      expect(within(navigation).getByRole('button', { name, exact: true }).querySelector('svg')).toBeInTheDocument();
     }
     expect(navigation).not.toHaveTextContent('↓');
     expect(navigation).not.toHaveTextContent('☁');
@@ -765,17 +780,17 @@ it('removes recycle controls without adding page-wide start or pause links', asy
   expect(screen.queryByRole('button', { name: /全部暂停/ })).not.toBeInTheDocument();
 });
 
-it('renders the total download speed in bold', async () => {
+it('keeps the transfer speed readable with quiet supporting typography', async () => {
   state.list.mockResolvedValueOnce([
     { id: 'speed-task', name: 'speed.zip', kind: 'file', status: 'downloading', progress: 25, download_speed: 409_600 }
   ]);
   const stylesheet = document.createElement('style');
-  stylesheet.textContent = readFileSync('src/styles.css', 'utf8');
+  stylesheet.textContent = ['src/styles.css', 'src/styles/shared-controls.css', 'src/styles/workspace.css', 'src/styles/queue-workspace.css'].map(path => readFileSync(path, 'utf8')).join('\n');
   document.head.appendChild(stylesheet);
   try {
     render(<App />);
     const speed = await screen.findByLabelText('当前总下载速度');
-    expect(getComputedStyle(within(speed).getByText('400.0 KB/s')).fontWeight).toBe('700');
+    expect(getComputedStyle(within(speed).getByText('400.0 KB/s')).fontWeight).toBe('400');
   } finally {
     stylesheet.remove();
   }
@@ -810,8 +825,8 @@ it('uses status and task timestamps for each tab by default, ignoring saved sort
   const user = userEvent.setup();
   render(<App />);
 
-  const queue = await screen.findByRole('region', { name: '下载队列' });
-  const visibleNames = () => Array.from(queue.querySelectorAll<HTMLElement>('.task-copy b')).map((item) => item.textContent);
+  const queue = await screen.findByRole('table', { name: '下载队列' });
+  const visibleNames = () => Array.from(queue.querySelectorAll<HTMLElement>('.task-copy .task-details-link')).map((item) => item.textContent);
   await waitFor(() => expect(visibleNames()).toHaveLength(tasks.length));
   expect(visibleNames()).toEqual([
     'active-new.zip', 'active-old.zip', 'done-late-created.zip',
@@ -838,8 +853,8 @@ it('keeps user sorting in memory and restores the all-tab default when the launc
   window.localStorage.removeItem('task-list-order-v1');
   const user = userEvent.setup();
   render(<App />);
-  const queue = await screen.findByRole('region', { name: '下载队列' });
-  const visibleNames = () => Array.from(queue.querySelectorAll<HTMLElement>('.task-copy b')).map((item) => item.textContent);
+  const queue = await screen.findByRole('table', { name: '下载队列' });
+  const visibleNames = () => Array.from(queue.querySelectorAll<HTMLElement>('.task-copy .task-details-link')).map((item) => item.textContent);
   await waitFor(() => expect(visibleNames()).toEqual(['zeta.zip', 'alpha.zip']));
 
   await user.click(screen.getByRole('button', { name: '排序任务' }));
@@ -872,8 +887,8 @@ it('sorts only the active task tab from the menu beside total speed', async () =
   render(<App />);
 
   await user.click(screen.getByRole('tab', { name: /下载中/ }));
-  const queue = await screen.findByRole('region', { name: '下载队列' });
-  const visibleNames = () => Array.from(queue.querySelectorAll<HTMLElement>('.task-copy b')).map((item) => item.textContent);
+  const queue = await screen.findByRole('table', { name: '下载队列' });
+  const visibleNames = () => Array.from(queue.querySelectorAll<HTMLElement>('.task-copy .task-details-link')).map((item) => item.textContent);
   await waitFor(() => expect(visibleNames()).toEqual(['zeta.zip', 'alpha.zip']));
 
   await user.click(screen.getByRole('button', { name: '排序任务' }));
@@ -908,8 +923,8 @@ it('keeps a newly added download in the explicitly selected sort order', async (
   const user = userEvent.setup();
   render(<App />);
 
-  const queue = await screen.findByRole('region', { name: '下载队列' });
-  const visibleNames = () => Array.from(queue.querySelectorAll<HTMLElement>('.task-copy b')).map((item) => item.textContent);
+  const queue = await screen.findByRole('table', { name: '下载队列' });
+  const visibleNames = () => Array.from(queue.querySelectorAll<HTMLElement>('.task-copy .task-details-link')).map((item) => item.textContent);
   await user.click(screen.getByRole('button', { name: '排序任务' }));
   await user.click(screen.getByRole('menuitemradio', { name: '按文件名称从 A 到 Z' }));
   expect(visibleNames()).toEqual(['alpha.zip', 'zeta.zip']);
@@ -936,8 +951,8 @@ it.each([
   const user = userEvent.setup();
   render(<App />);
 
-  const queue = await screen.findByRole('region', { name: '下载队列' });
-  expect(await screen.findByRole('button', { name: '锁定隐私任务' })).toBeVisible();
+  const queue = await screen.findByRole('table', { name: '下载队列' });
+  expect(await screen.findByRole('button', { name: '隐藏隐私任务' })).toBeVisible();
   expect(screen.queryByRole('combobox', { name: '筛选任务' })).not.toBeInTheDocument();
 
   await user.click(screen.getByRole('button', { name: '排序任务' }));
@@ -978,17 +993,17 @@ it('does not expose private tasks or visibility options while privacy is locked'
   ]);
   const user = userEvent.setup();
   render(<App />);
-  await screen.findByRole('button', { name: '解锁隐私任务' });
+  await screen.findByRole('button', { name: '显示隐私任务' });
   await user.click(screen.getByRole('button', { name: '排序任务' }));
   expect(within(screen.getByRole('menu')).queryByRole('menuitemcheckbox')).not.toBeInTheDocument();
-  const queue = screen.getByRole('region', { name: '下载队列' });
+  const queue = screen.getByRole('table', { name: '下载队列' });
   expect(within(queue).getByTitle('ordinary.zip')).toBeVisible();
   expect(within(queue).queryByTitle('private.zip')).not.toBeInTheDocument();
 });
 
 it.each([{ is_private: true }, { isPrivate: true }])('clears the open details after a private move response %j while locked', async (privacyFields) => {
   const ordinaryTask: QueueTask = { ...oldTask, id: 'move-private-now', name: '马上隐藏.zip' };
-  state.getSettings.mockResolvedValue({
+  state.getSettings.mockResolvedValue({ ai: { enabled: false, baseUrl: '', model: '', apiKeyConfigured: false },
     downloadDirectory: 'C:\\Downloads', launcherVisibility: 'always',
     proxy: { enabled: false, protocol: 'http', host: '', port: 7890, username: '', password: '' },
     magnetMetadata: { enabled: true, baseUrl: 'http://peer.aigutta.com:8080' },
@@ -1001,7 +1016,7 @@ it.each([{ is_private: true }, { isPrivate: true }])('clears the open details af
   const user = userEvent.setup();
   render(<App />);
 
-  await screen.findByRole('button', { name: '解锁隐私任务' });
+  await screen.findByRole('button', { name: '显示隐私任务' });
   await user.click(screen.getByRole('button', { name: '更多操作 马上隐藏.zip' }));
   await user.click(screen.getByRole('menuitem', { name: '查看任务详情' }));
   expect(screen.getByRole('dialog', { name: '任务详情' })).toBeVisible();
@@ -1022,16 +1037,16 @@ it('uses the shared line icon and input treatment when unlocking private tasks',
   const user = userEvent.setup();
   render(<App />);
 
-  const unlockButton = await screen.findByRole('button', { name: '解锁隐私任务' });
+  const unlockButton = await screen.findByRole('button', { name: '显示隐私任务' });
   expect(unlockButton.querySelector('svg')).not.toBeNull();
   expect(unlockButton).not.toHaveTextContent('🔒');
   await user.click(unlockButton);
 
   const passwordInput = await screen.findByLabelText('隐私模式密码');
-  expect(passwordInput.closest('.cloud-operation-editor')).not.toBeNull();
-  const dialog = screen.getByRole('dialog', { name: '输入隐私密码解锁' });
-  expect(within(dialog).getByRole('heading', { name: '输入隐私密码解锁' })).toBeVisible();
-  expect(within(dialog).queryByText('隐私模式密码')).not.toBeInTheDocument();
+  expect(passwordInput.closest('form')).not.toBeNull();
+  const dialog = screen.getByRole('dialog', { name: '显示隐私任务' });
+  expect(within(dialog).getByRole('heading', { name: '显示隐私任务' })).toBeVisible();
+  expect(passwordInput).toHaveAttribute('type', 'password');
   expect(passwordInput).toHaveFocus();
   await user.click(within(dialog).getByRole('button', { name: '取消' }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -1040,20 +1055,22 @@ it('uses the shared line icon and input treatment when unlocking private tasks',
 it('places the privacy unlock modal above the global search surface', async () => {
   state.privacyVisibility.mockResolvedValue({ enabled: true, unlocked: false });
   const stylesheet = document.createElement('style');
-  stylesheet.textContent = readFileSync('src/styles.css', 'utf8');
+  stylesheet.textContent = ['src/styles.css', 'src/styles/shared-controls.css', 'src/styles/workspace.css', 'src/styles/queue-workspace.css'].map(path => readFileSync(path, 'utf8')).join('\n');
   document.head.appendChild(stylesheet);
   try {
     const user = userEvent.setup();
     await act(async () => { render(<App />); });
 
-    await user.click(await screen.findByRole('button', { name: '解锁隐私任务' }));
-    const dialog = await screen.findByRole('dialog', { name: '输入隐私密码解锁' });
+    await user.click(await screen.findByRole('button', { name: '显示隐私任务' }));
+    const dialog = await screen.findByRole('dialog', { name: '显示隐私任务' });
     const backdrop = dialog.parentElement;
-    const searchSurface = screen.getByRole('textbox', { name: '搜索任务或粘贴下载链接' }).closest('.header-input-shell');
+    const searchSurface = screen.getByRole('button', { name: '搜索任务' }).closest('.workspace-header');
 
-    expect(backdrop).toHaveClass('modal-backdrop');
+    expect(backdrop).toHaveClass('vd-modal-backdrop');
     expect(searchSurface).not.toBeNull();
-    expect(Number(getComputedStyle(backdrop!).zIndex)).toBeGreaterThan(Number(getComputedStyle(searchSurface!).zIndex));
+    expect(getComputedStyle(backdrop!).zIndex).toBe('var(--vd-layer-dialog)');
+    const dialogLayer = /--vd-layer-dialog:\s*(\d+)/.exec(readFileSync('src/styles/design-tokens.css', 'utf8'));
+    expect(Number(dialogLayer?.[1])).toBeGreaterThan(Number(getComputedStyle(searchSurface!).zIndex));
   } finally {
     stylesheet.remove();
   }
@@ -1061,9 +1078,17 @@ it('places the privacy unlock modal above the global search surface', async () =
 
 it('places every application modal backdrop above the global search surface', async () => {
   const stylesheet = document.createElement('style');
-  stylesheet.textContent = readFileSync('src/styles.css', 'utf8');
+  stylesheet.textContent = [
+    'src/styles.css',
+    'src/styles/design-tokens.css',
+    'src/styles/shared-controls.css',
+    'src/styles/workspace.css',
+    'src/styles/download-composer.css',
+    'src/styles/queue-workspace.css',
+    'src/styles/cloud-workspace.css',
+  ].map(path => readFileSync(path, 'utf8')).join('\n');
   document.head.appendChild(stylesheet);
-  const modalBackdrops = ['modal-backdrop new-download-backdrop', 'cloud-confirm-backdrop'].map((className) => {
+  const modalBackdrops = ['vd-modal-backdrop', 'modal-backdrop new-download-backdrop', 'cloud-confirm-backdrop'].map((className) => {
     const backdrop = document.createElement('div');
     backdrop.className = className;
     document.body.appendChild(backdrop);
@@ -1071,11 +1096,20 @@ it('places every application modal backdrop above the global search surface', as
   });
   try {
     await act(async () => { render(<App />); });
-    const searchSurface = screen.getByRole('textbox', { name: '搜索任务或粘贴下载链接' }).closest('.header-input-shell');
+    const searchSurface = screen.getByRole('button', { name: '搜索任务' }).closest('.workspace-header');
 
     expect(searchSurface).not.toBeNull();
+    // jsdom returns var(--token) as written instead of resolving the CSS value.
+    const stackingLevel = (element: Element) => {
+      const value = getComputedStyle(element).zIndex;
+      const token = /^var\((--[\w-]+)\)$/.exec(value)?.[1];
+      const resolved = token ? getComputedStyle(document.documentElement).getPropertyValue(token).trim() : value;
+      expect(resolved).toMatch(/^-?\d+$/);
+      return Number(resolved);
+    };
+    const searchLevel = stackingLevel(searchSurface!);
     for (const backdrop of modalBackdrops) {
-      expect(Number(getComputedStyle(backdrop).zIndex)).toBeGreaterThan(Number(getComputedStyle(searchSurface!).zIndex));
+      expect(stackingLevel(backdrop)).toBeGreaterThan(searchLevel);
     }
   } finally {
     modalBackdrops.forEach((backdrop) => backdrop.remove());
@@ -1109,7 +1143,7 @@ it('opens one batch window and parses every torrent dropped on the global input'
   state.parse.mockResolvedValueOnce({ confirmation: first }).mockResolvedValueOnce({ confirmation: second });
   render(<App />);
   await waitFor(() => expect(state.dragDropHandler).toBeDefined());
-  const searchTarget = screen.getByRole('textbox', { name: '搜索任务或粘贴下载链接' }).closest('label')!;
+  const searchTarget = screen.getByRole('button', { name: '新建下载', exact: true }).closest('.workspace-top-actions')!;
   vi.spyOn(searchTarget, 'getBoundingClientRect').mockReturnValue({ x: 100, y: 20, left: 100, top: 20, right: 500, bottom: 70, width: 400, height: 50, toJSON: () => ({}) });
   const position = (x: number, y: number) => ({ toLogical: () => ({ x, y }) });
 
@@ -1193,6 +1227,8 @@ it('selects only the current tab tasks with Ctrl+A across all four task tabs', a
   render(<App />);
   await screen.findByText('downloading-1.zip');
   for (const { tab, statuses } of groups) {
+    const clear = screen.queryByRole('button', { name: '取消选择' });
+    if (clear) await user.click(clear);
     await user.click(screen.getByRole('tab', { name: tab }));
     fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
     const selected = [...document.querySelectorAll('.task-row[aria-selected="true"]')];
@@ -1207,8 +1243,8 @@ it('copies all selected task links to the clipboard on separate lines', async ()
   state.clipboardWrite.mockResolvedValue(undefined);
   render(<App />);
 
-  fireEvent.click(await screen.findByText('first.zip'));
-  fireEvent.click(screen.getByText('second.zip'), { ctrlKey: true });
+  fireEvent.click((await screen.findByText('first.zip')).closest('.task-row')!);
+  fireEvent.click(screen.getByText('second.zip').closest('.task-row')!, { ctrlKey: true });
   fireEvent.contextMenu(screen.getByText('first.zip'));
   fireEvent.click(screen.getByRole('menuitem', { name: '复制下载链接' }));
 
@@ -1227,8 +1263,8 @@ it('starts every selected paused task from the multi-selection menu', async () =
   state.taskAction.mockImplementation((id: string) => id === first.id ? firstAction.promise : secondAction.promise);
   render(<App />);
 
-  fireEvent.click(await screen.findByText('first-paused.zip'));
-  fireEvent.click(screen.getByText('second-paused.zip'), { ctrlKey: true });
+  fireEvent.click((await screen.findByText('first-paused.zip')).closest('.task-row')!);
+  fireEvent.click(screen.getByText('second-paused.zip').closest('.task-row')!, { ctrlKey: true });
   fireEvent.contextMenu(screen.getByText('first-paused.zip'));
   fireEvent.click(screen.getByRole('menuitem', { name: '开始下载' }));
 
@@ -1236,8 +1272,8 @@ it('starts every selected paused task from the multi-selection menu', async () =
     expect(state.taskAction).toHaveBeenCalledWith('resume-1', 'resume');
     expect(state.taskAction).toHaveBeenCalledWith('resume-2', 'resume');
   });
-  expect(screen.getByRole('button', { name: 'first-paused.zip 排队中' })).toBeEnabled();
-  expect(screen.getByRole('button', { name: 'second-paused.zip 排队中' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'first-paused.zip', exact: true }).closest('.task-row')).toHaveTextContent('排队中');
+  expect(screen.getByRole('button', { name: 'second-paused.zip', exact: true }).closest('.task-row')).toHaveTextContent('排队中');
   await act(async () => {
     firstAction.resolve({ task: { ...first, status: 'downloading' } });
     secondAction.resolve({ task: { ...second, status: 'downloading' } });
@@ -1252,8 +1288,8 @@ it('deletes every selected active task from the multi-selection menu', async () 
   const user = userEvent.setup();
   render(<App />);
 
-  fireEvent.click(await screen.findByText('first-delete.zip'));
-  fireEvent.click(screen.getByText('second-delete.zip'), { ctrlKey: true });
+  fireEvent.click((await screen.findByText('first-delete.zip')).closest('.task-row')!);
+  fireEvent.click(screen.getByText('second-delete.zip').closest('.task-row')!, { ctrlKey: true });
   fireEvent.contextMenu(screen.getByText('first-delete.zip'));
   await user.click(screen.getByRole('menuitem', { name: '删除' }));
   const dialog = screen.getByRole('dialog', { name: '彻底删除任务' });
@@ -1274,8 +1310,8 @@ it('pauses every selected running task from the multi-selection menu', async () 
   state.taskAction.mockImplementation((id: string) => Promise.resolve({ task: { ...(id === first.id ? first : second), status: 'paused' } }));
   render(<App />);
 
-  fireEvent.click(await screen.findByText('first-running.zip'));
-  fireEvent.click(screen.getByText('second-running.zip'), { ctrlKey: true });
+  fireEvent.click((await screen.findByText('first-running.zip')).closest('.task-row')!);
+  fireEvent.click(screen.getByText('second-running.zip').closest('.task-row')!, { ctrlKey: true });
   fireEvent.contextMenu(screen.getByText('first-running.zip'));
   fireEvent.click(screen.getByRole('menuitem', { name: '暂停' }));
 
@@ -1294,8 +1330,8 @@ it('permanently deletes every selected completed task from the multi-selection m
   render(<App />);
 
   fireEvent.click(await screen.findByRole('tab', { name: /已完成/ }));
-  fireEvent.click(await screen.findByText('first-done.zip'));
-  fireEvent.click(screen.getByText('second-done.zip'), { ctrlKey: true });
+  fireEvent.click((await screen.findByText('first-done.zip')).closest('.task-row')!);
+  fireEvent.click(screen.getByText('second-done.zip').closest('.task-row')!, { ctrlKey: true });
   fireEvent.contextMenu(screen.getByText('first-done.zip'));
   await user.click(screen.getByRole('menuitem', { name: '删除' }));
   const dialog = screen.getByRole('dialog', { name: '彻底删除任务' });
@@ -1338,7 +1374,7 @@ it('keeps typed cleanup retry available when the task action fails', async () =>
 
   fireEvent.click(await screen.findByRole('button', { name: '重试网盘清理 cleanup.bin' }));
 
-  expect(await screen.findByRole('status')).toHaveTextContent('cleanup retry failed');
+  expect(await screen.findByRole('alert')).toHaveTextContent('cleanup retry failed');
   expect(screen.getByRole('button', { name: '重试网盘清理 cleanup.bin' })).toBeVisible();
 });
 
@@ -1350,7 +1386,7 @@ it('upserts a parsed task that already arrived through a live event', async () =
   act(() => { state.onTask?.(liveTask); });
   await act(async () => { state.listeners.get('launcher-parse')?.({ payload: 'https://example.test/archive.iso' }); });
 
-  expect(within(screen.getByRole('region', { name: '下载队列' })).getAllByText('archive.iso')).toHaveLength(1);
+  expect(within(screen.getByRole('table', { name: '下载队列' })).getAllByText('archive.iso')).toHaveLength(1);
 });
 
 it('keeps a protected share open for an access code before completing its normal parse result', async () => {
@@ -1362,7 +1398,7 @@ it('keeps a protected share open for an access code before completing its normal
     .mockResolvedValueOnce({ task: liveTask });
   render(<App />);
 
-  await user.type(screen.getByRole('textbox', { name: '搜索任务或粘贴下载链接' }), `${shareLink}{Enter}`);
+  await user.type(await openComposer(), shareLink);
   const accessCode = await screen.findByLabelText(`${shareLink}访问码`);
   expect(screen.getByRole('dialog', { name: '新建下载' })).toBeVisible();
   expect(state.parse).toHaveBeenLastCalledWith(shareLink, undefined, true);
@@ -1371,7 +1407,7 @@ it('keeps a protected share open for an access code before completing its normal
   await user.click(screen.getByRole('button', { name: '重新解析' }));
 
   await waitFor(() => expect(state.parse).toHaveBeenLastCalledWith(shareLink, '1234', true));
-  await user.click(await screen.findByRole('button', { name: '新建任务' }));
+  await user.click(await screen.findByRole('button', { name: '创建下载' }));
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建下载' })).not.toBeInTheDocument());
   expect(screen.getByText('archive.iso')).toBeVisible();
 });
@@ -1384,35 +1420,32 @@ it('uses a non-link query to find local active, completed, and failed tasks', as
   state.list.mockImplementation((scope?: string) => Promise.resolve(scope === 'active' ? [active] : scope === 'terminal' ? [completed, failed] : [active, completed, failed]));
   render(<App />);
 
-  await user.type(screen.getByRole('textbox', { name: '搜索任务或粘贴下载链接' }), '文档');
+  await user.type(await openSearch(), '文档');
 
-  const results = await screen.findByRole('region', { name: '搜索结果' });
+  const results = await screen.findByRole('dialog', { name: '搜索任务' });
   expect(within(results).getByRole('button', { name: /正在下载的文档\.zip/ })).toBeVisible();
   expect(within(results).getByRole('button', { name: /已完成文档\.pdf/ })).toBeVisible();
   expect(within(results).getByRole('button', { name: /失败的文档\.docx/ })).toBeVisible();
 
   await user.click(within(results).getByRole('button', { name: /已完成文档\.pdf/ }));
+  expect(screen.getByRole('group', { name: '已选 1 项' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '取消选择' }));
   expect(screen.getByRole('tab', { name: /已完成/ })).toHaveAttribute('aria-selected', 'true');
   expect(screen.getByTitle('已完成文档.pdf')).toBeVisible();
 });
 
-it('clears a task search from the search input and closes its attached results panel', async () => {
+it('lets users clear a task query and closes the independent search dialog', async () => {
   const user = userEvent.setup();
-  const task = { id: 'search-document', name: '搜索文档.zip', kind: 'file' as const, status: 'downloading' as const, progress: 40 };
-  state.list.mockResolvedValue([task]);
+  state.list.mockResolvedValue([{ ...oldTask, name: '搜索文档.zip' }]);
   render(<App />);
-
-  const input = screen.getByRole('textbox', { name: '搜索任务或粘贴下载链接' });
-  await user.type(input, '搜索{Enter}');
-  await screen.findByRole('region', { name: '搜索结果' });
-
-  const search = input.closest('.global-search')!;
-  expect(search).toHaveClass('has-search-results');
-  const clear = within(search).getByRole('button', { name: '清除搜索' });
-  await user.click(clear);
-
+  const input = await openSearch();
+  await user.type(input, '搜索');
+  const dialog = screen.getByRole('dialog', { name: '搜索任务' });
+  expect(within(dialog).getByRole('button', { name: /搜索文档.zip/ })).toBeVisible();
+  await user.clear(input);
   expect(input).toHaveValue('');
-  expect(screen.queryByRole('region', { name: '搜索结果' })).not.toBeInTheDocument();
+  await user.click(within(dialog).getByText('Esc'));
+  expect(screen.queryByRole('dialog', { name: '搜索任务' })).not.toBeInTheDocument();
 });
 
 it('closes live search results with Escape without clearing the query', async () => {
@@ -1421,13 +1454,13 @@ it('closes live search results with Escape without clearing the query', async ()
   state.list.mockResolvedValue([task]);
   render(<App />);
 
-  const input = screen.getByRole('textbox', { name: '搜索任务或粘贴下载链接' });
+  const input = await openSearch();
   await user.type(input, '关键词');
-  await screen.findByRole('region', { name: '搜索结果' });
+  await screen.findByRole('dialog', { name: '搜索任务' });
   await user.keyboard('{Escape}');
 
   expect(input).toHaveValue('关键词');
-  expect(screen.queryByRole('region', { name: '搜索结果' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('dialog', { name: '搜索任务' })).not.toBeInTheDocument();
 });
 
 it('moves through live search results with arrow keys and opens the selected task with Enter', async () => {
@@ -1437,23 +1470,23 @@ it('moves through live search results with arrow keys and opens the selected tas
   state.list.mockImplementation((scope?: string) => Promise.resolve(scope === 'active' ? [active] : scope === 'terminal' ? [completed] : [active, completed]));
   render(<App />);
 
-  const input = screen.getByRole('textbox', { name: '搜索任务或粘贴下载链接' });
+  const input = await openSearch();
   await user.type(input, '键盘');
-  const results = await screen.findByRole('region', { name: '搜索结果' });
+  const results = await screen.findByRole('dialog', { name: '搜索任务' });
   const activeResult = within(results).getByRole('button', { name: /键盘下载中\.zip/ });
   const completedResult = within(results).getByRole('button', { name: /键盘已完成\.zip/ });
-  const [firstResult, secondResult] = within(results).getAllByRole('button');
+  const [firstResult, secondResult] = Array.from(results.querySelectorAll<HTMLButtonElement>('.task-search-results > button'));
   const selectedTask = secondResult === activeResult ? active : completed;
 
   expect(input).toHaveFocus();
+  expect(firstResult).toHaveClass('is-active');
   await user.keyboard('{ArrowDown}');
-  expect(firstResult).toHaveClass('is-keyboard-selected');
-  await user.keyboard('{ArrowDown}');
-  expect(secondResult).toHaveClass('is-keyboard-selected');
+  expect(secondResult).toHaveClass('is-active');
   await user.keyboard('{ArrowUp}');
-  expect(firstResult).toHaveClass('is-keyboard-selected');
+  expect(firstResult).toHaveClass('is-active');
   await user.keyboard('{ArrowDown}{Enter}');
 
+  await user.click(screen.getByRole('button', { name: '取消选择' }));
   expect(screen.getByRole('tab', { name: selectedTask.status === 'completed' ? /已完成/ : /下载中/ })).toHaveAttribute('aria-selected', 'true');
   expect(screen.getByTitle(selectedTask.name)).toBeVisible();
 });
@@ -1469,9 +1502,7 @@ it('opens the unified batch window immediately when pasted content spans multipl
     taskId: input, title: input.split('/').pop(), requiresConfirmation: true, resources: [], processing: [],
   } }));
 
-  fireEvent.paste(screen.getByRole('textbox', { name: '搜索任务或粘贴下载链接' }), {
-    clipboardData: { getData: () => content }
-  });
+  fireEvent.change(await openComposer(), { target: { value: content } });
 
   const dialog = await screen.findByRole('dialog', { name: '新建下载' });
   expect(dialog).toHaveClass('batch-download-dialog', 'modal');
@@ -1479,7 +1510,7 @@ it('opens the unified batch window immediately when pasted content spans multipl
   expect(within(dialog).getByText('second.zip')).toBeVisible();
 });
 
-it('opens one batch dialog for pasted links and closes after the first selected task is created', async () => {
+it('keeps one batch dialog until all selected tasks settle and retains every accepted task', async () => {
   const user = userEvent.setup();
   const firstLink = 'https://example.test/first.zip';
   const secondLink = 'https://example.test/second.zip';
@@ -1501,25 +1532,50 @@ it('opens one batch dialog for pasted links and closes after the first selected 
   state.confirm.mockImplementation((taskId: string) => taskId === 'first-draft' ? first.promise : second.promise);
   render(<App />);
 
-  fireEvent.paste(screen.getByRole('textbox', { name: '搜索任务或粘贴下载链接' }), {
-    clipboardData: { getData: () => `${firstLink}\n${secondLink}` },
-  });
+  fireEvent.change(await openComposer(), { target: { value: `${firstLink}\n${secondLink}` } });
 
   const dialog = await screen.findByRole('dialog', { name: '新建下载' });
-  expect(within(dialog).getByText('first.zip')).toBeVisible();
+  expect(await within(dialog).findByText('first.zip')).toBeVisible();
   expect(within(dialog).getByText('second.zip')).toBeVisible();
   await user.click(within(dialog).getByRole('button', { name: '后处理与密码' }));
   await user.type(within(dialog).getByRole('textbox', { name: '后处理与密码' }), '密码 88in');
-  await user.click(within(dialog).getByRole('button', { name: '新建任务' }));
+  await user.click(within(dialog).getByRole('button', { name: '创建下载' }));
 
   await waitFor(() => expect(state.confirm).toHaveBeenCalledTimes(2));
   expect(state.confirm).toHaveBeenCalledWith('first-draft', [], undefined, false, '密码 88in', 'follow');
   expect(state.confirm).toHaveBeenCalledWith('second-draft', [], undefined, false, '密码 88in', 'follow');
   await act(async () => { first.resolve({ id: 'first-task', name: 'first.zip', kind: 'file', status: 'downloading', progress: 0 }); });
+  expect(dialog).toBeVisible();
+  expect(within(dialog).getByRole('button', { name: '正在提交下载任务…' })).toBeDisabled();
+  await act(async () => { second.resolve({ id: 'second-task', name: 'second.zip', kind: 'file', status: 'queued', progress: 0 }); });
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建下载' })).not.toBeInTheDocument());
+  expect(screen.queryByRole('button', { name: '取消选择' })).not.toBeInTheDocument();
   expect(screen.getByRole('tab', { name: /下载中/ })).toHaveAttribute('aria-selected', 'true');
   expect(screen.getByTitle('first.zip')).toBeVisible();
-  await act(async () => { second.resolve({ id: 'second-task', name: 'second.zip', kind: 'file', status: 'queued', progress: 0 }); });
+  expect(screen.getByTitle('second.zip')).toBeVisible();
+  expect(screen.getByRole('checkbox', { name: '选择first.zip' })).not.toBeChecked();
+  expect(screen.getByRole('checkbox', { name: '选择second.zip' })).not.toBeChecked();
+});
+
+it('preserves a manual queue selection when the same download is submitted again', async () => {
+  const user = userEvent.setup();
+  const task: QueueTask = { id: 'same-file', name: 'repeat.zip', kind: 'file', status: 'downloading', progress: 10 };
+  const url = 'https://example.test/repeat.zip';
+  state.list.mockResolvedValue([oldTask, task]);
+  state.parse.mockResolvedValue({ duplicate: { task, state: 'existing_active' } });
+  render(<App />);
+  const manualChoice = await screen.findByRole('checkbox', { name: `选择${oldTask.name}` });
+  await user.click(manualChoice);
+
+  await waitFor(() => expect(state.listeners.get('launcher-parse')).toBeDefined());
+  await act(async () => { state.listeners.get('launcher-parse')?.({ payload: url }); });
+  const duplicate = await screen.findByRole('dialog', { name: '检测到重复下载' });
+  expect(screen.getByRole('checkbox', { name: '选择repeat.zip' })).not.toBeChecked();
+  expect(manualChoice).toBeChecked();
+  await user.click(within(duplicate).getByRole('button', { name: '查看现有任务' }));
+  expect(screen.queryByRole('dialog', { name: '检测到重复下载' })).not.toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: '选择repeat.zip' })).not.toBeChecked();
+  expect(manualChoice).toBeChecked();
 });
 
 it('queues normal share results and presents duplicate results in FIFO order', async () => {
@@ -1543,8 +1599,8 @@ it('queues normal share results and presents duplicate results in FIFO order', a
 
   const firstDuplicateDialog = await screen.findByRole('dialog', { name: '检测到重复下载' });
   expect(firstDuplicateDialog).toHaveTextContent('first-existing.bin');
-  expect(within(screen.getByRole('region', { name: '下载队列' })).getByTitle('first.bin')).toBeVisible();
-  expect(within(screen.getByRole('region', { name: '下载队列' })).getByTitle('second.bin')).toBeVisible();
+  expect(within(screen.getByRole('table', { name: '下载队列' })).getByTitle('first.bin')).toBeVisible();
+  expect(within(screen.getByRole('table', { name: '下载队列' })).getByTitle('second.bin')).toBeVisible();
   expect(firstDuplicateDialog).not.toHaveTextContent('second-existing.bin');
 
   const cancel = screen.getByRole('button', { name: '取消' });
@@ -1553,7 +1609,7 @@ it('queues normal share results and presents duplicate results in FIFO order', a
   await waitFor(() => expect(screen.getByRole('dialog', { name: '检测到重复下载' })).toHaveTextContent('second-existing.bin'));
 });
 
-it('closes and selects the named share root as soon as creation is acknowledged, before the batch completes', async () => {
+it('reveals an acknowledged share root without checking it and closes confirmation after the batch settles', async () => {
   const submission = deferred<{ outcomes: never[]; failures: never[] }>();
   state.parse.mockResolvedValueOnce({ confirmation: {
     taskId: 'cloud-share://pikpak/early-plan', title: '原始分享目录', requiresConfirmation: true,
@@ -1568,10 +1624,11 @@ it('closes and selects the named share root as soon as creation is acknowledged,
   expect(screen.getByRole('dialog', { name: '确认下载内容' })).toBeVisible();
   const created = state.confirmCloud.mock.calls[0][4] as ((task: QueueTask) => void) | undefined;
   await act(async () => { created?.({ id: 'early-root', name: '原始分享目录', kind: 'folder', status: 'queued', progress: 0 }); });
-  expect(screen.queryByRole('dialog', { name: '确认下载内容' })).not.toBeInTheDocument();
-  const row = within(screen.getByRole('region', { name: '下载队列' })).getByTitle('原始分享目录').closest('article');
-  expect(row).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('dialog', { name: '确认下载内容' })).toBeVisible();
+  const row = within(screen.getByRole('table', { name: '下载队列' })).getByTitle('原始分享目录').closest('article');
+  expect(row).toHaveAttribute('aria-selected', 'false');
   await act(async () => { submission.resolve({ outcomes: [], failures: [] }); });
+  expect(screen.queryByRole('dialog', { name: '确认下载内容' })).not.toBeInTheDocument();
 });
 
 it('shows the duplicate decision when downloading an existing Baidu file with a queue projection', async () => {
@@ -1623,12 +1680,12 @@ it('uses the single directory root returned for a confirmed share folder', async
   fireEvent.click(screen.getByRole('button', { name: /立即下载 2/ }));
 
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '确认下载内容' })).not.toBeInTheDocument());
-  const queue = screen.getByRole('region', { name: '下载队列' });
+  const queue = screen.getByRole('table', { name: '下载队列' });
   expect(within(queue).getByTitle('夸克分享目录')).toBeVisible();
   expect(queue.querySelectorAll('article.task-row')).toHaveLength(1);
 });
 
-it('restores only failed selections for retry after early task creation closed the dialog', async () => {
+it('retains only failed selections in the same confirmation after a partial batch result', async () => {
   const submission = deferred<{ outcomes: never[]; failures: { selectedId: string; code: string; message: string }[] }>();
   state.parse.mockResolvedValueOnce({ confirmation: {
     taskId: 'cloud-share://pikpak/partial-created', title: '资料', requiresConfirmation: true,
@@ -1640,13 +1697,13 @@ it('restores only failed selections for retry after early task creation closed t
   await act(async () => { state.listeners.get('launcher-parse')?.({ payload: 'https://mypikpak.com/s/partial-created' }); });
   fireEvent.click(screen.getByRole('button', { name: /立即下载 2/ }));
   await act(async () => { state.confirmCloud.mock.calls[0][4]({ id: 'ok-task', name: 'ok.mp4', kind: 'cloud', status: 'parsing', progress: 0 }); });
-  expect(screen.queryByRole('dialog', { name: '确认下载内容' })).not.toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: '确认下载内容' })).toBeVisible();
   await act(async () => { submission.resolve({ outcomes: [], failures: [{ selectedId: 'bad', code: 'network_error', message: '网络暂时不可用' }] }); });
   expect(screen.getByRole('dialog', { name: '确认下载内容' })).toBeVisible();
   expect(screen.getByRole('checkbox', { name: '选择 ok.mp4' })).not.toBeChecked();
   expect(screen.getByRole('checkbox', { name: '选择 bad.mp4' })).toBeChecked();
   expect(screen.getByRole('button', { name: /立即下载 1/ })).toBeEnabled();
-  expect(screen.getByRole('status')).toHaveTextContent('网络暂时不可用');
+  expect(screen.getByRole('alert')).toHaveTextContent('网络暂时不可用');
 });
 
 it('keeps only failed share entries selected while preserving earlier successful outcomes', async () => {
@@ -1669,8 +1726,8 @@ it('keeps only failed share entries selected while preserving earlier successful
 
   fireEvent.click(screen.getByRole('button', { name: /立即下载 2/ }));
 
-  expect(await screen.findByRole('status')).toHaveTextContent('网盘需要网页验证');
-  expect(within(screen.getByRole('region', { name: '下载队列' })).getByTitle('ok.jpg')).toBeVisible();
+  expect(await screen.findByRole('alert')).toHaveTextContent('网盘需要网页验证');
+  expect(within(screen.getByRole('table', { name: '下载队列' })).getByTitle('ok.jpg')).toBeVisible();
   expect(screen.getByRole('dialog', { name: '确认下载内容' })).toBeVisible();
   expect(screen.getByRole('checkbox', { name: '选择 ok.jpg' })).not.toBeChecked();
   expect(screen.getByRole('checkbox', { name: '选择 failed.jpg' })).toBeChecked();
@@ -1696,7 +1753,7 @@ it('keeps share confirmation open after one rejected submission and ignores conc
 
   await act(async () => { submission.reject(new Error('服务器拒绝下载')); });
   expect(screen.getByRole('dialog', { name: '确认下载内容' })).toBeVisible();
-  expect(await screen.findByRole('status')).toHaveTextContent('服务器拒绝下载');
+  expect(await screen.findByRole('alert')).toHaveTextContent('服务器拒绝下载');
 });
 
 it('keeps share confirmation open and creates nothing when transfer capacity preflight rejects', async () => {
@@ -1713,10 +1770,10 @@ it('keeps share confirmation open and creates nothing when transfer capacity pre
     state.listeners.get('launcher-parse')?.({ payload: 'https://www.alipan.com/s/share' });
   });
   fireEvent.click(screen.getByRole('button', { name: /立即下载 1/ }));
-  expect(await screen.findByRole('status')).toHaveTextContent('未建立下载任务');
+  expect(await screen.findByRole('alert')).toHaveTextContent('未建立下载任务');
   expect(screen.getByRole('dialog', { name: '确认下载内容' })).toBeVisible();
   expect(state.confirmCloud.mock.calls[0][4]).toBeTypeOf('function');
-  expect(within(screen.getByRole('region', { name: '下载队列' })).queryByTitle('movie.mp4')).not.toBeInTheDocument();
+  expect(within(screen.getByRole('table', { name: '下载队列' })).queryByTitle('movie.mp4')).not.toBeInTheDocument();
 });
 
 it('binds in-flight share confirmation to its plan without blocking or clearing a newer plan', async () => {
@@ -1844,7 +1901,7 @@ it('does not let an old response clear a reparsed confirmation for the same shar
   fireEvent.click(secondSubmit);
   fireEvent.click(secondSubmit);
   expect(state.confirmCloud).toHaveBeenCalledTimes(2);
-  expect(state.confirmCloud).toHaveBeenLastCalledWith('cloud-share://uc/same-plan', ['f2'], undefined, false, expect.any(Function));
+  expect(state.confirmCloud).toHaveBeenLastCalledWith('cloud-share://uc/same-plan', ['f2'], 'C:\\Downloads', false, expect.any(Function));
 
   await act(async () => { firstSubmission.resolve({ outcomes: [], failures: [] }); });
 
@@ -1882,7 +1939,7 @@ it('ignores concurrent duplicate resolutions and advances to the next duplicate 
   await waitFor(() => expect(screen.getByRole('dialog', { name: '检测到重复下载' })).toHaveTextContent('second-existing.bin'));
 });
 
-it('closes an overwrite confirmation before its native resolution completes', async () => {
+it.each(['success', 'failure'])('keeps an overwrite decision pending until its native resolution settles (%s)', async (outcome) => {
   const resolution = deferred<QueueTask>();
   state.parse.mockResolvedValueOnce({
     duplicate: {
@@ -1899,9 +1956,18 @@ it('closes an overwrite confirmation before its native resolution completes', as
   fireEvent.click(within(dialog).getByRole('button', { name: '覆盖并重新下载' }));
 
   expect(state.resolveDuplicate).toHaveBeenCalledWith('overwrite-existing', 'overwrite');
-  expect(screen.queryByRole('dialog', { name: '检测到重复下载' })).not.toBeInTheDocument();
-
-  await act(async () => { resolution.resolve({ id: 'overwrite-existing', name: 'overwrite.bin', kind: 'file', status: 'downloading', progress: 0 }); });
+  expect(dialog).toBeVisible();
+  expect(within(dialog).getByRole('button', { name: '覆盖并重新下载' })).toBeDisabled();
+  expect(within(dialog).getByRole('button', { name: '取消' })).toBeDisabled();
+  if (outcome === 'success') {
+    await act(async () => { resolution.resolve({ id: 'overwrite-existing', name: 'overwrite.bin', kind: 'file', status: 'downloading', progress: 0 }); });
+    expect(screen.queryByRole('dialog', { name: '检测到重复下载' })).not.toBeInTheDocument();
+  } else {
+    await act(async () => { resolution.reject(new Error('Overwrite could not start')); });
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Overwrite could not start');
+    expect(within(dialog).getByRole('button', { name: '覆盖并重新下载' })).toBeEnabled();
+    expect(within(dialog).getByRole('button', { name: '取消' })).toBeEnabled();
+  }
 });
 
 it('retrieves a compatible service model from its selector and persists the selected AI configuration', async () => {
@@ -1910,14 +1976,17 @@ it('retrieves a compatible service model from its selector and persists the sele
   state.updateAiSettings.mockResolvedValue({ enabled: true, baseUrl: 'https://gateway.example.test/v1', model: 'gpt-5-mini', apiKeyConfigured: true });
   render(<App />);
 
-  await user.click(screen.getByRole('button', { name: /设置/ }));
-  await user.click(screen.getByRole('tab', { name: '高级' }));
+  await user.click(screen.getByRole('button', { name: '设置', exact: true }));
+  await user.click(screen.getByRole('button', { name: '高级与诊断', exact: true }));
+  await user.click(screen.getByText('AI 智能分析', { selector: 'summary' }));
   await user.click(screen.getByRole('checkbox', { name: '启用 AI 智能分析' }));
   await user.type(screen.getByRole('textbox', { name: '服务地址' }), 'https://gateway.example.test/v1');
   await user.type(screen.getByLabelText('API Key'), 'sk-local-secret');
-  fireEvent.pointerDown(screen.getByRole('combobox', { name: '模型' }));
-  await screen.findByRole('option', { name: 'gpt-5-mini' });
-  await user.selectOptions(screen.getByRole('combobox', { name: '模型' }), 'gpt-5-mini');
+  await user.click(screen.getByRole('button', { name: '加载模型' }));
+  await user.click(screen.getByRole('combobox', { name: '模型' }));
+  await user.click(await screen.findByRole('option', { name: 'gpt-5-mini' }));
+  expect(state.updateAiSettings).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: '保存AI 智能分析' }));
 
   await waitFor(() => expect(state.updateAiSettings).toHaveBeenCalledWith({
     enabled: true,
@@ -1947,7 +2016,7 @@ it('shows and submits all videos from a single native page parse', async () => {
   await dialog.findByRole('article', { name: 'Post video 3' });
   expect(dialog.getAllByRole('article')).toHaveLength(3);
   expect(state.parse).toHaveBeenCalledTimes(1);
-  await user.click(dialog.getByRole('button', { name: '新建任务' }));
+  await user.click(dialog.getByRole('button', { name: '创建下载' }));
   await waitFor(() => expect(state.submitVideo).toHaveBeenCalledTimes(3));
   expect(state.submitVideo.mock.calls.map(([video, ids]) => [video.previewId, ids])).toEqual([
     ['native-video-1', ['720']], ['native-video-2', ['720']], ['native-video-3', ['720']],
@@ -2006,7 +2075,7 @@ it('parses a clipboard link from the floating-ball menu and waits for task confi
   expect(await within(dialog).findByText('archive.zip')).toBeVisible();
   expect(scanDownloadInputs).toHaveBeenCalledWith(clipboard, expect.any(Function));
   expect(state.parse).toHaveBeenCalledWith(link, undefined, true);
-  expect(within(dialog).getByRole('button', { name: t('download.newTask') })).toBeVisible();
+  expect(within(dialog).getByRole('button', { name: t('composer.create') })).toBeVisible();
   expect(state.confirm).not.toHaveBeenCalled();
 });
 
@@ -2077,12 +2146,11 @@ it('expands primary navigation when the launcher opens a non-download workspace'
   const navigation = screen.getByRole('navigation', { name: '主导航' });
   await waitFor(() => expect(state.listeners.get('launcher-navigate')).toBeDefined());
 
-  await user.click(screen.getByRole('button', { name: '收起侧边栏' }));
-  expect(navigation).toHaveAttribute('aria-hidden', 'true');
+  expect(screen.queryByRole('button', { name: '收起侧边栏' })).not.toBeInTheDocument();
 
   act(() => { state.listeners.get('launcher-navigate')?.({ payload: 'cloud' }); });
 
-  expect(navigation).toHaveAttribute('aria-hidden', 'false');
+  expect(navigation).toBeVisible();
   expect(screen.getByRole('region', { name: '网盘管理' })).toBeVisible();
 });
 
@@ -2098,7 +2166,7 @@ it('uses the existing native task action for floating-ball batch resume', async 
   act(() => { state.listeners.get('launcher-command')?.({ payload: 'resume-all' }); });
 
   await waitFor(() => expect(state.taskAction).toHaveBeenCalledWith('paused-task', 'resume'));
-  expect(screen.getByRole('button', { name: 'archive.iso 排队中' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'archive.iso', exact: true }).closest('.task-row')).toHaveTextContent('排队中');
   await act(async () => { action.resolve({ task: { ...pausedTask, status: 'downloading' } }); });
   expect(await screen.findByRole('button', { name: '暂停 archive.iso' })).toBeVisible();
 });
@@ -2212,7 +2280,7 @@ it('reconciles an existing task from a later focus snapshot without dropping a n
   });
 
   await waitFor(() => expect(screen.getByText('已完成')).toBeVisible());
-  expect(within(screen.getByRole('region', { name: '下载队列' })).getByText('new.zip')).toBeVisible();
+  expect(within(screen.getByRole('table', { name: '下载队列' })).getByText('new.zip')).toBeVisible();
 });
 
 it('keeps a same-ID event update that arrives while a focus snapshot is pending', async () => {
@@ -2231,7 +2299,7 @@ it('keeps a same-ID event update that arrives while a focus snapshot is pending'
   await act(async () => { focusSnapshot.resolve([oldTask]); });
 
   expect(screen.getByRole('progressbar', { name: 'archive.iso 下载进度' })).toHaveAttribute('aria-valuenow', '40');
-  expect(within(screen.getByRole('region', { name: '下载队列' })).getAllByText('archive.iso')).toHaveLength(1);
+  expect(within(screen.getByRole('table', { name: '下载队列' })).getAllByText('archive.iso')).toHaveLength(1);
 });
 
 it('keeps the later requested list snapshot when focus responses arrive out of order', async () => {
@@ -2363,7 +2431,7 @@ it('fills a magnet confirmation dialog when its task files arrive later', async 
   await waitFor(() => expect(state.listeners.get('launcher-parse')).toBeDefined());
   await waitFor(() => expect(state.onTask).toBeDefined());
   await act(async () => { state.listeners.get('launcher-parse')?.({ payload: 'magnet:?xt=urn:btih:abc' }); });
-  expect(screen.getByText('正在获取文件信息…')).toBeVisible();
+  expect(screen.getAllByText('正在获取文件信息…').some(element => element.closest('[role=dialog]'))).toBe(true);
 
   act(() => { state.onTask?.({
     id: 'magnet-1', name: 'collection', kind: 'magnet', status: 'awaiting_user', progress: 0,
@@ -2498,7 +2566,7 @@ it('keeps a completed cloud operation separate from a persistent session storage
     payload: { provider: 'xunlei', operationSucceeded: false },
   }));
   expect(warning).toHaveTextContent('网盘操作已完成');
-  await user.click(within(warning).getByRole('button', { name: '关闭' }));
+  await user.click(screen.getByRole('button', { name: '收起提示' }));
   expect(screen.queryByText(/登录状态未能保存/)).not.toBeInTheDocument();
 });
 
@@ -2525,14 +2593,21 @@ it.each([false, true])('opens Gofile only after confirming the selected director
   });
   const user = userEvent.setup();
   render(<App />);
-  await user.type(screen.getByRole('textbox', { name: '搜索任务或粘贴下载链接' }), page + '{Enter}');
+  await user.type(await openComposer(), page);
   const dialog = await screen.findByRole('dialog', { name: '新建下载' });
   await within(dialog).findByText(/选择保存目录并新建任务后/);
   expect(state.cloudInvoke.mock.calls.some(([command]) => command === 'cloud_open_browser_share')).toBe(false);
-  await user.click(within(dialog).getByRole('button', { name: '更改' }));
-  await within(dialog).findByText('D:/Selected');
-  await user.click(within(dialog).getByRole('button', { name: privateDownload ? '新建隐私任务' : '新建任务' }));
+  await user.click(within(dialog).getByRole('button', { name: '选择目录' }));
+  expect(within(dialog).getByRole('textbox', { name: '下载到' })).toHaveValue('D:/Selected');
+  if (privateDownload) await user.click(within(dialog).getByRole('checkbox', { name: '隐藏这些任务' }));
+  await user.click(within(dialog).getByRole('button', { name: '创建下载' }));
   await waitFor(() => expect(state.cloudInvoke).toHaveBeenCalledWith('cloud_open_browser_share', expect.objectContaining({ url: page, destinationDirectory: 'D:/Selected', privateDownload })));
+  expect(dialog).toBeVisible();
+  expect(within(dialog).getByRole('button', { name: '创建下载' })).toBeDisabled();
+  expect(within(dialog).getByText(/已打开 Gofile 窗口/)).toBeVisible();
+  expect(state.updateSettings).not.toHaveBeenCalled();
+  await act(async () => { state.listeners.get('cloud-browser-share-capture')?.({ payload: { provider: 'gofile', sharePage: page, outcome: 'queued', name: 'captured.zip' } }); });
+  await waitFor(() => expect(state.updateSettings).toHaveBeenCalledWith(expect.objectContaining({ downloadDirectory: 'C:\\Downloads', lastDownloadDirectory: 'D:/Selected' })));
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建下载' })).not.toBeInTheDocument());
   expect(state.confirm).not.toHaveBeenCalled();
 });
@@ -2551,12 +2626,12 @@ it('retains a failed Gofile draft when another item in the batch was created', a
   });
   const user = userEvent.setup();
   render(<App />);
-  await user.type(screen.getByRole('textbox', { name: '搜索任务或粘贴下载链接' }), page + '{Enter}');
+  await user.type(await openComposer(), page);
   const dialog = await screen.findByRole('dialog', { name: '新建下载' });
   await within(dialog).findByText(/选择保存目录并新建任务后/);
   await within(dialog).findByText('file.zip');
-  await user.click(within(dialog).getByRole('button', { name: '新建任务' }));
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent('Window unavailable');
+  await user.click(within(dialog).getByRole('button', { name: '创建下载' }));
+  expect(await within(dialog).findByText('Window unavailable', { selector: '.parse-failure' })).toBeVisible();
   expect(dialog).toBeVisible();
   expect(within(dialog).queryByText('file.zip')).not.toBeInTheDocument();
 });
@@ -2567,7 +2642,7 @@ it('synchronizes Agent account grants from native approval without saving settin
   render(<App />);
   await waitFor(() => expect(state.listeners.has('agent-access-changed')).toBe(true));
   await user.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '设置' }));
-  await user.click(screen.getByRole('tab', { name: '高级' }));
+  await user.click(screen.getByRole('button', { name: '高级与诊断', exact: true }));
   await act(async () => {
     state.listeners.get('agent-access-changed')?.({ payload: {
       ...loaded,
@@ -2575,6 +2650,120 @@ it('synchronizes Agent account grants from native approval without saving settin
         cloudGrants: [{ provider: 'quark', accountId: 'private-agent-account', accountLabel: 'Native approved account' }] }
     } });
   });
+  await user.click(screen.getByText('Agent 接入', { selector: 'summary' }));
   expect(await screen.findByText('夸克网盘 · Native approved account')).toBeVisible();
   expect(state.updateSettings).not.toHaveBeenCalled();
+});
+
+
+it('serializes remembering a task directory with a settings save without replacing the fixed default', async () => {
+  const user = userEvent.setup();
+  const initial = await state.getSettings();
+  const firstSave = deferred<typeof initial>();
+  state.updateSettings.mockImplementationOnce(() => firstSave.promise).mockImplementation(async settings => settings);
+  state.openNativeFile.mockResolvedValue('D:/Task-only');
+  vi.mocked(scanDownloadInputs).mockResolvedValue([{ input: 'https://example.test/remember.zip', valid: true, kind: 'direct' }]);
+  state.parse.mockResolvedValue({ confirmation: { taskId: 'remember-task', title: 'remember.zip', requiresConfirmation: true, resources: [], processing: [] } });
+  state.confirm.mockResolvedValue({ ...oldTask, id: 'remember-task', name: 'remember.zip' });
+  render(<App />);
+  await user.click(screen.getByRole('button', { name: '设置', exact: true }));
+  await user.click(screen.getByRole('checkbox', { name: '下载状态变动通知' }));
+  await user.click(screen.getByRole('button', { name: '保存桌面行为' }));
+  await waitFor(() => expect(state.updateSettings).toHaveBeenCalledTimes(1));
+  fireEvent.change(await openComposer(), { target: { value: 'https://example.test/remember.zip' } });
+  const dialog = screen.getByRole('dialog', { name: '新建下载' });
+  await within(dialog).findByText('remember.zip');
+  await user.click(within(dialog).getByRole('button', { name: '选择目录' }));
+  await user.click(within(dialog).getByRole('button', { name: '创建下载' }));
+  await waitFor(() => expect(state.confirm).toHaveBeenCalled());
+  expect(state.updateSettings).toHaveBeenCalledTimes(1);
+  await act(async () => { firstSave.resolve({ ...initial, downloadStatusNotifications: false }); });
+  await waitFor(() => expect(state.updateSettings).toHaveBeenCalledTimes(2));
+  expect(state.updateSettings.mock.calls[1][0]).toMatchObject({ downloadDirectory: 'C:\\Downloads', lastDownloadDirectory: 'D:/Task-only', downloadStatusNotifications: false });
+});
+
+
+it('remembers the fixed directory after a legacy confirmation succeeds without a path override', async () => {
+  const initial = { ...await state.getSettings(), downloadDirectory: 'D:/Fixed', lastDownloadDirectory: 'D:/Previously-used', useLastDownloadDirectory: false };
+  state.getSettings.mockResolvedValue(initial);
+  state.parse.mockResolvedValue({ confirmation: { taskId: 'legacy-default-path', title: 'archive.zip', resources: [], processing: [] } });
+  const submission = deferred<QueueTask>();
+  state.confirm.mockReturnValue(submission.promise);
+  const user = userEvent.setup();
+  render(<App />);
+  await waitFor(() => expect(state.listeners.get('launcher-parse')).toBeDefined());
+  act(() => { state.listeners.get('launcher-parse')?.({ payload: 'https://example.test/archive.zip' }); });
+  const dialog = await screen.findByRole('dialog', { name: t('download.confirmContent') });
+  expect(within(dialog).getByRole('textbox', { name: t('composer.destination') })).toHaveValue('D:/Fixed');
+  await user.click(within(dialog).getByRole('button', { name: /立即下载/ }));
+  expect(state.confirm).toHaveBeenCalledWith('legacy-default-path', [], 'D:/Fixed', false);
+  expect(state.updateSettings).not.toHaveBeenCalled();
+  await act(async () => { submission.resolve({ ...oldTask, id: 'legacy-default-path', name: 'archive.zip' }); });
+  await waitFor(() => expect(state.updateSettings).toHaveBeenCalledWith(expect.objectContaining({ downloadDirectory: 'D:/Fixed', lastDownloadDirectory: 'D:/Fixed', useLastDownloadDirectory: false })));
+  expect(screen.queryByRole('dialog', { name: t('download.confirmContent') })).not.toBeInTheDocument();
+});
+
+
+it('finds a stored task by its full source URL in the independent search dialog', async () => {
+  const task = { ...oldTask, id: 'url-source-match', name: '原始文件.zip', source: 'https://example.test/downloads/archive.zip?token=abc' };
+  state.list.mockResolvedValue([task]);
+  const user = userEvent.setup();
+  render(<App />);
+  await user.type(await openSearch(), task.source);
+  const results = screen.getByRole('dialog', { name: '搜索任务' });
+  await user.click(await within(results).findByRole('button', { name: /原始文件.zip/ }));
+  expect(screen.queryByRole('dialog', { name: '搜索任务' })).not.toBeInTheDocument();
+  expect(screen.getByTitle(task.name)).toBeVisible();
+  expect(screen.getByRole('group', { name: '已选 1 项' })).toBeVisible();
+  expect(state.parse).not.toHaveBeenCalled();
+  expect(screen.queryByRole('dialog', { name: '新建下载' })).not.toBeInTheDocument();
+});
+
+
+it('reports a failed privacy hide in the fixed slot while preserving the actual visible state', async () => {
+  const privateTask = { ...oldTask, id: 'private-hide-failure', name: 'private-visible.zip', is_private: true };
+  state.list.mockResolvedValue([privateTask]);
+  state.privacyVisibility.mockResolvedValue({ enabled: true, unlocked: true });
+  state.lockPrivacy.mockRejectedValue(new Error('Privacy session could not be hidden'));
+  const user = userEvent.setup();
+  render(<App />);
+  const hide = await screen.findByRole('button', { name: '隐藏隐私任务' });
+  expect(await screen.findByTitle(privateTask.name)).toBeVisible();
+  await user.click(hide);
+  expect(state.lockPrivacy).toHaveBeenCalledTimes(1);
+  const feedback = await screen.findByRole('alert');
+  expect(feedback).toHaveTextContent('Privacy session could not be hidden');
+  expect(feedback.closest('header.workspace-header .workspace-feedback')).not.toBeNull();
+  expect(screen.getByTitle(privateTask.name)).toBeVisible();
+  expect(hide).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.queryByRole('button', { name: '显示隐私任务' })).not.toBeInTheDocument();
+});
+
+it('keeps settings feedback in its original category and expands the full explanation', async () => {
+  const user = userEvent.setup();
+  const reason = '测试网络配置保存失败。'.repeat(8);
+  state.updateSettings.mockRejectedValueOnce(new Error(reason));
+  render(<App />);
+  await user.click(screen.getByRole('button', { name: '设置', exact: true }));
+  await user.click(screen.getByRole('button', { name: '网络', exact: true }));
+  await user.click(screen.getByRole('button', { name: '保存带宽限制' }));
+  const header = screen.getByRole('heading', { level: 1, name: '设置' }).closest('header')!;
+  expect(await within(header).findByRole('alert')).toHaveTextContent(reason);
+
+  await user.click(screen.getByRole('button', { name: '通用', exact: true }));
+  expect(within(header).queryByRole('alert')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '网络', exact: true }));
+  await user.click(within(header).getByRole('button', { name: '查看详情' }));
+  expect(screen.getByRole('dialog', { name: '详细信息' })).toHaveTextContent(reason);
+});
+
+it('keeps download tabs available while rows are checked and clears selection on tab change', async () => {
+  const user = userEvent.setup();
+  state.list.mockResolvedValue([oldTask]);
+  render(<App />);
+  await user.click(await screen.findByRole('checkbox', { name: `选择${oldTask.name}` }));
+  expect(screen.getByRole('group', { name: '已选 1 项' }).closest('.queue-selection')).not.toBeNull();
+  await user.click(screen.getByRole('tab', { name: /已完成/ }));
+  expect(screen.getByRole('tab', { name: /已完成/ })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.queryByRole('group', { name: '已选 1 项' })).not.toBeInTheDocument();
 });

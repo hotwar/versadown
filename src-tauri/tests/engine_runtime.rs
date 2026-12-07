@@ -1,5 +1,8 @@
 #![cfg(any(windows, target_os = "macos", target_os = "linux"))]
 
+#[path = "support/rpc_port.rs"]
+mod rpc_port;
+
 use versadown_lib::{
     aria2::{Aria2GlobalStat, Aria2RpcClient, EventSink, RpcSecret},
     DownloadTask, EngineAvailability, EngineRuntime, EngineStateSink, NewTask, TaskStatus,
@@ -34,7 +37,7 @@ impl EngineStateSink for Events {
 }
 
 fn launch_config(root: &std::path::Path, binary: PathBuf) -> versadown_lib::Aria2LaunchConfig {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = rpc_port::reserve_rpc_port();
     let mut aria2 = versadown_lib::Aria2Settings::default();
     aria2.rpc_port = listener.local_addr().unwrap().port();
     aria2.rpc_token = format!("engine-runtime-test-{}", aria2.rpc_port);
@@ -114,7 +117,10 @@ async fn concurrent_manual_retries_start_one_engine_and_shutdown_cleanly() {
 
     let (first, second) = tokio::join!(runtime.retry(), runtime.retry());
 
-    assert!(first.available && second.available);
+    assert!(
+        first.available && second.available,
+        "engine retries failed: first={first:?}, second={second:?}"
+    );
     let first_service = runtime.service().await.unwrap();
     let second_service = runtime.service().await.unwrap();
     assert!(Arc::ptr_eq(&first_service, &second_service));
@@ -138,9 +144,10 @@ async fn runtime_reconfigures_to_the_saved_rpc_port_and_token_immediately() {
         events.clone(),
         events,
     );
-    assert!(runtime.initialize().await.available);
+    let initial = runtime.initialize().await;
+    assert!(initial.available, "engine initialization failed: {initial:?}");
 
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = rpc_port::reserve_rpc_port();
     let port = listener.local_addr().unwrap().port();
     drop(listener);
     let mut updated = launch_config(root.path(), binary);
@@ -178,7 +185,8 @@ async fn failed_reconfiguration_restores_the_previous_running_engine() {
         events.clone(),
         events,
     );
-    assert!(runtime.initialize().await.available);
+    let initial = runtime.initialize().await;
+    assert!(initial.available, "engine initialization failed: {initial:?}");
 
     let mut invalid = launch_config(root.path(), root.path().join("missing-aria2c.exe"));
     invalid.aria2.rpc_token = "invalid-reconfiguration-token".into();
@@ -202,7 +210,8 @@ async fn monitor_restarts_an_exited_owned_engine_once_without_exposing_the_old_s
         events.clone(),
         events,
     ));
-    assert!(runtime.initialize().await.available);
+    let initial = runtime.initialize().await;
+    assert!(initial.available, "engine initialization failed: {initial:?}");
     runtime.start_monitor(Duration::from_millis(20));
     let old_service = runtime.service().await.unwrap();
     assert_eq!(old_service.api().shutdown().await.unwrap(), "OK");
