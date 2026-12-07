@@ -1,12 +1,64 @@
 # VD CLI 与 MCP
 
-[返回项目介绍](../README.md) · [图文接入指南](../README.md#cli-与-mcp)
+[返回项目介绍](../README.md) · [快速上手](getting-started.md) · [接入 MCP](#接入-mcp) · [命令](#命令) · [全部 MCP 工具](#mcp)
 
-`vd-cli.exe`（macOS/Linux 为 `vd-cli`）通过鉴权的本机接口调用 VD。默认实例未运行时，CLI / MCP 会按需启动同目录的 `versadown --agent-host`，等待本机 API 就绪。后台宿主持有数据库、账号与下载引擎；客户端不直接打开任务库。CLI 与 MCP 自 **0.4.0** 起随 Windows、macOS 和 Linux 正式版分发。使用旧版本时，请升级到 [0.4.0 或更新版本](https://github.com/liuwenhuan/versadown/releases/latest)，并保留同一版本的完整配套程序；无需自行编译。
+CLI 供脚本和能执行命令的 Agent 使用，MCP 供支持本机 **stdio MCP** 的 AI 客户端使用。两者调用同一个 VD 后台宿主，共用下载队列与授权设置。
 
-首次在桌面「设置 → 高级」中启用「允许本机 Agent 调用」并保存，优先复制 MCP JSON 到支持本机 stdio MCP 的客户端；也可复制「AI 接入提示词」辅助配置。两者均包含当前安装配套 MCP 程序的实际路径。完成客户端要求的信任与重新加载后，实际调用 `vd_health`（CLI 为 `health`）验证。不同客户端的配置格式和权限仍可能不同，复制配置不代表连接成功。无需预填下载目录、上传目录或网盘目录。之后无需预先打开主界面。后台宿主持有任务与账号，授权时只打开 VD 的任务确认或网盘登录窗口。CLI 和 MCP 共用宿主权限；GUI 已解锁隐私任务也不会授予它们访问权。此接口以当前操作系统用户为信任边界，不提供同用户下不同 Agent 的强隔离。
+CLI 与 MCP 自 **0.4.0** 起随 Windows、macOS 和 Linux 正式版分发；保留同一版本的完整程序目录，无需自行编译。本文的图文入口对应 **0.5 界面**，公开可下载版本以 [GitHub Releases](https://github.com/liuwenhuan/versadown/releases/latest) 为准。
 
-后台启动时不创建主窗口、启动器或托盘，需要用户操作时再显示相应交互窗口。此模式复用 Tauri 和现有下载运行时，仍需要桌面运行环境，暂不支持无图形环境的服务器或远程 MCP 部署。业务请求缺少本地权限、网盘登录或账号使用授权时，返回 `USER_ACTION_REQUIRED` 与 `error.interaction_id`。Agent 解释请求用途，用户在 **VD 窗口**中选择下载目录、允许读取指定文件或完成网盘登录；Agent 不能替用户批准。第三方客户端也可能额外确认是否调用工具，那是客户端自己的权限提示。
+## 接入 MCP
+
+1. **打开接入设置**：在 VD 左侧展开「设置」，进入 **高级与诊断**，再展开 **Agent 接入**。
+2. **启用并保存**：勾选 **允许本机 Agent 调用**，点击 **保存调用与授权**。无需预先填写下载目录、上传目录或网盘目录，任务需要时会请求授权。
+3. **复制连接配置**：在下方「MCP 连接配置」点击 **复制 MCP JSON**，将配置加入支持本机 stdio MCP 的客户端。也可以使用 **复制 AI 接入提示词** 辅助配置；不同客户端的配置入口与格式可能不同。
+4. **验证连接**：完成客户端要求的信任确认与重新加载，让 Agent 实际调用 `vd_health`，检查宿主连接与 `engine_available`。工具列表出现不等于下载引擎可用，更不代表文件已经下载完成。
+
+![0.5 Agent 接入设置：启用本机调用、保存授权并复制 MCP 配置](screenshots/v050/agent-settings.png)
+
+图示使用 0.5 实际界面组件与演示数据，账号、路径及设置状态仅作示例；接入结果以实际调用 `vd_health` 为准。
+
+配置包含当前配套 MCP 程序的实际路径。保留完整程序目录，不单独移动 `vd-mcp-server`；升级或移动应用后，如果路径改变，请重新复制配置。CLI 的 `mcp-config` 也可生成同样的连接信息，取输出中的 `data.config` 加入客户端。
+
+接入后可以提出具体任务：
+
+> 用 VD 下载这个链接，保存位置由我选择。完成后告诉我文件路径。
+
+> 用 VD 把本地的 report.pdf 上传到我的百度网盘根目录。需要授权时提醒我，完成后重新列目录确认文件。
+
+## 第一次使用 CLI
+
+在配套程序目录打开终端。下面使用 Windows PowerShell；macOS/Linux 将 `.\vd-cli.exe` 换成配套 `vd-cli` 的实际路径。示例地址与 ID 需要替换。
+
+```powershell
+# 只读诊断与连接配置
+.\vd-cli.exe doctor --lang zh-CN
+.\vd-cli.exe mcp-config --lang zh-CN
+
+# 检查宿主；未运行时按需启动
+.\vd-cli.exe health
+
+# 创建下载，省略目录时由 VD 请求选择
+.\vd-cli.exe add "https://example.com/file.zip" --request-id first-download-001
+
+# 若需用户操作，在 VD 完成后查询同一交互
+.\vd-cli.exe interaction status INTERACTION_ID
+
+# 接续结果中取得任务 ID 后，查询状态与最终文件
+.\vd-cli.exe status TASK_ID
+.\vd-cli.exe result TASK_ID
+```
+
+命令返回 JSON。重试同一提交时保留原请求 ID 和参数。`doctor` 成功表示诊断报告已生成，还需查看其中的 `ready` 与 `health`；它不会启动宿主。`add` 成功表示任务已受理，完成情况由 `status` 与 `result` 确认。
+
+## 运行方式
+
+`vd-cli.exe`（macOS/Linux 为 `vd-cli`）通过鉴权的本机接口调用 VD。默认实例未运行时，CLI / MCP 按需启动同目录的 `versadown --agent-host`，等待本机 API 就绪。后台宿主持有数据库、账号与下载引擎；客户端不直接打开任务库。
+
+后台启动时不创建主窗口、启动器或托盘，需要用户操作时再显示相应交互窗口。此模式需要桌面运行环境，暂不支持无图形环境的服务器或远程 MCP 部署。
+
+业务请求缺少本地权限、网盘登录或账号使用授权时，返回 `USER_ACTION_REQUIRED` 与 `error.interaction_id`。Agent 解释请求用途，用户在 **VD 窗口**中选择下载目录、允许读取指定文件或完成网盘登录；Agent 不能替用户批准。第三方客户端也可能额外确认是否调用工具，那是客户端自己的权限提示。
+
+CLI 和 MCP 共用宿主权限；GUI 已解锁隐私任务也不会授予它们访问权。此接口以当前操作系统用户为信任边界，不提供同用户下不同 Agent 的强隔离。
 
 ## 任务授权与接续
 
@@ -133,7 +185,7 @@ vd-cli.exe confirm --file selection.json
 
 Windows 默认发现文件是 `%APPDATA%\com.versadown.desktop\cli\connection.json`。使用 `--discovery PATH` 或 `VD_CLI_DISCOVERY` 可显式选择实例；命令行优先。显式指定发现文件时始终只连接已有实例，不会回退到默认实例或自动启动另一个宿主。发现文件含本机接口令牌，不应分享、打印或加入版本控制。
 
-`HOST_UNAVAILABLE`（退出码 3，`next_action: inspect_desktop`）表示无法发现或连接本机 Agent 服务，不能据此断定 VD 未启动。即使 VD 和 MCP 进程都在运行，未启用 Agent 调用也可能没有发现文件。请确认 VD 已启动，在「设置 → 高级」中启用「允许本机 Agent 调用」，再检查 `--discovery` / `VD_CLI_DISCOVERY` 是否指向该实例的发现文件。`HOST_DISABLED` 仅表示明确收到 Agent 调用已关闭的响应，对应退出码 4 和 `enable_desktop_agent`；客户端不会通过读取桌面设置猜测授权状态。完成检查后重新调用 `health`。
+`HOST_UNAVAILABLE`（退出码 3，`next_action: inspect_desktop`）表示无法发现或连接本机 Agent 服务，不能据此断定 VD 未启动。即使 VD 和 MCP 进程都在运行，未启用 Agent 调用也可能没有发现文件。请确认 VD 已启动，在「设置 → 高级与诊断 → Agent 接入」中启用「允许本机 Agent 调用」，再检查 `--discovery` / `VD_CLI_DISCOVERY` 是否指向该实例的发现文件。`HOST_DISABLED` 仅表示明确收到 Agent 调用已关闭的响应，对应退出码 4 和 `enable_desktop_agent`；客户端不会通过读取桌面设置猜测授权状态。完成检查后重新调用 `health`。
 
 默认模式先以 `health` 探测宿主，确认不可达后按需启动。启动等待上限为 20 秒，CLI 的整体 `--timeout` 可以更早结束等待；启动超时不会取消已经受理的下载。缺少配套宿主或启动失败返回 `HOST_UNAVAILABLE`；宿主明确拒绝未启用的授权时返回 `HOST_DISABLED`；超时返回 `TIMEOUT`。客户端不会读取桌面配置或替用户授权。
 
@@ -191,7 +243,7 @@ Windows 默认发现文件是 `%APPDATA%\com.versadown.desktop\cli\connection.js
 
 22 个工具通过 `structuredContent` 返回同一业务 envelope，并在文本 content 中提供 JSON。`isError = !ok`，查询失败任务、部分失败的批次仍可为 `isError:false`。未知工具属于协议错误；已知工具的参数/业务失败返回可读业务错误。工具 outputSchema 基于共享 DTO；注解不代替 VD 授权。MCP 没有 wait，Agent 应每 1–5 秒查询 status，不把会话结束当作 cancel。已有分享链接下载仍不会自动转存或删除云端文件。
 
-配套程序随 VD 正式版分发，请保留完整安装目录，从「设置 → 高级 → Agent 接入」复制当前安装的 MCP JSON。源码运行及 Quick 构建见[开发文档](development.md#climcp-开发与验收)。0.4.0 发布时已记录 Windows CLI/MCP 定向测试和百度上传回读验证；macOS/Linux 的端到端实机验收仍待补充，发行包已提供不代表全部场景已验证。
+配套程序随 VD 正式版分发，请保留完整安装目录，从「设置 → 高级与诊断 → Agent 接入」复制当前安装的 MCP JSON。源码运行及 Quick 构建见[开发文档](development.md#climcp-开发与验收)。0.4.0 发布时已记录 Windows CLI/MCP 定向测试和百度上传回读验证；macOS/Linux 的端到端实机验收仍待补充，发行包已提供不代表全部场景已验证。
 
 FTP 当前使用匿名登录，不接收 URL 内嵌凭据，也不经全局 HTTP 代理。BT 当前支持 v1 种子、最多 100 个文件和安全 UTF-8 路径；磁力依赖用户配置的元数据服务返回可校验的真实种子。确认时指定的授权目录下会为 BT 创建独立任务子目录，避免覆盖其他任务文件。视频还需要可用的 yt-dlp、FFmpeg 与适用的 JavaScript 运行时；分发时应保留完整 `binaries/` 和配套工具。
 
@@ -254,7 +306,7 @@ VD 0.4.0 includes FTP file submission, `batch-add --file`, and `prepare/confirm 
 
 Use `prepare` for video pages, cloud browsing, direct-download shares and verified torrent metadata. Cloud browsing begins with `kind:cloud`, a provider and empty input, returning a selection for the account's real root folder. Pass a returned folder selection as `parent_id` to browse its contents. Confirm uses only `preparation_id`, `selection_ids`, an authorized directory, and a stable `request_id`; it returns `task_ids`. Previews expire after 15 minutes, but accepted receipts remain retryable. Preparation does not start file content downloads or grant cloud write access. Shares requiring a cloud save return `CLOUD_WRITE_REQUIRED` for desktop review. An uncertain resource submission after a crash requires review (`CLI_RECOVERY_REQUIRED`) instead of blind resubmission. Use matching programs from the same release bundle.
 
-Enable Agent access once in VD's desktop settings. Copy MCP JSON with the actual executable path into a client that supports local stdio MCP, complete its trust and reload steps, then verify the connection by calling vd_health. The setup prompt is an optional alternative. Local file permissions are requested by VD for the current task; no directory list needs to be filled in beforehand. The CLI and MCP then start the default host on demand using the sibling `versadown --agent-host` executable. The background host creates no main window, launcher or tray; opening VD normally creates its desktop in that same process. CLI and MCP are included in the Windows, macOS and Linux releases starting with 0.4.0; no source build is required. Keep the matching programs together. The background host reuses Tauri and the existing runtime and requires a supported desktop environment. Servers without a graphical environment and remote MCP deployment are not supported. When a business request needs local access or cloud login/account consent, it returns USER_ACTION_REQUIRED with an interaction_id. The user approves or signs in inside VD; query interaction status for the original operation result. Cloud consent covers the actual account without per-folder prompts and can be revoked in Settings. Polling never reopens cancelled/expired requests; resume only on an explicit user request. Restarted interactions remain interrupted until resumed. Explicit auth-begin is still available for standalone account login.
+In the 0.5 interface, open **Settings > Advanced & diagnostics > Agent access**, enable **Allow local Agent access**, and choose **Save access and permissions**. Copy MCP JSON with the actual executable path into a client that supports local stdio MCP, complete its trust and reload steps, then verify the connection by calling vd_health. The setup prompt is an optional alternative. Local file permissions are requested by VD for the current task; no directory list needs to be filled in beforehand. The CLI and MCP then start the default host on demand using the sibling `versadown --agent-host` executable. The background host creates no main window, launcher or tray; opening VD normally creates its desktop in that same process. CLI and MCP are included in the Windows, macOS and Linux releases starting with 0.4.0; no source build is required. Keep the matching programs together. The background host reuses Tauri and the existing runtime and requires a supported desktop environment. Servers without a graphical environment and remote MCP deployment are not supported. When a business request needs local access or cloud login/account consent, it returns USER_ACTION_REQUIRED with an interaction_id. The user approves or signs in inside VD; query interaction status for the original operation result. Cloud consent covers the actual account without per-folder prompts and can be revoked in Settings. Polling never reopens cancelled/expired requests; resume only on an explicit user request. Restarted interactions remain interrupted until resumed. Explicit auth-begin is still available for standalone account login.
 
 Every CLI command emits one JSON envelope to stdout. `--json` is optional; `--lang en` selects English messages. Use `help` for the command grammar. Both adapters share the same host authorization and download engine. `--no-start`, `--discovery PATH`, or `VD_CLI_DISCOVERY` selects connect-only behavior. Help/version and MCP initialization/tool listing never start the host. Startup waits up to 20 seconds, bounded further by the CLI operation timeout. The client probes health before startup and never replays an already-sent business operation after a transport failure.
 
@@ -266,7 +318,7 @@ Health success means the local API is ready. The engine may still be initializin
 
 `wait ID --timeout SECONDS` waits for completion, including pending cleanup. Timeout and Ctrl-C end only the client operation; they never cancel the task. An interrupted `add` may still have been accepted, so retry using its original request ID. Discovery can be overridden with `--discovery PATH` or `VD_CLI_DISCOVERY`. Keep the discovery file private because it contains the local authentication token. The exit-code table above is language-independent.
 
-`HOST_UNAVAILABLE` (exit code 3, `next_action: inspect_desktop`) means the local Agent service could not be discovered or reached; it does not prove VD is stopped. Even with VD and MCP processes running, disabled Agent access can leave no discovery file. Confirm VD is running, enable **Allow local Agent access** in **Settings > Advanced**, and check that any `--discovery` / `VD_CLI_DISCOVERY` override points to that instance. `HOST_DISABLED` is reserved for an explicit disabled-access response (exit code 4, `enable_desktop_agent`); the client does not read desktop settings to infer authorization. Retry `health` after these checks.
+`HOST_UNAVAILABLE` (exit code 3, `next_action: inspect_desktop`) means the local Agent service could not be discovered or reached; it does not prove VD is stopped. Even with VD and MCP processes running, disabled Agent access can leave no discovery file. Confirm VD is running, enable **Allow local Agent access** in **Settings > Advanced & diagnostics > Agent access**, and check that any `--discovery` / `VD_CLI_DISCOVERY` override points to that instance. `HOST_DISABLED` is reserved for an explicit disabled-access response (exit code 4, `enable_desktop_agent`); the client does not read desktop settings to infer authorization. Retry `health` after these checks.
 
 `list` is paginated (default 50, maximum 100). Use `--parent-id ID` for direct children and pass the returned `next_cursor` with unchanged filters. `result ID` returns authorized final file paths and existence; `TASK_NOT_READY` means check status later. A successful status query can describe a failed download. Never equate `ok:true` with completed file transfer.
 
