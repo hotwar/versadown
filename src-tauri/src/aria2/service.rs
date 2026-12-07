@@ -1011,10 +1011,28 @@ impl DownloadService {
         task_id: Uuid,
         torrent_base64: String,
         web_seed_uris: Vec<String>,
-        mut options: BTreeMap<String, String>,
+        options: BTreeMap<String, String>,
         rebind_existing_task: bool,
     ) -> Result<DownloadTask, DownloadServiceError> {
         let _guard = self.operation.lock().await;
+        self.submit_torrent_unlocked(
+            task_id,
+            torrent_base64,
+            web_seed_uris,
+            options,
+            rebind_existing_task,
+        )
+        .await
+    }
+
+    async fn submit_torrent_unlocked(
+        &self,
+        task_id: Uuid,
+        torrent_base64: String,
+        web_seed_uris: Vec<String>,
+        mut options: Aria2Options,
+        rebind_existing_task: bool,
+    ) -> Result<DownloadTask, DownloadServiceError> {
         self.ensure_accepting()?;
         let task = self.task_for_uri_submission(task_id)?;
         if task.aria_gid.is_some() && !rebind_existing_task {
@@ -1425,7 +1443,7 @@ impl DownloadService {
                 false,
             )
             .await?;
-        self.activate_confirmed_magnet_child(&current, updated)
+        self.activate_confirmed_magnet_child(&current, updated, Aria2Options::new())
             .await
     }
 
@@ -1440,6 +1458,7 @@ impl DownloadService {
         &self,
         previous: &DownloadTask,
         updated: DownloadTask,
+        mut options: Aria2Options,
     ) -> Result<DownloadTask, DownloadServiceError> {
         let Some(child_gid) = updated.aria_gid.as_deref() else {
             return Ok(updated);
@@ -1465,6 +1484,12 @@ impl DownloadService {
                 .and_then(|torrent| torrent.file_selection_state.as_deref())
                 != Some("awaiting")
         {
+            // Indexed files can be confirmed before native metadata arrives.
+            // Keep the chosen directory and route on the metadata job so its
+            // eventual payload inherits them; file selection still waits.
+            if !options.is_empty() {
+                self.api().change_option(child_gid, options).await?;
+            }
             return Ok(updated);
         }
 
@@ -1480,7 +1505,6 @@ impl DownloadService {
             return Err(DownloadServiceError::InvalidFileSelection);
         }
 
-        let mut options = Aria2Options::new();
         options.insert("select-file".into(), selection);
         self.api().change_option(child_gid, options).await?;
         self.unpause_gid(child_gid).await?;
@@ -1500,6 +1524,100 @@ impl DownloadService {
             .await
     }
 
+    pub async fn apply_magnet_lookup(
+        &self,
+        task_id: Uuid,
+        expected_gid: &str,
+        resolved: crate::ResolvedMagnetMetadata,
+        options: UriSubmissionOptions,
+    ) -> Result<(), DownloadServiceError> {
+        let _guard = self.operation.lock().await;
+        self.ensure_accepting()?;
+        let task = match self.store.find(task_id) {
+            Ok(task) => task,
+            Err(StoreError::NotFound(_)) => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        let pending = |task: &DownloadTask| {
+            task.kind == "magnet"
+                && task.status == TaskStatus::AwaitingUser
+                && task.aria_gid.as_deref() == Some(expected_gid)
+                && task.metadata_gid.as_deref() == Some(expected_gid)
+        };
+        if !pending(&task) || self.store.selection_confirmed(task_id)? {
+            return Ok(());
+        }
+        // Discovery may have finished since the last engine event.
+        let mut task = self.reconcile_task_unlocked(task_id).await?;
+        if !pending(&task) || !self.store.files(task_id)?.is_empty() {
+            return Ok(());
+        }
+        if let Some(torrent) = resolved.torrent {
+            let aria_options = options.clone().into_aria2_options()?;
+            // Aria2 Next rejects another add for a live torrent's info hash.
+            self.api().force_remove(expected_gid).await?;
+            self.store.retire_magnet_lookup(task_id, expected_gid)?;
+            match self
+                .submit_torrent_unlocked(task_id, torrent, vec![], aria_options, false)
+                .await
+            {
+                Ok(_) => return Ok(()),
+                Err(error) => {
+                    // A failed cleanup retains its GID for explicit recovery.
+                    // Otherwise resume native discovery if the cache was stale.
+                    if self.store.find(task_id)?.aria_gid.is_some() {
+                        return Err(error);
+                    }
+                    task = match self
+                        .prepare_magnet_unlocked(task_id, task.source, options.clone())
+                        .await
+                    {
+                        Ok(task) => task,
+                        Err(retry_error) => {
+                            if self.store.find(task_id)?.aria_gid.is_none() {
+                                let failed = self.store.fail(task_id, retry_error.to_string())?;
+                                self.publish_task(&failed)?;
+                            }
+                            return Err(retry_error);
+                        }
+                    };
+                    if !self.store.files(task_id)?.is_empty() {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        if let Some(title) = resolved.title {
+            task.name = title;
+        }
+        let multi_file = resolved.files.len() > 1;
+        let files = resolved
+            .files
+            .into_iter()
+            .map(|file| {
+                let dir = options
+                    .directory
+                    .as_deref()
+                    .ok_or(DownloadServiceError::InvalidUriOption("directory"))?;
+                let path = crate::commands::magnet_preview_file_path(
+                    dir, &task.name, &file.path, multi_file,
+                )
+                .map_err(|_| DownloadServiceError::InvalidUriOption("magnet preview path"))?;
+                Ok((
+                    file.index,
+                    path.to_string_lossy().into_owned(),
+                    file.length,
+                    0,
+                    true,
+                ))
+            })
+            .collect::<Result<Vec<_>, DownloadServiceError>>()?;
+        let task = self
+            .store
+            .apply_transfer_snapshot_with_files(task, &files)?;
+        self.publish_task(&task)
+    }
+
     pub async fn prepare_magnet_with_options(
         &self,
         task_id: Uuid,
@@ -1507,6 +1625,15 @@ impl DownloadService {
         options: UriSubmissionOptions,
     ) -> Result<DownloadTask, DownloadServiceError> {
         let _guard = self.operation.lock().await;
+        self.prepare_magnet_unlocked(task_id, magnet, options).await
+    }
+
+    async fn prepare_magnet_unlocked(
+        &self,
+        task_id: Uuid,
+        magnet: String,
+        options: UriSubmissionOptions,
+    ) -> Result<DownloadTask, DownloadServiceError> {
         self.ensure_accepting()?;
         let task = self.task_for_uri_submission(task_id)?;
         let requested = match validate_download_input(&magnet) {
@@ -1541,6 +1668,7 @@ impl DownloadService {
             .filter(|indices| !indices.is_empty());
         let mut aria_options = options.clone().into_aria2_options()?;
         aria_options.insert("follow-torrent".into(), "true".into());
+        aria_options.insert("pause".into(), "false".into());
         aria_options.insert("pause-metadata".into(), "true".into());
         // A magnet resolves to a torrent after metadata retrieval. Keep this on
         // the metadata task so its followed download verifies an existing payload
@@ -1607,9 +1735,9 @@ impl DownloadService {
                 if matches!(task.status, TaskStatus::Failed | TaskStatus::Cancelled) {
                     return Err(Aria2Error::ProcessExited.into());
                 }
-                let ready_gid =
-                    !task.source.starts_with("magnet:") || task.followed_by_gid == task.aria_gid;
-                if ready_gid && !self.store.files(task_id)?.is_empty() {
+                // apply_status filters out the legacy metadata placeholder. A
+                // real preview may come from the same GID or an external index.
+                if !self.store.files(task_id)?.is_empty() {
                     return Ok(task);
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -1695,10 +1823,11 @@ impl DownloadService {
             && !self.store.selection_confirmed(task_id)?
             && task.metadata_gid.as_deref() == task.aria_gid.as_deref()
         {
+            let options = options.into_aria2_options()?;
             self.store.set_file_selection(task_id, &indices)?;
             self.store.confirm_selection(task_id)?;
             let confirmed = self.store.find(task_id)?;
-            return self.activate_confirmed_magnet_child(&task, confirmed).await;
+            return self.activate_confirmed_magnet_child(&task, confirmed, options).await;
         }
         let selection = indices
             .iter()
@@ -1765,7 +1894,9 @@ impl DownloadService {
                                 match self.apply_status(task.clone(), status, false).await {
                                     Ok(updated) => {
                                         match self
-                                            .activate_confirmed_magnet_child(task, updated)
+                                            .activate_confirmed_magnet_child(
+                                                task, updated, Aria2Options::new(),
+                                            )
                                             .await
                                         {
                                             Ok(updated) => {
@@ -2012,7 +2143,15 @@ impl DownloadService {
                 return Err(Aria2Error::MalformedResponse.into());
             }
             let Some(next) = status.followed_by.first().cloned() else {
-                if current.kind == "torrent" || super::recovery::needs_recovery_name(&current) {
+                let awaiting_file_selection = status
+                    .bittorrent
+                    .as_ref()
+                    .and_then(|torrent| torrent.file_selection_state.as_deref())
+                    == Some("awaiting");
+                if current.kind == "torrent"
+                    || (current.kind == "magnet" && awaiting_file_selection)
+                    || super::recovery::needs_recovery_name(&current)
+                {
                     let name = super::recovery::recovery_name(&status).or_else(|| {
                         let files = self.store.files(current.id).ok()?;
                         super::recovery::recovery_file_name(
@@ -2032,11 +2171,7 @@ impl DownloadService {
                     && current.metadata_gid.is_some()
                     && self.store.selection_confirmed(current.id)?
                     && (current.aria_gid.as_deref() != Some(status.gid.as_str())
-                        || status
-                            .bittorrent
-                            .as_ref()
-                            .and_then(|torrent| torrent.file_selection_state.as_deref())
-                            == Some("awaiting"))
+                        || awaiting_file_selection)
                 {
                     Some(
                         self.store
@@ -2070,7 +2205,11 @@ impl DownloadService {
                     snapshot.status = TaskStatus::AwaitingUser;
                     if current.source.starts_with("magnet:")
                         && current.metadata_gid.as_deref() == Some(&snapshot.gid)
+                        && !awaiting_file_selection
                     {
+                        // Legacy metadata parents can expose their .torrent
+                        // payload. Aria2 Next marks its real same-GID files
+                        // as awaiting selection once metadata has arrived.
                         snapshot.files.clear();
                     }
                 }

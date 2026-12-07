@@ -1824,6 +1824,24 @@ impl TaskStore {
         find_with_connection(&connection, id)
     }
 
+    /// The engine rejects a second torrent with the same hash. Retire the
+    /// removed metadata lookup before submitting its cached torrent.
+    pub(crate) fn retire_magnet_lookup(&self, id: Uuid, gid: &str) -> Result<(), StoreError> {
+        let mut connection = self.connection.lock().map_err(|_| StoreError::Poisoned)?;
+        let transaction = connection.transaction()?;
+        let changed = transaction.execute(
+            "UPDATE tasks SET aria_gid=NULL, metadata_gid=NULL, followed_by_gid=NULL, updated_at=?3
+             WHERE id=?1 AND aria_gid=?2 AND metadata_gid=?2 AND status='awaiting_user' AND selection_confirmed=0",
+            params![id.to_string(), gid, current_timestamp()],
+        )?;
+        if changed != 1 {
+            return Err(StoreError::NotFound(id));
+        }
+        remember_deleted_engine_gids(&transaction, [gid.to_owned()])?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// An acknowledged BT confirmation is application intent, independent of the
     /// last successful aria2 transfer snapshot and durable across service restarts.
     pub fn confirm_selection(&self, id: Uuid) -> Result<(), StoreError> {

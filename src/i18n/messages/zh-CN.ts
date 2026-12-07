@@ -540,6 +540,7 @@ const messages = {
   'download.privateDownload': '隐私下载',
   'download.parsingTask': '任务解析中',
   'download.retrievingInfo': '正在获取文件信息',
+  'download.magnetMetadataDelayed': '暂未取得文件列表。可以继续等待，或将此资源对应的 .torrent 文件拖入主窗口。',
   'download.existingFiles': '已存在任务 · {count} 个文件',
   'download.availableItems': '{count} 项可下载',
   'download.parseAgain': '重新解析',

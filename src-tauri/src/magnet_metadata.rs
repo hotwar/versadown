@@ -4,7 +4,9 @@ use thiserror::Error;
 
 use crate::{DownloadError, MagnetMetadataSettings};
 
-const METADATA_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+// The configured service can spend 30 seconds on a cold DHT lookup. Let that
+// single lookup finish while the local engine independently discovers peers.
+const METADATA_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(40);
 const METADATA_USER_AGENT: &str = "VersaDown/0.1";
 const METADATA_REQUEST_ATTEMPTS: usize = 3;
 const METADATA_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
@@ -187,7 +189,7 @@ async fn send_metadata_request(
                     return Err(MagnetMetadataError::ResponseStatus(status.as_u16()));
                 }
             }
-            Err(error) if attempt + 1 == METADATA_REQUEST_ATTEMPTS => {
+            Err(error) if error.is_timeout() || attempt + 1 == METADATA_REQUEST_ATTEMPTS => {
                 return Err(MagnetMetadataError::Request(error.to_string()));
             }
             Err(_) => {}
