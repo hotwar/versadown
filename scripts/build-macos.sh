@@ -27,10 +27,16 @@ done
 # the signed bytes. The pinned vendor bytes are restored on exit, so checksum
 # verification above keeps passing on the next run.
 engine_backup=""
+extractor_backup_ready=0
 signing_keychain=""
 signing_dir=""
 cleanup_signing() {
   if [[ -n "$engine_backup" && -d "$engine_backup" ]]; then
+    # The framework signer creates symlinks and resource seals. Restore the
+    # entire pinned environment, including its original directory structure.
+    if [[ "$extractor_backup_ready" == 1 ]]; then
+      rm -rf src-tauri/binaries/video-macos/yt-dlp-macos
+    fi
     cp -pR "$engine_backup/." src-tauri/binaries/
     rm -rf "$engine_backup"
   fi
@@ -59,29 +65,45 @@ import_signing_certificate() {
   rm -f "$dir/cert.p12"
 }
 sign_bundled_engines() {
-  [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]] || return 0
   trap cleanup_signing EXIT
   engine_backup="$(mktemp -d)"
-  local tools=(
-    src-tauri/binaries/aria2-next-*-apple-darwin
-    src-tauri/binaries/video-macos/{yt-dlp,ffmpeg,qjs}
-  )
+  local identity="${APPLE_SIGNING_IDENTITY:--}"
+  local tools=()
+  # Local builds preserve the existing engine bytes (aria2 is hash-pinned at
+  # runtime). Only the new extractor directory needs framework normalization.
+  if [[ "$identity" != - ]]; then
+    tools=(
+      src-tauri/binaries/aria2-next-*-apple-darwin
+      src-tauri/binaries/video-macos/{ffmpeg,qjs}
+    )
+  fi
+  local extractor_dir=src-tauri/binaries/video-macos/yt-dlp-macos
   local tool rel
-  for tool in "${tools[@]}"; do
-    rel="${tool#src-tauri/binaries/}"
-    mkdir -p "$(dirname "$engine_backup/$rel")"
-    cp -p "$tool" "$engine_backup/$rel"
-  done
-  import_signing_certificate
-  for tool in "${tools[@]}"; do
-    if [[ "$tool" == */yt-dlp ]]; then
-      codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" \
-        --entitlements src-tauri/macos/yt-dlp.entitlements.plist "$tool"
-    else
-      codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$tool"
-    fi
-    codesign --verify --strict "$tool"
-  done
+  # Bash 3.2 treats empty arrays as unset under -u, so skip local tool loops.
+  if [[ "$identity" != - ]]; then
+    for tool in "${tools[@]}"; do
+      rel="${tool#src-tauri/binaries/}"
+      mkdir -p "$(dirname "$engine_backup/$rel")"
+      cp -p "$tool" "$engine_backup/$rel"
+    done
+  fi
+  mkdir -p "$engine_backup/video-macos"
+  cp -pR "$extractor_dir" "$engine_backup/video-macos/"
+  extractor_backup_ready=1
+  local options=(--force --options runtime --sign "$identity")
+  if [[ "$identity" == - ]]; then
+    options+=(--timestamp=none)
+  else
+    options+=(--timestamp)
+    import_signing_certificate
+  fi
+  if [[ "$identity" != - ]]; then
+    for tool in "${tools[@]}"; do
+      codesign "${options[@]}" "$tool"
+      codesign --verify --strict "$tool"
+    done
+  fi
+  bash scripts/sign-macos-extractor.sh "$extractor_dir" "$identity"
 }
 
 if [[ "$mode" != quick ]]; then
@@ -112,8 +134,8 @@ mkdir -p "$output_dir"
 suffix=""
 [[ "$profile" == debug ]] && suffix=-local
 asset="VersaDown_${version}_${arch}${suffix}"
-# Local distributions need a complete ad-hoc bundle signature too. Sign only
-# the host bundle: the pinned engine resources must retain their vendor bytes.
+# Local distributions need a complete ad-hoc bundle signature too. The engines
+# have already been sealed; their pinned source bytes are restored on exit.
 if [[ -z "${APPLE_SIGNING_IDENTITY:-}" ]]; then
   # The Agent companions are our own executables. The arm64 linker gives them
   # an ad-hoc signature but x86_64 leaves them unsigned, which fails the deep
