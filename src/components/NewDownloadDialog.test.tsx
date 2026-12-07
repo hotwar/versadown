@@ -558,7 +558,6 @@ it('uses a shorter batch dialog and vertically centers the post-processing arrow
 it('returns to a structured manual input after removing the final draft', async () => {
   const stylesheet = document.createElement('style');
   stylesheet.textContent = readFileSync('src/styles.css', 'utf8') + readFileSync('src/styles/download-composer.css', 'utf8');
-  document.head.appendChild(stylesheet);
   try {
     const user = userEvent.setup();
     render(<NewDownloadDialog
@@ -576,8 +575,11 @@ it('returns to a structured manual input after removing the final draft', async 
 
     await user.click(await screen.findByRole('button', { name: '移除 remove-me.zip' }));
     const input = screen.getByRole('textbox', { name: '下载内容' });
+    const pendingTasks = screen.getByRole('region', { name: '待新建任务' });
+    // Apply full CSS to the resulting layout after the interaction and role queries.
+    document.head.appendChild(stylesheet);
     expect(input).toBeVisible();
-    expect(screen.getByRole('region', { name: '待新建任务' })).toHaveTextContent('在左侧粘贴链接，开始解析');
+    expect(pendingTasks).toHaveTextContent('在左侧粘贴链接，开始解析');
     const form = input.closest('.composer-source');
     expect(form).not.toBeNull();
     expect(getComputedStyle(form!)).toMatchObject({ display: 'flex', flexDirection: 'column' });

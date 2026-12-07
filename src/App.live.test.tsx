@@ -1056,7 +1056,6 @@ it('places the privacy unlock modal above the global search surface', async () =
   state.privacyVisibility.mockResolvedValue({ enabled: true, unlocked: false });
   const stylesheet = document.createElement('style');
   stylesheet.textContent = ['src/styles.css', 'src/styles/shared-controls.css', 'src/styles/workspace.css', 'src/styles/queue-workspace.css'].map(path => readFileSync(path, 'utf8')).join('\n');
-  document.head.appendChild(stylesheet);
   try {
     const user = userEvent.setup();
     await act(async () => { render(<App />); });
@@ -1065,6 +1064,9 @@ it('places the privacy unlock modal above the global search surface', async () =
     const dialog = await screen.findByRole('dialog', { name: '显示隐私任务' });
     const backdrop = dialog.parentElement;
     const searchSurface = screen.getByRole('button', { name: '搜索任务' }).closest('.workspace-header');
+    // Resolve controls before loading the full CSS; jsdom otherwise recomputes it
+    // for every accessibility query. The stacking assertions still use real styles.
+    document.head.appendChild(stylesheet);
 
     expect(backdrop).toHaveClass('vd-modal-backdrop');
     expect(searchSurface).not.toBeNull();
