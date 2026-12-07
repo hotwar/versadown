@@ -8,7 +8,7 @@ import { canExpandDownloadDraft, isDraftReady, DownloadDraftItem, DraftSubmissio
 import { MagnetMetadataHint } from './MagnetMetadataHint';
 import { t, useTranslation } from '../i18n';
 import { cloudProviderLabel } from '../i18n/cloudProviderLabel';
-import { Icon, PathField, RadioOption, StatusRegion, useDialogFocus } from '../ui';
+import { GlassActionButton, Icon, PathField, RadioOption, StatusRegion, useDialogFocus } from '../ui';
 import type { BrowserShareSignal } from '../lib/browserShare';
 
 export type NewDownloadDialogPlacement = 'launcher' | 'modal' | 'header';
@@ -640,7 +640,7 @@ function BatchNewDownloadDialog({
       {privacyEnabled && <label className="composer-privacy" data-tooltip={t('composer.privacyHint')}><input type="checkbox" checked={privateDownload} disabled={submitting} onChange={event => setPrivateDownload(event.target.checked)} /><Icon name="eyeOff" size={15} />{t('composer.privacy')}</label>}
       <div className="composer-submit-bar">
         <StatusRegion scope="dialog" message={submitError ?? (scanning ? t('composer.scanning') : selectedCount ? t('composer.ready', { count: selectedCount }) : t('composer.idle'))} kind={submitError ? 'error' : scanning ? 'working' : 'info'} />
-        <div className="composer-actions"><button type="button" disabled={submitting} onClick={requestClose}>{t('dialog.cancel')}</button><button type="button" className="vd-cta" disabled={!canSubmit || submitting} onClick={() => void submit()}>{submitting ? t('download.submitting') : t('composer.create')}{!submitting && selectedCount > 0 && <span className="composer-submit-count" aria-hidden="true">{selectedCount}</span>}</button></div>
+        <div className="composer-actions"><button type="button" disabled={submitting} onClick={requestClose}>{t('dialog.cancel')}</button><GlassActionButton type="button" disabled={!canSubmit || submitting} onClick={() => void submit()}>{submitting ? t('download.submitting') : t('composer.create')}{!submitting && selectedCount > 0 && <span className="composer-submit-count" aria-hidden="true">{selectedCount}</span>}</GlassActionButton></div>
       </div>
     </footer>
   </aside>;
