@@ -1251,90 +1251,32 @@ describe('a Gofile share awaiting download confirmation', () => {
   });
 });
 
-describe('per-task network choice', () => {
-  const directDraft = (input: string) => ({ confirmation: {
-    taskId: input.includes('share') ? `cloud-share://baidu/${'a'.repeat(64)}/${'b'.repeat(64)}` : 'task-one',
-    title: input.includes('share') ? '网盘分享' : '文件一',
-    requiresConfirmation: true,
-    resources: [{ id: `${input}-file`, name: 'a.zip', size: '10 MB', selected: true }],
-    processing: []
-  } });
-
-  function renderDialog(inputs: string[], props: { manualProxyAvailable?: boolean; onSubmitBatch?: ReturnType<typeof vi.fn> } = {}) {
-    const onSubmitBatch = props.onSubmitBatch ?? vi.fn().mockResolvedValue(undefined);
-    const view = render(<NewDownloadDialog
-      open
-      placement="modal"
-      initialInput={inputs.join('\n')}
-      onScan={async () => inputs.map(input => ({ input, valid: true, kind: 'direct' as const }))}
-      onParse={vi.fn(async (input: string) => directDraft(input))}
-      onDiscardPrepared={vi.fn()}
-      onSubmitBatch={onSubmitBatch}
-      manualProxyAvailable={props.manualProxyAvailable}
-      onClose={vi.fn()}
-    />);
-    return { ...view, onSubmitBatch };
-  }
-
-  it('defaults to following the settings and offers the proxy only when one is configured', async () => {
+describe('new task network defaults', () => {
+  it.each(['direct', 'magnet', 'torrent', 'cloud_share'] as const)('follows settings for %s without a network selector', async kind => {
     const user = userEvent.setup();
-    const { rerender, onSubmitBatch } = renderDialog(['https://example.test/one']);
+    const input = 'https://example.test/one';
+    const onParse = vi.fn(async () => ({ confirmation: {
+      taskId: kind === 'cloud_share' ? `cloud-share://baidu/${'a'.repeat(64)}/${'b'.repeat(64)}` : 'task-one',
+      title: '文件一', requiresConfirmation: true,
+      resources: [{ id: 'file', name: 'a.zip', size: '10 MB', selected: true }], processing: [],
+    } }));
+    const onSubmitBatch = vi.fn().mockResolvedValue(undefined);
+    render(<NewDownloadDialog open placement="modal" initialInput={input}
+      onScan={async () => [{ input, valid: true, kind }]} onParse={onParse}
+      onDiscardPrepared={vi.fn()} onSubmitBatch={onSubmitBatch} onClose={vi.fn()} />);
     expect(await screen.findByText('文件一')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: '后处理与密码' }));
-
-    const group = screen.getByRole('radiogroup', { name: '网络' });
-    expect(within(group).getByRole('radio', { name: '跟随设置' })).toBeChecked();
-    expect(within(group).getByRole('radio', { name: '直连' })).toBeVisible();
-    expect(within(group).queryByRole('radio', { name: '使用代理' })).not.toBeInTheDocument();
-
-    rerender(<NewDownloadDialog open placement="modal" initialInput="https://example.test/one"
-      onScan={async () => [{ input: 'https://example.test/one', valid: true, kind: 'direct' }]}
-      onParse={vi.fn(async (input: string) => directDraft(input))} onDiscardPrepared={vi.fn()}
-      onSubmitBatch={onSubmitBatch} manualProxyAvailable onClose={vi.fn()} />);
-    expect(within(screen.getByRole('radiogroup', { name: '网络' })).getByRole('radio', { name: '使用代理' })).toBeVisible();
-  });
-
-  it.each([
-    ['直连', 'direct'],
-    ['使用代理', 'proxy'],
-    ['跟随设置', 'follow'],
-  ])('submits the %s choice with this batch only', async (label, expected) => {
-    const user = userEvent.setup();
-    const { onSubmitBatch } = renderDialog(['https://example.test/one'], { manualProxyAvailable: true });
-    expect(await screen.findByText('文件一')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: '后处理与密码' }));
-    await user.click(screen.getByRole('radio', { name: label }));
-    await user.click(screen.getByRole('button', { name: '创建下载' }));
-    expect(onSubmitBatch).toHaveBeenCalledTimes(1);
-    expect(onSubmitBatch.mock.calls[0][4]).toBe(expected);
-  });
-
-  it('retains the session network choice when the dialog reopens', async () => {
-    const user = userEvent.setup();
-    const { rerender, onSubmitBatch } = renderDialog(['https://example.test/one']);
-    expect(await screen.findByText('文件一')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: '后处理与密码' }));
-    await user.click(screen.getByRole('radio', { name: '直连' }));
-    const props = { placement: 'modal' as const, initialInput: 'https://example.test/one',
-      onScan: async () => [{ input: 'https://example.test/one', valid: true, kind: 'direct' as const }],
-      onParse: vi.fn(async (input: string) => directDraft(input)), onDiscardPrepared: vi.fn(), onSubmitBatch, onClose: vi.fn() };
-    rerender(<NewDownloadDialog open={false} {...props} />);
-    rerender(<NewDownloadDialog open {...props} />);
-    expect(await screen.findByText('文件一')).toBeVisible();
-    expect(screen.getByRole('radio', { name: '直连' })).toBeChecked();
-  });
-
-  it('hides the choice when every draft is a cloud share', async () => {
-    const user = userEvent.setup();
-    renderDialog(['https://pan.example.test/share'], { manualProxyAvailable: true });
-    expect(await screen.findByText('网盘分享')).toBeVisible();
+    expect(onParse).toHaveBeenCalledWith(input, undefined);
     await user.click(screen.getByRole('button', { name: '后处理与密码' }));
     expect(screen.queryByRole('radiogroup', { name: '网络' })).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: '后处理与密码' })).toBeVisible();
+    expect(screen.queryByRole('radio', { name: /跟随设置|直连|使用代理/ })).not.toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: '后处理与密码' }), 'password: 1234');
+    await user.click(screen.getByRole('button', { name: '创建下载' }));
+    expect(onSubmitBatch).toHaveBeenCalledTimes(1);
+    expect(onSubmitBatch.mock.calls[0].slice(3)).toEqual(['password: 1234', 'follow']);
   });
 });
 
-describe('network choice while parsing', () => {
+describe('direct retry while parsing', () => {
   const page = 'https://www.bilibili.com/video/BV1na1YBzELQ';
   const parsed = (input: string) => ({ confirmation: { taskId: `task-${input.slice(-4)}`, title: '网球教学', requiresConfirmation: true, resources: [{ id: 'file', name: 'clip.mp4', size: '10 MB', selected: true }], processing: [] } });
   const rejectedByProxy = () => Object.assign(new Error('视频服务器拒绝了请求。当前正在使用代理'), { code: 'video.error.accessDeniedProxy' });
@@ -1358,7 +1300,7 @@ describe('network choice while parsing', () => {
 
     expect(await screen.findByText('网球教学')).toBeVisible();
     expect(onParse).toHaveBeenLastCalledWith(page, undefined, undefined, 'direct');
-    expect(screen.getByRole('radio', { name: '直连' })).toBeChecked();
+    expect(screen.queryByRole('radiogroup', { name: '网络' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '创建下载' }));
     expect(onSubmitBatch.mock.calls[0][4]).toBe('direct');
   });
@@ -1370,26 +1312,53 @@ describe('network choice while parsing', () => {
     expect(screen.queryByRole('button', { name: '直连重试' })).not.toBeInTheDocument();
   });
 
-  it('parses ready and failed drafts again when the choice changes, leaving cloud shares alone', async () => {
+  it('retries ready and failed drafts directly, leaving cloud shares alone', async () => {
     const user = userEvent.setup();
     const share = 'https://pan.example.test/s/1';
-    const onParse = vi.fn(async (input: string) => {
+    const ready = 'https://example.test/ready';
+    const onParse = vi.fn(async (input: string, _code?: string, _probe?: boolean, network?: string) => {
       if (input === share) return { confirmation: { taskId: `cloud-share://baidu/${'a'.repeat(64)}/${'b'.repeat(64)}`, title: '网盘分享', requiresConfirmation: true, resources: [], processing: [] } };
+      if (input === page && network !== 'direct') throw rejectedByProxy();
       return parsed(input);
     });
-    renderDialog(onParse, [page, share]);
+    renderDialog(onParse, [page, ready, share]);
     expect(await screen.findByText('网球教学')).toBeVisible();
     expect(await screen.findByText('网盘分享')).toBeVisible();
-    expect(onParse).toHaveBeenCalledTimes(2);
+    expect(onParse).toHaveBeenCalledTimes(3);
 
-    await user.click(screen.getByRole('button', { name: '后处理与密码' }));
-    await user.click(screen.getByRole('radio', { name: '直连' }));
-    await waitFor(() => expect(onParse).toHaveBeenCalledTimes(3));
-    expect(onParse).toHaveBeenLastCalledWith(page, undefined, undefined, 'direct');
+    await user.click(await screen.findByRole('button', { name: '直连重试' }));
+    await waitFor(() => expect(onParse).toHaveBeenCalledTimes(5));
+    expect(onParse).toHaveBeenCalledWith(page, undefined, undefined, 'direct');
+    expect(onParse).toHaveBeenCalledWith(ready, undefined, undefined, 'direct');
+    expect(onParse.mock.calls.filter(([input]) => input === share)).toHaveLength(1);
+  });
 
-    await user.click(screen.getByRole('radio', { name: '跟随设置' }));
-    await waitFor(() => expect(onParse).toHaveBeenCalledTimes(4));
-    expect(onParse).toHaveBeenLastCalledWith(page, undefined);
+  it.each(['submit', 'clear', 'replace'] as const)('follows settings for a new batch after %s', async action => {
+    const user = userEvent.setup();
+    const next = 'https://example.test/next';
+    const onParse = vi.fn(async (input: string, _code?: string, _probe?: boolean, network?: string) => {
+      if (input === page && network !== 'direct') throw rejectedByProxy();
+      return parsed(input);
+    });
+    const onSubmitBatch = vi.fn().mockResolvedValue(undefined);
+    render(<NewDownloadDialog open placement="modal" initialInput={page}
+      onScan={async input => [{ input, valid: true, kind: 'direct' }]}
+      onParse={onParse} onDiscardPrepared={vi.fn()} onSubmitBatch={onSubmitBatch} onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: '直连重试' }));
+    await screen.findByText('网球教学');
+    if (action === 'submit') {
+      await user.click(screen.getByRole('button', { name: '创建下载' }));
+      expect(onSubmitBatch.mock.calls[0][4]).toBe('direct');
+    } else if (action === 'clear') {
+      await user.click(screen.getByRole('button', { name: '清空' }));
+    }
+    const source = screen.getByRole('textbox', { name: '下载内容' });
+    await user.clear(source);
+    await user.type(source, next);
+    await waitFor(() => expect(onParse).toHaveBeenLastCalledWith(next, undefined));
+    await screen.findByText('网球教学');
+    await user.click(screen.getByRole('button', { name: '创建下载' }));
+    expect(onSubmitBatch.mock.lastCall?.[4]).toBe('follow');
   });
 });
 
