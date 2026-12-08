@@ -1,6 +1,60 @@
 import { describe, expect, it } from 'vitest';
-import { buildTaskFileTree, taskFileTreeRows } from './taskFileTree';
+import { buildTaskFileTree, taskFileStatus, taskFileTreeRows } from './taskFileTree';
 import type { DownloadFile, QueueTask } from './types';
+
+describe('BT file intent and transfer state', () => {
+  it.each([
+    ['downloading', 'included', 'downloading'],
+    ['queued', 'included', 'queued'],
+    ['paused', 'included', 'paused'],
+    ['downloading', 'paused', 'paused'],
+    ['completed', 'paused', 'paused'],
+    ['downloading', 'excluded', 'cancelled'],
+    ['completed', 'excluded', 'cancelled'],
+    ['failed', 'included', 'failed'],
+  ] as const)('projects %s / %s without treating engine selection as user intent', (parentStatus, intent, expected) => {
+    const file: DownloadFile = { index: 7, path: '/Downloads/part.bin', resource_relative_path: 'part.bin', length: 100, completed_length: 25, selected: false, intent };
+    const rows = taskFileTreeRows({ id: 'bt', name: 'bt', kind: 'torrent', status: parentStatus, progress: 100, files: [file] });
+    expect(rows[0]).toMatchObject({ status: expected, progress: 25, file_index: 7, selected: intent !== 'excluded', files: [file] });
+    expect(rows[0].files![0]).toBe(file);
+  });
+
+  it.each(['included', 'paused', 'excluded'] as const)('shows a complete %s file as complete even while its parent is downloading', intent => {
+    const file: DownloadFile = { index: 7, path: '/Downloads/movie.mp4', length: 100, completed_length: 100, selected: false, intent };
+    expect(taskFileStatus(file, 'downloading')).toBe('completed');
+    expect(taskFileStatus(file, 'paused')).toBe('completed');
+  });
+
+  it('does not mark an unknown zero-byte active file complete', () => {
+    expect(taskFileStatus({ index: 1, path: 'pending.bin', length: 0, completed_length: 0, selected: true, intent: 'included' }, 'downloading')).toBe('downloading');
+  });
+
+  it('aggregates nested directories from included descendants without inheriting the parent state', () => {
+    const file = (index: number, name: string, intent: DownloadFile['intent'], length: number, completed_length: number): DownloadFile => ({ index, path: `/Downloads/${name}`, resource_relative_path: name, length, completed_length, intent, selected: intent === 'included' });
+    const files = [
+      file(1, 'mixed/ready.bin', 'included', 20, 20),
+      file(2, 'mixed/nested/paused.bin', 'paused', 80, 20),
+      file(3, 'mixed/nested/excluded.bin', 'excluded', 900, 600),
+      file(4, 'skipped/skipped.bin', 'excluded', 10, 0),
+      file(5, 'done/complete.bin', 'included', 10, 10),
+    ];
+    const task: QueueTask = { id: 'bt', name: 'bt', kind: 'magnet', status: 'downloading', progress: 95, files };
+    const [mixed, skipped, done] = taskFileTreeRows(task);
+    expect(mixed).toMatchObject({ status: 'paused', selected: true, total_length: 100, completed_length: 40, progress: 40 });
+    expect(mixed.children![0]).toMatchObject({ status: 'paused', selected: true, total_length: 80, completed_length: 20, progress: 25 });
+    expect(skipped).toMatchObject({ status: 'cancelled', selected: false, total_length: 0, completed_length: 0, progress: 0 });
+    expect(done).toMatchObject({ status: 'completed', total_length: 10, completed_length: 10, progress: 100 });
+    const pausedFile = mixed.children![0].children![0];
+    expect(pausedFile.files![0]).toBe(files[1]);
+    expect(pausedFile.selected).toBe(true);
+  });
+
+  it('keeps a directory active when only some descendants are paused', () => {
+    const files: DownloadFile[] = (['included', 'paused'] as const).map((intent, index) => ({ index, path: `dir/${index}.bin`, resource_relative_path: `dir/${index}.bin`, length: 100, completed_length: 25, selected: intent === 'included', intent }));
+    const [folder] = taskFileTreeRows({ id: 'bt', name: 'bt', kind: 'magnet', status: 'downloading', progress: 25, files });
+    expect(folder).toMatchObject({ status: 'downloading', progress: 25, total_length: 200, completed_length: 50 });
+  });
+});
 
 describe('buildTaskFileTree', () => {
   it('uses child tasks before files and preserves folder aggregates', () => {
@@ -42,7 +96,7 @@ describe('buildTaskFileTree', () => {
     });
 
     expect(tree.map(node => node.name)).toEqual(['_crack', 'readme.txt']);
-    expect(tree[0]).toEqual(expect.objectContaining({ kind: 'folder', bytes: 8, count: 1 }));
+    expect(tree[0]).toEqual(expect.objectContaining({ kind: 'folder', bytes: 0, count: 1 }));
     const rows = taskFileTreeRows({ id: 'bt', name: 'release', kind: 'torrent', status: 'downloading', progress: 60, files });
     expect(rows[0].children![0].children![0]).toMatchObject({ name: 'patch.dll', file_index: 3, selected: false, completed_length: 4 });
     expect(rows[1]).toMatchObject({ name: 'readme.txt', file_index: 7, selected: true });

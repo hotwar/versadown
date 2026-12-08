@@ -2,6 +2,8 @@ export type TaskStatus = 'draft' | 'parsing' | 'awaiting_user' | 'queued' | 'dow
 export type TaskKind = 'file' | 'folder' | 'magnet' | 'torrent' | 'ed2k' | 'ftp' | 'hls' | 'dash' | 'cloud' | 'web_video';
 export type DuplicateDownloadState = 'existing_active' | 'resume_available' | 'completed_files_present' | 'completed_files_missing' | 'overwrite_required';
 export type TaskCommand = 'pause' | 'resume' | 'cancel' | 'retry' | 'retry_direct' | 'retry_proxy' | 'reauthorize' | 'reopen_share' | 'retry_cleanup' | 'open_directory' | 'open_file' | 'play_videos' | 'copy_link' | 'details' | 'delete' | 'move_to_private' | 'move_to_normal';
+export type BtFileAction = 'pause' | 'resume' | 'exclude';
+export type BtFileIntent = 'included' | 'paused' | 'excluded';
 
 /** A task's own network choice; `follow` uses the proxy settings. */
 export type TaskNetwork = 'follow' | 'direct' | 'proxy';
@@ -61,6 +63,8 @@ export interface DownloadFile {
   path: string;
   /** Backend-resolved path relative to the resource root; never an output-directory path. */
   resource_relative_path?: string;
+  /** Persistent user intent; selected describes only the current engine selection. */
+  intent?: BtFileIntent;
   length: number;
   completed_length: number;
   selected: boolean;

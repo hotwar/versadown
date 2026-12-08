@@ -4,13 +4,13 @@ import { videoMessage } from '../lib/webVideo';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { QueueTask, TaskCommand } from '../lib/types';
-import { taskFileTreeRows } from '../lib/taskFileTree';
+import { taskFileIntent, taskFileTreeRows } from '../lib/taskFileTree';
 import { formatBytes, formatEta, formatSpeed, transferProgress } from '../lib/downloadEvents';
 import { downloadErrorMessage, isPrivateTask } from '../lib/queueTask';
 import { reorderTaskIds } from '../lib/taskOrder';
 import { networkRetryCommand } from '../lib/taskNetwork';
 import { t, useTranslation } from '../i18n';
-import { xunleiDownloadMessage, xunleiFallbackMessage } from '../i18n/xunleiDownloadMessage';
+import { xunleiFallbackMessage } from '../i18n/xunleiDownloadMessage';
 import { hasXunleiTaskInfo, isXunleiChannelMessage, XunleiTaskInfo } from './XunleiTaskInfo';
 
 interface DownloadQueueProps {
@@ -29,6 +29,7 @@ interface DownloadQueueProps {
   onReorder?(orderedTaskIds: readonly string[]): void;
   onFileSelection?(taskId: string, fileIndex: number, selected: boolean): void;
   onFileCancel?(taskId: string, fileIndex: number): void;
+  onFileCommand?(taskId: string, fileIndices: readonly number[], command: 'open_file' | 'open_directory' | 'play_videos'): void;
   /** A manual proxy address exists in the settings, whatever the mode. */
   manualProxyAvailable?: boolean;
 }
@@ -299,10 +300,15 @@ export function taskContextMenuPosition({ x, y, menuWidth, menuHeight, viewportW
 
 const networkRetryLabels = { retry_direct: 'download.action.retryDirect', retry_proxy: 'download.action.retryProxy' } as const;
 
+function needsBtFileSelection(task: QueueTask): boolean {
+  return (task.kind === 'magnet' || task.kind === 'torrent') && Boolean(task.files?.length)
+    && task.files!.every(file => taskFileIntent(file) === 'excluded');
+}
+
 function contextCommands(task: QueueTask, privacyEnabled: boolean, manualProxyAvailable: boolean): Array<{ command: TaskMenuCommand; label: string; danger?: boolean; separated?: boolean }> {
   const commands: Array<{ command: TaskMenuCommand; label: string; danger?: boolean; separated?: boolean }> = [];
   if (task.status === 'downloading') commands.push({ command: 'pause', label: t('download.action.pause') });
-  if (task.status === 'paused') commands.push(task.reauthorization_required
+  if (task.status === 'paused' && !needsBtFileSelection(task)) commands.push(task.reauthorization_required
     ? { command: 'reauthorize', label: t('download.action.reauthorize') }
     : { command: 'resume', label: t('download.action.resume') });
   if (isBrowserShareTask(task)) commands.push({ command: 'reopen_share', label: t('download.action.reopenShare') });
@@ -324,7 +330,7 @@ function contextCommands(task: QueueTask, privacyEnabled: boolean, manualProxyAv
 
 function batchContextCommands(tasks: readonly QueueTask[], privacyEnabled: boolean): Array<{ command: TaskMenuCommand; label: string; danger?: boolean; separated?: boolean }> {
   const commands: Array<{ command: TaskMenuCommand; label: string; danger?: boolean; separated?: boolean }> = [];
-  if (tasks.some((task) => task.status === 'paused' || task.status === 'failed')) commands.push({ command: 'resume', label: t('download.action.start') });
+  if (tasks.some((task) => (task.status === 'paused' || task.status === 'failed') && !needsBtFileSelection(task))) commands.push({ command: 'resume', label: t('download.action.start') });
   if (tasks.some((task) => task.status === 'downloading')) commands.push({ command: 'pause', label: t('download.action.pause') });
   if (tasks.some((task) => Boolean(task.source))) commands.push({ command: 'copy_link', label: t('download.action.copyLink'), separated: commands.length > 0 });
   if (privacyEnabled && tasks.some((task) => !isPrivateTask(task))) commands.push({ command: 'move_to_private', label: t('download.action.moveToPrivate'), separated: commands.length > 0 });
@@ -422,14 +428,17 @@ interface QueueTreeRowsProps {
   onCommand(id: string, command: TaskCommand): void;
   onFileSelection?: DownloadQueueProps['onFileSelection'];
   onFileCancel?: DownloadQueueProps['onFileCancel'];
-  parentTaskId: string;
+  onFileCommand?: DownloadQueueProps['onFileCommand'];
+  parentTask: QueueTask;
   isBtFileTree: boolean;
   completedRoot: boolean;
   disabled?: boolean;
   sourceLabel: string;
 }
 
-function QueueTreeRows({ nodes, depth, expanded, onToggle, onCommand, onFileSelection, onFileCancel, parentTaskId, isBtFileTree, completedRoot, sourceLabel, disabled = false }: QueueTreeRowsProps) {
+function QueueTreeRows({ nodes, depth, expanded, onToggle, onCommand, onFileSelection, onFileCancel, onFileCommand, parentTask, isBtFileTree, completedRoot, sourceLabel, disabled = false }: QueueTreeRowsProps) {
+  const resumingMetadata = parentTask.status === 'awaiting_user' && parentTask.statusMessage === 'download.error.btResumePending';
+  const parentAllowsFileControl = ['downloading', 'queued', 'paused', 'failed', 'completed', 'processing'].includes(parentTask.status) || resumingMetadata;
   return <>{nodes.map((node) => {
     const nodeChildren = node.children ?? [];
     const hasChildren = nodeChildren.length > 0;
@@ -437,16 +446,21 @@ function QueueTreeRows({ nodes, depth, expanded, onToggle, onCommand, onFileSele
     const isExpanded = expanded[node.id] ?? false;
     const nodeName = displayTaskName(node);
     const fileIsSelected = node.selected !== false;
-    const selectionAction = node.status === 'paused' || !fileIsSelected ? 'resume' as const : 'pause' as const;
-    const primaryAction = node.reauthorization_required ? 'reauthorize' as const
-      : node.status === 'downloading' ? 'pause' as const
+    const isBtFile = isBtFileTree && node.file_index !== undefined;
+    const selectionAction = node.status === 'paused' || node.status === 'failed' || !fileIsSelected ? 'resume' as const : 'pause' as const;
+    const primaryAction = isBtFile ? null : node.reauthorization_required ? 'reauthorize' as const
+      : ['downloading', 'queued'].includes(node.status) ? 'pause' as const
       : node.status === 'paused' ? 'resume' as const
         : node.status === 'failed' ? (node.reauthorization_required ? 'reauthorize' as const : 'retry' as const) : null;
-    const isBtFile = isBtFileTree && node.file_index !== undefined;
-    const canUseFileSelection = isBtFile && Boolean(onFileSelection) && ['downloading', 'paused', 'queued'].includes(node.status);
+    const canUseFileSelection = isBtFile && parentAllowsFileControl && Boolean(onFileSelection)
+      && (['downloading', 'paused', 'queued', 'failed'].includes(node.status)
+        || (resumingMetadata && node.status === 'awaiting_user') || (node.status === 'cancelled' && !fileIsSelected));
     const canUseTaskCommand = !isBtFile && !isFolder && Boolean(primaryAction);
-    const canPlay = !isFolder && node.status === 'completed' && hasPlayableMediaExtension(node.name);
-    const openableFileType = node.status === 'completed' ? taskAssociatedFileType(node) : undefined;
+    const canOpen = !isBtFile || Boolean(onFileCommand);
+    const canPlay = canOpen && !isFolder && node.status === 'completed' && hasPlayableMediaExtension(node.name);
+    const openableFileType = canOpen && node.status === 'completed' ? (isBtFile ? associatedFileType(node.name) : taskAssociatedFileType(node)) : undefined;
+    const openFile = (command: 'open_file' | 'play_videos') => isBtFile
+      ? onFileCommand?.(parentTask.id, [node.file_index!], command) : onCommand(node.id, command);
     const failure = node.error ?? (node.status === 'failed' ? node.statusMessage : undefined);
     const error = node.status !== 'completed' && failure && downloadErrorMessage(failure);
     const fallback = !isFolder && xunleiFallbackMessage(node.statusMessage);
@@ -470,26 +484,26 @@ function QueueTreeRows({ nodes, depth, expanded, onToggle, onCommand, onFileSele
           {detailText && <small className={error ? 'queue-tree-error' : 'queue-tree-note'} title={detailText}>{node.status === 'completed' ? t('download.xunlei.completedFallback') : detailText}</small>}
         </span>
         <span className="task-source" role="cell">{node.source ? taskSourceLabel(node) : sourceLabel}</span>
-        <span className={`task-state state-${node.status}`} role="cell" title={detailText || completionTime}>{taskStateLabel(node)}</span>
+        <span className={`task-state state-${node.status}`} role="cell" title={detailText || completionTime}>{isBtFileTree && !fileIsSelected && node.status === 'cancelled' ? t('download.status.excluded') : taskStateLabel(node)}</span>
         <span className="task-progress" role="cell"><span className="progress-track"><i style={{ width: `${node.progress}%` }} /></span><span className="progress-number">{node.progress}%</span></span>
         <span className="child-downloaded" role="cell">{knownBytes(bytes.downloaded, node.size?.includes(' / ') ? node.size.split(' / ')[0] : '—')}</span><span className="child-total" role="cell">{knownBytes(bytes.total, node.size?.split(' / ').at(-1) || '—')}</span><span role="cell" className="child-speed" aria-label={t('download.childSpeed', { name: nodeName })}>{childSpeed || '—'}</span>
         {(canUseFileSelection || canUseTaskCommand || canPlay || openableFileType) && <span className="child-actions" role="cell">
-          {canPlay ? <button disabled={disabled} aria-label={t('download.playNamed', { name: nodeName })} title={t('download.action.play')} onClick={(event) => { event.stopPropagation(); onCommand(node.id, 'play_videos'); }}><ActionIcon action="play" /></button> : <>
-            {openableFileType ? <button disabled={disabled} aria-label={`${t(associatedFileLabels[openableFileType] as Parameters<typeof t>[0])} ${nodeName}`} title={t('download.openDefaultApp')} onClick={(event) => { event.stopPropagation(); onCommand(node.id, 'open_file'); }}><ActionIcon action={openableFileType} /></button> : <button disabled={disabled} aria-label={`${primaryAction === 'reauthorize' ? t('download.action.reauthorize') : primaryAction === 'retry' ? t('download.action.retry') : selectionAction === 'pause' ? t('download.action.pause') : t('download.action.resume')} ${nodeName}`} title={primaryAction === 'reauthorize' ? t('download.action.reauthorize') : primaryAction === 'retry' ? t('download.action.retry') : t(selectionAction === 'pause' ? 'download.cancelFile' : 'download.resumeFile')} onClick={(event) => {
+          {canPlay ? <button disabled={disabled} aria-label={t('download.playNamed', { name: nodeName })} title={t('download.action.play')} onClick={(event) => { event.stopPropagation(); openFile('play_videos'); }}><ActionIcon action="play" /></button> : <>
+            {openableFileType ? <button disabled={disabled} aria-label={`${t(associatedFileLabels[openableFileType] as Parameters<typeof t>[0])} ${nodeName}`} title={t('download.openDefaultApp')} onClick={(event) => { event.stopPropagation(); openFile('open_file'); }}><ActionIcon action={openableFileType} /></button> : <button disabled={disabled} aria-label={`${primaryAction === 'reauthorize' ? t('download.action.reauthorize') : primaryAction === 'retry' ? t('download.action.retry') : selectionAction === 'pause' ? t('download.action.pause') : t('download.action.resume')} ${nodeName}`} title={primaryAction === 'reauthorize' ? t('download.action.reauthorize') : primaryAction === 'retry' ? t('download.action.retry') : t(selectionAction === 'pause' ? 'download.pauseFile' : 'download.resumeFile')} onClick={(event) => {
               event.stopPropagation();
-              if (isBtFile) onFileSelection!(parentTaskId, node.file_index!, selectionAction === 'resume');
+              if (isBtFile) onFileSelection!(parentTask.id, node.file_index!, selectionAction === 'resume');
               else if (primaryAction) onCommand(node.id, primaryAction);
             }}><ActionIcon action={primaryAction === 'reauthorize' ? 'reauthorize' : primaryAction === 'retry' ? 'retry' : selectionAction} /></button>
             }
-            {isBtFile && fileIsSelected && onFileCancel
-              ? <button disabled={disabled} className="child-cancel" aria-label={t('download.cancelNamed', { name: nodeName })} title={t('download.cancelFile')} onClick={(event) => { event.stopPropagation(); onFileCancel(parentTaskId, node.file_index!); }}><ActionIcon action="cancel" /></button>
+            {isBtFile && parentAllowsFileControl && node.status !== 'completed' && fileIsSelected && onFileCancel
+              ? <button disabled={disabled} className="child-cancel" aria-label={t('download.excludeNamed', { name: nodeName })} title={t('download.excludeFile')} onClick={(event) => { event.stopPropagation(); onFileCancel(parentTask.id, node.file_index!); }}><ActionIcon action="cancel" /></button>
               : !isBtFile && canUseTaskCommand && node.status !== 'failed'
                 ? <button disabled={disabled} className="child-cancel" aria-label={t('download.cancelNamed', { name: nodeName })} title={t('download.cancelFile')} onClick={(event) => { event.stopPropagation(); onCommand(node.id, 'cancel'); }}><ActionIcon action="cancel" /></button>
                 : null}
           </>}
         </span>}
       </article>
-      {hasChildren && isExpanded && <div className="queue-tree-children"><QueueTreeRows disabled={disabled} nodes={nodeChildren} depth={depth + 1} expanded={expanded} onToggle={onToggle} onCommand={onCommand} onFileSelection={onFileSelection} onFileCancel={onFileCancel} parentTaskId={parentTaskId} isBtFileTree={isBtFileTree} completedRoot={completedRoot} sourceLabel={node.source ? taskSourceLabel(node) : sourceLabel} /></div>}
+      {hasChildren && isExpanded && <div className="queue-tree-children"><QueueTreeRows disabled={disabled} nodes={nodeChildren} depth={depth + 1} expanded={expanded} onToggle={onToggle} onCommand={onCommand} onFileSelection={onFileSelection} onFileCancel={onFileCancel} onFileCommand={onFileCommand} parentTask={parentTask} isBtFileTree={isBtFileTree} completedRoot={completedRoot} sourceLabel={node.source ? taskSourceLabel(node) : sourceLabel} /></div>}
     </div>;
   })}</>;
 }
@@ -504,7 +518,7 @@ export function QueueSelectAll({ tasks, selectedTaskIds, onSelectionChange }: Pi
     onChange={event => onSelectionChange(event.target.checked ? tasks.map(task => task.id) : [])} />;
 }
 
-export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, selectedTaskId, selectedTaskIds: controlledSelectedTaskIds, deletingTaskIds = [], hideSelectAll = false, onSelect, onSelectionChange, onCommand, onBatchCommand, onReorder, onFileSelection, onFileCancel, manualProxyAvailable = false }: DownloadQueueProps) {
+export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, selectedTaskId, selectedTaskIds: controlledSelectedTaskIds, deletingTaskIds = [], hideSelectAll = false, onSelect, onSelectionChange, onCommand, onBatchCommand, onReorder, onFileSelection, onFileCancel, onFileCommand, manualProxyAvailable = false }: DownloadQueueProps) {
   const { t: translate } = useTranslation();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [localSelectedTaskIds, setLocalSelectedTaskIds] = useState<string[]>(() => selectedTaskId ? [selectedTaskId] : []);
@@ -753,11 +767,12 @@ export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, s
         const isBtFileTree = !hasPersistentChildren && (task.kind === 'magnet' || task.kind === 'torrent') && Boolean(task.files?.length);
         const taskChildren = hasPersistentChildren || isBtFileTree ? taskFileTreeRows(task) : undefined;
         const hasChildren = Boolean(taskChildren?.length)
-          && (task.kind === 'folder' || taskChildren!.length > 1 || taskChildren!.some((child) => child.kind === 'folder'))
+          && (isBtFileTree || task.kind === 'folder' || taskChildren!.length > 1 || taskChildren!.some((child) => child.kind === 'folder'))
           && (!isCompleted || (task.kind === 'folder' && hasPersistentChildren) || isBtFileTree);
         const taskName = displayTaskName(task);
         const bytes = taskTransferBytes(task);
         const deleting = deletingTaskIds.includes(task.id);
+        const fileSelectionRequired = needsBtFileSelection(task);
         const isPaused = task.status === 'paused';
         const isDownloading = task.status === 'downloading';
         const speed = !isPaused ? task.speed ?? formatSpeed(task.download_speed) : undefined;
@@ -772,7 +787,7 @@ export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, s
         const primaryAction = task.reauthorization_required ? 'reauthorize' as const
           : needsShareReopen(task) ? 'reopen_share' as const
           : ['downloading', 'queued'].includes(task.status) ? 'pause' as const
-          : task.status === 'paused' ? 'resume' as const
+          : task.status === 'paused' && !fileSelectionRequired ? 'resume' as const
           : task.status === 'failed' ? (task.reauthorization_required ? 'reauthorize' as const : 'retry' as const) : null;
         const networkRetry = networkRetryCommand(task, manualProxyAvailable);
         const primaryLabel = primaryAction === 'pause' ? translate('download.action.pause') : primaryAction === 'resume' ? translate('download.action.resume') : primaryAction === 'reauthorize' ? translate('download.action.reauthorize') : primaryAction === 'reopen_share' ? translate('download.action.reopenShare') : translate('download.action.retry');
@@ -785,10 +800,10 @@ export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, s
         return <div data-task-id={task.id} className={`task-group${isCompleted ? ' completed-task-group' : ''}${isExpanded ? ' is-expanded' : ''}${isDragged ? ' is-dragging' : ''}${dropPosition}`} key={task.id}>
           <article role="row" data-task-id={task.id} className={`task-row state-${task.status} ${isCompleted ? 'completed-task' : ''} ${hasChildren ? 'has-children' : ''} ${selectedTaskIds.includes(task.id) ? 'selected' : ''}`} aria-selected={selectedTaskIds.includes(task.id)} aria-busy={deleting} onPointerDown={(event) => beginTaskDrag(event, task)} onClick={(event) => selectTask(event, task)} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); if (!deleting) openContextMenu(task, event.clientX, event.clientY); }}>
             <span className="task-select" role="cell"><input type="checkbox" disabled={deleting} checked={selectedTaskIds.includes(task.id)} aria-label={translate('ui.workspace.selectTask', { name: taskName })} onClick={event => event.stopPropagation()} onChange={event => { updateSelectedTaskIds(event.target.checked ? [...selectedTaskIds.filter(id => id !== task.id), task.id] : selectedTaskIds.filter(id => id !== task.id)); selectionAnchor.current = task.id; }} /></span>
-            <span className="expand-slot" role="cell">{hasChildren && <button className="expand-button" aria-expanded={isExpanded} aria-label={t(isExpanded ? 'common.collapse' : 'common.expand', { name: taskName })} onClick={(event) => { event.stopPropagation(); setExpanded((current) => ({ ...current, [task.id]: !isExpanded })); }}><Icon name="chevronRight" size={14} /></button>}</span>
-            <div className="task-name" role="cell"><span className={`kind-icon ${task.kind}`}><TaskKindIcon kind={task.kind} /></span><span className="task-copy"><button className="task-details-link" title={taskName} onClick={event => { event.stopPropagation(); selectTask(event, task); const modifiers = selectionModifiers(event); if (!modifiers.controlOrMeta && !modifiers.shift) onCommand(task.id, 'details'); }}>{taskName}</button><XunleiTaskInfo task={task} name={taskName} />{isPrivateTask(task) && <Icon name="eyeOff" size={12} />}</span></div>
+            <span className="expand-slot" role="cell">{hasChildren && <button className="expand-button" aria-expanded={isExpanded} title={fileSelectionRequired ? t('download.selectFilesToResume') : undefined} aria-label={t(isExpanded ? 'common.collapse' : 'common.expand', { name: taskName })} onClick={(event) => { event.stopPropagation(); setExpanded((current) => ({ ...current, [task.id]: !isExpanded })); }}><Icon name="chevronRight" size={14} /></button>}</span>
+            <div className="task-name" role="cell"><span className={`kind-icon ${task.kind}`}><TaskKindIcon kind={task.kind} /></span><span className="task-copy"><button className="task-details-link" title={taskName} onClick={event => { event.stopPropagation(); selectTask(event, task); const modifiers = selectionModifiers(event); if (!modifiers.controlOrMeta && !modifiers.shift) onCommand(task.id, 'details'); }}>{taskName}</button>{hasXunleiTaskInfo(task) && <XunleiTaskInfo task={task} name={taskName} />}{isPrivateTask(task) && <Icon name="eyeOff" size={12} />}</span></div>
             <span className="task-source" role="cell" title={task.source}>{taskSourceLabel(task)}</span>
-            <span className={`task-state state-${task.status}`} role="cell" title={[subtitle, completedFallback, completionTime, task.p2p_sharing && t('download.p2pSharing'), peerMetric, eta && t('download.remaining', { eta })].filter(Boolean).join(' · ')}>{deleting ? t('download.deleting') : isCompleted && task.p2p_sharing ? t('download.p2pSharing') : taskStateLabel(task)}{task.error && !waitingForCloudAuthorization && <span className="task-error-dot" aria-label={subtitle}>!</span>}</span>
+            <span className={`task-state state-${task.status}`} role="cell" title={[fileSelectionRequired && translate('download.selectFilesToResume'), subtitle, completedFallback, completionTime, task.p2p_sharing && t('download.p2pSharing'), peerMetric, eta && t('download.remaining', { eta })].filter(Boolean).join(' · ')}>{deleting ? t('download.deleting') : fileSelectionRequired ? translate('download.status.excluded') : isCompleted && task.p2p_sharing ? t('download.p2pSharing') : taskStateLabel(task)}{task.error && !waitingForCloudAuthorization && <span className="task-error-dot" aria-label={subtitle}>!</span>}</span>
             <div className="task-progress" role="cell"><div className={`progress-track${fetchingMetadata || task.status === 'processing' || task.status === 'parsing' ? ' indeterminate' : ''}`} role="progressbar" aria-label={t('download.progressNamed', { name: taskName })} aria-valuemin={0} aria-valuemax={100} aria-valuenow={fetchingMetadata || task.status === 'processing' || task.status === 'parsing' ? undefined : isCompleted ? 100 : task.progress}><i style={{ width: `${isCompleted ? 100 : task.progress}%` }} /></div><span className="progress-number">{fetchingMetadata || task.status === 'processing' || task.status === 'parsing' ? '—' : `${isCompleted ? 100 : Math.floor(task.progress)}%`}</span></div>
             <span className="task-downloaded" role="cell">{knownBytes(bytes.downloaded, completedSize || '—')}</span>
             <span className="task-total" role="cell">{knownBytes(bytes.total, task.size?.split(' / ').at(-1) || completedSize || '—')}</span>
@@ -801,7 +816,7 @@ export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, s
               <button disabled={deleting} className="task-more-button" aria-label={`${t('download.moreActions')} ${taskName}`} title={t('download.moreActions')} onClick={(event) => { event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); openContextMenu(task, rect.left, rect.bottom + 6); }}><ActionIcon action="more" /></button>
             </div>
           </article>
-          {hasChildren && isExpanded && <div className="children queue-tree"><QueueTreeRows disabled={deleting} nodes={taskChildren!} depth={0} expanded={expanded} onToggle={(id) => setExpanded((current) => ({ ...current, [id]: !current[id] }))} onCommand={onCommand} onFileSelection={onFileSelection} onFileCancel={onFileCancel} parentTaskId={task.id} isBtFileTree={isBtFileTree} completedRoot={isCompleted} sourceLabel={taskSourceLabel(task)} /></div>}
+          {hasChildren && isExpanded && <div className="children queue-tree"><QueueTreeRows disabled={deleting} nodes={taskChildren!} depth={0} expanded={expanded} onToggle={(id) => setExpanded((current) => ({ ...current, [id]: !current[id] }))} onCommand={onCommand} onFileSelection={onFileSelection} onFileCancel={onFileCancel} onFileCommand={onFileCommand} parentTask={task} isBtFileTree={isBtFileTree} completedRoot={isCompleted} sourceLabel={taskSourceLabel(task)} /></div>}
         </div>;
       })}
       {contextMenu && <TaskContextMenu state={contextMenu} privacyEnabled={privacyEnabled} manualProxyAvailable={manualProxyAvailable} onClose={closeContextMenu} onCommand={runCommand} />}

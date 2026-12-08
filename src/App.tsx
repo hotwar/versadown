@@ -18,7 +18,7 @@ import { mergeSettingsPatch, type SettingsPatch } from './components/settings/us
 import { SettingsPanel } from './components/SettingsPanel';
 import { AboutPanel, type AppUpdateCheckStatus } from './components/AboutPanel';
 import { StartupNotice } from './components/StartupNotice';
-import { cancelDownloadFile, checkForAppUpdate, configurePrivacyDownload, confirmCloudShareDownload, confirmDownload, submitVideoFormats, defaultSettings, deleteTasks, discardPreparedDownload, getDownloadEngineState, getPrivacyTaskVisibility, getSettings, isTauriRuntime, listAiModels, listPersistedTasks, lockPrivacyTasks, openExternalUrl, openTaskDirectory, openTaskFile, parseDownload, playTaskVideos, resolveDuplicateDownload, retryDownloadEngine, retryTaskWithNetwork, runTaskAction, scanDownloadInputs, selectDownloadFiles, setTaskPrivacy, syncMainWindowIcon, takeExternalLinks, unlockPrivacyTasks, updateAiSettings, updateSettings } from './lib/api';
+import { controlDownloadFiles, checkForAppUpdate, configurePrivacyDownload, confirmCloudShareDownload, confirmDownload, submitVideoFormats, defaultSettings, deleteTasks, discardPreparedDownload, getDownloadEngineState, getPrivacyTaskVisibility, getSettings, isTauriRuntime, listAiModels, listPersistedTasks, lockPrivacyTasks, openExternalUrl, openTaskDirectory, openTaskFile, parseDownload, playTaskVideos, resolveDuplicateDownload, retryDownloadEngine, retryTaskWithNetwork, runTaskAction, scanDownloadInputs, setTaskPrivacy, syncMainWindowIcon, takeExternalLinks, unlockPrivacyTasks, updateAiSettings, updateSettings } from './lib/api';
 import * as cloudApi from './lib/cloudApi';
 import { configureAgentAccess } from './lib/api';
 import type { AgentAccessSettings } from './lib/types';
@@ -1541,41 +1541,34 @@ export function App() {
     }
   }
 
-  async function selectTaskFile(taskId: string, fileIndex: number, selected: boolean) {
+  async function controlTaskFiles(taskId: string, fileIndices: readonly number[], action: 'pause' | 'resume' | 'exclude') {
     if (taskIsBeingDeleted(taskId)) return;
-    const task = findQueueTask(tasks, taskId);
-    const files = task?.files;
-    if (!task || !files?.some((file) => file.index === fileIndex)) return;
-    const wasSelected = files.some((file) => file.index === fileIndex && file.selected);
-    if (selected && wasSelected && task.status === 'paused') {
-      await taskCommand(taskId, 'resume');
-      return;
-    }
-    const selectedIndices = files
-      .filter((file) => file.index === fileIndex ? selected : file.selected)
-      .map((file) => file.index);
-    if (!selectedIndices.length) {
-      await taskCommand(taskId, 'pause');
-      return;
-    }
     try {
-      const updated = await selectDownloadFiles(taskId, selectedIndices);
-      if (updated) {
-        applyTaskProjection(updated);
-      }
-      if (selected && task.status === 'paused') await taskCommand(taskId, 'resume');
+      const result = await controlDownloadFiles(taskId, fileIndices, action);
+      const updated = result.queueTask ?? result.task;
+      if (updated) applyTaskProjection(updated);
     } catch (error) {
+      // A selection can succeed before an engine resume fails. Reconcile the
+      // persisted result before showing the error instead of retaining old UI state.
+      await refreshTaskSnapshot(() => false, undefined, false);
       setNotice({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
     }
   }
 
+  async function selectTaskFile(taskId: string, fileIndex: number, selected: boolean) {
+    await controlTaskFiles(taskId, [fileIndex], selected ? 'resume' : 'pause');
+  }
+
   async function cancelTaskFile(taskId: string, fileIndex: number) {
+    await controlTaskFiles(taskId, [fileIndex], 'exclude');
+  }
+
+  async function taskFileCommand(taskId: string, fileIndices: readonly number[], command: 'open_file' | 'open_directory' | 'play_videos') {
     if (taskIsBeingDeleted(taskId)) return;
     try {
-      const updated = await cancelDownloadFile(taskId, fileIndex);
-      if (updated) {
-        applyTaskProjection(updated);
-      }
+      if (command === 'open_file') await openTaskFile(taskId, fileIndices);
+      else if (command === 'play_videos') await playTaskVideos(taskId, fileIndices);
+      else await openTaskDirectory(taskId, fileIndices);
     } catch (error) {
       setNotice({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
     }
@@ -1851,7 +1844,7 @@ export function App() {
                   orderedTaskIds,
                 ),
               },
-            }))} onFileSelection={selectTaskFile} onFileCancel={cancelTaskFile} />
+            }))} onFileSelection={selectTaskFile} onFileCancel={cancelTaskFile} onFileCommand={taskFileCommand} />
           </section>
         </section>}
         <section className="view-panel" hidden={view !== 'cloud'}><CloudWorkspace feedbackHost={view === 'cloud' ? pageFeedbackHost : null} visible={view === 'cloud'} authorizedAccount={authorizedAccount} client={cloudClient} activePage={cloudPage} onPageChange={setCloudPage} onProvidersChange={setAuthorizedCloudProviders} onDownloadTask={acceptCloudDownload} onOpenNetworkSettings={() => { setSettingsCategory('network'); setSettingsExpanded(true); setView('settings'); }} privacyDownloadEnabled={settings.privacyDownloadEnabled ?? false} /></section>

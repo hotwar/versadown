@@ -103,7 +103,7 @@ pub use parser::{
 };
 pub use policy::{validate_processing, PolicyError, ProcessAction, ProcessStep};
 pub use processing::{plan_processing, ProcessingHint, Resource};
-pub use store::{StoreError, TaskStore};
+pub use store::{BtFileIntent, StoreError, TaskStore};
 pub use window_lifecycle::{
     manager_close_disposition, should_prevent_implicit_exit, ApplicationLifecycle,
     ManagerCloseDisposition,
@@ -742,6 +742,7 @@ pub fn run() -> i32 {
             commands::purge_recycled_tasks,
             commands::delete_tasks,
             commands::select_files,
+            commands::control_download_files,
             commands::cancel_download_file,
             commands::get_download_engine_state,
             commands::retry_download_engine,

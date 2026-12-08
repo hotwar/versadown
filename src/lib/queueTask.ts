@@ -21,6 +21,8 @@ export function normalizeQueueTasks(tasks: readonly QueueTaskInput[]): QueueTask
 
 export function downloadErrorMessage(message: string): string {
   if (message === 'download.error.transferredFileUnavailable' || message === 'cloud.verification.baidu.drive') return t(message);
+  const fileErrors = ['btSourceUnavailable', 'btDirectoryUnavailable', 'btFilesChanged', 'btFileOperationUnavailable', 'btResumePending', 'invalidFileScope', 'filePathUnavailable', 'fileIncomplete', 'fileUnavailable'];
+  if (fileErrors.some(key => message === `download.error.${key}`)) return t(message as Parameters<typeof t>[0]);
   return shareFailureMessage(message) ?? xunleiDownloadMessage(message);
 }
 

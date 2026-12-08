@@ -8,7 +8,10 @@ type DetailPanel = 'files' | 'post-processing' | null;
 
 function DetailFileTree({ nodes, expanded, depth, onToggle }: { nodes: readonly TaskFileTreeNode[]; expanded: ReadonlySet<string>; depth: number; onToggle(key: string): void }) {
   return <>{nodes.map(node => {
-    if (node.kind === 'file') return <div key={node.key} className="detail-file detail-file-leaf" style={{ paddingLeft: `${depth * 18}px` }}><span><i aria-hidden="true">▱</i>{node.name}</span><small>{formatBytes(node.file.completed_length)} / {formatBytes(node.file.length)} · {node.file.selected ? t('details.selected') : t('details.skipped')}</small></div>;
+    if (node.kind === 'file') {
+      const status = node.status === 'completed' ? t('download.status.completed') : !node.included ? t('details.skipped') : node.status === 'paused' ? t('download.status.paused') : t('details.selected');
+      return <div key={node.key} className="detail-file detail-file-leaf" style={{ paddingLeft: `${depth * 18}px` }}><span><i aria-hidden="true">▱</i>{node.name}</span><small>{formatBytes(node.file.completed_length)} / {formatBytes(node.file.length)} · {status}</small></div>;
+    }
     const isExpanded = expanded.has(node.key);
     return <div key={node.key} className="detail-file-branch">
       <div className="detail-file detail-folder" style={{ paddingLeft: `${depth * 18}px` }}>

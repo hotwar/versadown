@@ -374,7 +374,7 @@ it('renders task speed at the compact table weight', () => {
   }
 });
 
-it('does not expose expansion for a single-file torrent task', () => {
+it('keeps a single-file torrent expandable for file-level intent controls', () => {
   render(<DownloadQueue
     tasks={[{
       id: 'single-file-torrent', name: 'movie.mkv', kind: 'torrent', status: 'downloading', progress: 25,
@@ -385,7 +385,7 @@ it('does not expose expansion for a single-file torrent task', () => {
     onCommand={() => {}}
   />);
 
-  expect(screen.queryByRole('button', { name: '展开 movie.mkv' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '展开 movie.mkv' })).toBeVisible();
   expect(screen.queryByText('Downloads/movie.mkv')).not.toBeInTheDocument();
 });
 
@@ -563,7 +563,9 @@ it('uses file operations instead of transfer status for expanded multi-file task
 
   await user.click(screen.getByRole('button', { name: '暂停 episode-01.mkv' }));
   expect(onFileSelection).toHaveBeenCalledWith('torrent-files', 1, false);
-  await user.click(screen.getByRole('button', { name: '取消 episode-01.mkv 下载' }));
+  expect(screen.getByRole('button', { name: '暂停 episode-01.mkv' })).toHaveAttribute('title', '暂停此文件下载');
+  expect(screen.getByRole('button', { name: '不下载 episode-01.mkv' })).toHaveAttribute('title', '不下载此文件');
+  await user.click(screen.getByRole('button', { name: '不下载 episode-01.mkv' }));
   expect(onFileCancel).toHaveBeenCalledWith('torrent-files', 1);
   expect(screen.getByRole('button', { name: '继续 readme.txt' })).toBeVisible();
 });
@@ -619,6 +621,141 @@ it('shows a continue operation for selected files when their parent task is paus
   await user.click(screen.getByRole('button', { name: '展开 暂停合集' }));
   expect(screen.getByRole('button', { name: '继续 episode.mkv' })).toBeVisible();
   expect(screen.queryByRole('button', { name: '暂停 episode.mkv' })).not.toBeInTheDocument();
+});
+
+it('distinguishes paused and excluded BT files after the engine deselects both', async () => {
+  const onFileSelection = vi.fn();
+  const onFileCancel = vi.fn();
+  render(<DownloadQueue tasks={[{
+    id: 'intent-bt', name: '意图合集', kind: 'torrent', status: 'downloading', progress: 25,
+    files: [
+      { index: 4, path: '/Downloads/paused.bin', resource_relative_path: 'paused.bin', length: 100, completed_length: 25, selected: false, intent: 'paused' },
+      { index: 9, path: '/Downloads/excluded.bin', resource_relative_path: 'excluded.bin', length: 100, completed_length: 10, selected: false, intent: 'excluded' },
+    ],
+  }]} privacyEnabled={false} selectedTaskId={null} onSelect={vi.fn()} onCommand={vi.fn()}
+    onFileSelection={onFileSelection} onFileCancel={onFileCancel} />);
+
+  await userEvent.click(screen.getByRole('button', { name: '展开 意图合集' }));
+  expect(taskState('paused.bin')).toHaveTextContent('已暂停');
+  expect(taskState('excluded.bin')).toHaveTextContent('未选择下载');
+  await userEvent.click(screen.getByRole('button', { name: '继续 paused.bin' }));
+  expect(onFileSelection).toHaveBeenLastCalledWith('intent-bt', 4, true);
+  await userEvent.click(screen.getByRole('button', { name: '继续 excluded.bin' }));
+  expect(onFileSelection).toHaveBeenLastCalledWith('intent-bt', 9, true);
+  expect(screen.queryByRole('button', { name: '不下载 excluded.bin' })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '不下载 paused.bin' }));
+  expect(onFileCancel).toHaveBeenCalledWith('intent-bt', 4);
+});
+
+it('keeps the only excluded BT file recoverable without offering an ineffective parent resume', async () => {
+  const onFileSelection = vi.fn();
+  render(<DownloadQueue tasks={[{
+    id: 'single-excluded', name: '单文件任务', kind: 'magnet', status: 'paused', progress: 25,
+    files: [{ index: 7, path: '/Downloads/only.bin', resource_relative_path: 'only.bin', length: 100, completed_length: 25, selected: false, intent: 'excluded' }],
+  }]} privacyEnabled={false} selectedTaskId={null} onSelect={vi.fn()} onCommand={vi.fn()} onFileSelection={onFileSelection} />);
+
+  expect(screen.queryByRole('button', { name: '继续 单文件任务' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '展开 单文件任务' })).toHaveAttribute('title', '展开文件并选择要继续下载的内容');
+  await userEvent.click(screen.getByRole('button', { name: '更多操作 单文件任务' }));
+  expect(screen.queryByRole('menuitem', { name: '继续' })).not.toBeInTheDocument();
+  await userEvent.keyboard('{Escape}');
+  await userEvent.click(screen.getByRole('button', { name: '展开 单文件任务' }));
+  await userEvent.click(screen.getByRole('button', { name: '继续 only.bin' }));
+  expect(onFileSelection).toHaveBeenCalledWith('single-excluded', 7, true);
+});
+
+it.each(['downloading', 'paused'] as const)('opens completed BT files by parent ID and file index while the parent is %s', async status => {
+  const onCommand = vi.fn();
+  const onFileCommand = vi.fn();
+  render(<DownloadQueue tasks={[{
+    id: 'real-bt', name: '仍有未完成文件', kind: 'torrent', status, progress: 50,
+    files: [
+      { index: 7, path: '/Downloads/episode.mp4', resource_relative_path: 'episode.mp4', length: 100, completed_length: 100, selected: false, intent: 'excluded' },
+      { index: 12, path: '/Downloads/readme.txt', resource_relative_path: 'readme.txt', length: 10, completed_length: 10, selected: false, intent: 'paused' },
+      { index: 20, path: '/Downloads/unfinished.bin', resource_relative_path: 'unfinished.bin', length: 100, completed_length: 10, selected: true, intent: 'included' },
+    ],
+  }]} privacyEnabled={false} selectedTaskId={null} onSelect={vi.fn()} onCommand={onCommand} onFileCommand={onFileCommand} onFileSelection={vi.fn()} />);
+
+  await userEvent.click(screen.getByRole('button', { name: '展开 仍有未完成文件' }));
+  expect(taskState('episode.mp4')).toHaveTextContent('下载完成');
+  expect(taskRow('episode.mp4').querySelector('.task-progress')).toHaveTextContent('100%');
+  await userEvent.click(screen.getByRole('button', { name: '播放 episode.mp4' }));
+  expect(onFileCommand).toHaveBeenLastCalledWith('real-bt', [7], 'play_videos');
+  await userEvent.click(screen.getByRole('button', { name: '打开文本 readme.txt' }));
+  expect(onFileCommand).toHaveBeenLastCalledWith('real-bt', [12], 'open_file');
+  expect(onCommand).not.toHaveBeenCalled();
+});
+
+it('keeps an incomplete excluded file resumable after the selected BT scope completes', async () => {
+  const onFileSelection = vi.fn();
+  render(<DownloadQueue tasks={[{
+    id: 'completed-scope', name: '选择范围已完成', kind: 'torrent', status: 'completed', progress: 100,
+    files: [
+      { index: 1, path: 'ready.mp4', resource_relative_path: 'ready.mp4', length: 100, completed_length: 100, selected: true, intent: 'included' },
+      { index: 2, path: 'later.bin', resource_relative_path: 'later.bin', length: 100, completed_length: 10, selected: false, intent: 'excluded' },
+    ],
+  }]} privacyEnabled={false} selectedTaskId={null} onSelect={vi.fn()} onCommand={vi.fn()} onFileSelection={onFileSelection} />);
+  await userEvent.click(screen.getByRole('button', { name: '展开 选择范围已完成' }));
+  expect(taskState('later.bin')).toHaveTextContent('未选择下载');
+  expect(taskRow('later.bin').querySelector('.task-progress')).toHaveTextContent('10%');
+  await userEvent.click(screen.getByRole('button', { name: '继续 later.bin' }));
+  expect(onFileSelection).toHaveBeenCalledWith('completed-scope', 2, true);
+});
+
+it('resumes a failed BT file through the scoped callback instead of retrying the root or pausing it', async () => {
+  const onCommand = vi.fn();
+  const onFileSelection = vi.fn();
+  render(<DownloadQueue tasks={[{
+    id: 'failed-bt', name: '失败范围', kind: 'torrent', status: 'failed', progress: 20,
+    files: [{ index: 7, path: 'retry.bin', resource_relative_path: 'retry.bin', length: 100, completed_length: 20, selected: true, intent: 'included' }],
+  }]} privacyEnabled={false} selectedTaskId={null} onSelect={vi.fn()} onCommand={onCommand} onFileSelection={onFileSelection} />);
+  await userEvent.click(screen.getByRole('button', { name: '展开 失败范围' }));
+  expect(screen.queryByRole('button', { name: '重试 retry.bin' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '继续 retry.bin' })).toHaveAttribute('title', '继续此文件');
+  await userEvent.click(screen.getByRole('button', { name: '继续 retry.bin' }));
+  expect(onFileSelection).toHaveBeenCalledWith('failed-bt', 7, true);
+  expect(onCommand).not.toHaveBeenCalled();
+});
+
+it('allows pausing and excluding confirmed metadata recovery but not the initial confirmation', async () => {
+  const onFileSelection = vi.fn();
+  const onFileCancel = vi.fn();
+  const task = {
+    id: 'metadata-bt', name: '恢复范围', kind: 'magnet' as const, status: 'awaiting_user' as const, progress: 20,
+    files: [{ index: 9, path: 'nested/restoring.bin', resource_relative_path: 'nested/restoring.bin', length: 100, completed_length: 20, selected: true, intent: 'included' as const }],
+  };
+  const props = { privacyEnabled: false, selectedTaskId: null, onSelect: vi.fn(), onCommand: vi.fn(), onFileSelection, onFileCancel };
+  const { rerender } = render(<DownloadQueue tasks={[task]} {...props} />);
+  await userEvent.click(screen.getByRole('button', { name: '展开 恢复范围' }));
+  await userEvent.click(screen.getByRole('button', { name: '展开 nested' }));
+  expect(screen.queryByRole('button', { name: '暂停 restoring.bin' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '不下载 restoring.bin' })).not.toBeInTheDocument();
+
+  rerender(<DownloadQueue tasks={[{ ...task, statusMessage: 'download.error.btResumePending' }]} {...props} />);
+  expectStateDetails('恢复范围', '正在恢复文件信息，请稍后再试。');
+  expect(taskState('恢复范围').getAttribute('title')).not.toContain('download.error.btResumePending');
+  await userEvent.click(screen.getByRole('button', { name: '暂停 restoring.bin' }));
+  expect(onFileSelection).toHaveBeenCalledWith('metadata-bt', 9, false);
+  await userEvent.click(screen.getByRole('button', { name: '不下载 restoring.bin' }));
+  expect(onFileCancel).toHaveBeenCalledWith('metadata-bt', 9);
+});
+
+it.each(['cancelled', 'recycled', 'draft'] as const)('hides BT transfer controls under a %s parent while preserving completed media access', async status => {
+  const onFileCommand = vi.fn();
+  render(<DownloadQueue tasks={[{
+    id: 'blocked-bt', name: '不可控制范围', kind: 'torrent', status, progress: 20,
+    files: [
+      { index: 1, path: 'paused.bin', resource_relative_path: 'paused.bin', length: 100, completed_length: 20, selected: false, intent: 'paused' },
+      { index: 2, path: 'excluded.bin', resource_relative_path: 'excluded.bin', length: 100, completed_length: 20, selected: false, intent: 'excluded' },
+      { index: 3, path: 'complete.mp4', resource_relative_path: 'complete.mp4', length: 100, completed_length: 100, selected: true, intent: 'included' },
+    ],
+  }]} privacyEnabled={false} selectedTaskId={null} onSelect={vi.fn()} onCommand={vi.fn()}
+    onFileSelection={vi.fn()} onFileCancel={vi.fn()} onFileCommand={onFileCommand} />);
+  await userEvent.click(screen.getByRole('button', { name: '展开 不可控制范围' }));
+  expect(within(taskRow('paused.bin')).queryByRole('button')).not.toBeInTheDocument();
+  expect(within(taskRow('excluded.bin')).queryByRole('button')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '播放 complete.mp4' }));
+  expect(onFileCommand).toHaveBeenCalledWith('blocked-bt', [3], 'play_videos');
 });
 
 it('keeps magnet metadata on the compact transfer-metrics row', () => {

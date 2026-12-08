@@ -21,6 +21,19 @@ it('renders only the task name, source, file list, and post-processing informati
   expect(screen.queryByText('安全处理')).not.toBeInTheDocument();
 });
 
+it('distinguishes paused intent from exclusion and recognizes completed file bytes', () => {
+  render(<TaskDetails task={{ id: 'intent-details', name: '部分下载', kind: 'torrent', status: 'downloading', progress: 25,
+    files: [
+      { index: 1, path: 'paused.bin', resource_relative_path: 'paused.bin', length: 100, completed_length: 25, selected: false, intent: 'paused' },
+      { index: 2, path: 'excluded.bin', resource_relative_path: 'excluded.bin', length: 100, completed_length: 25, selected: false, intent: 'excluded' },
+      { index: 3, path: 'completed.bin', resource_relative_path: 'completed.bin', length: 100, completed_length: 100, selected: false, intent: 'paused' },
+    ],
+  }} />);
+  expect(screen.getByText('paused.bin').closest('.detail-file')).toHaveTextContent('已暂停');
+  expect(screen.getByText('excluded.bin').closest('.detail-file')).toHaveTextContent('已跳过');
+  expect(screen.getByText('completed.bin').closest('.detail-file')).toHaveTextContent('下载完成');
+});
+
 it('renders the source before file information without a duplicate task-name label', () => {
   render(<TaskDetails task={{
     id: 'task-source', name: 'collection', source: 'magnet:?xt=urn:btih:collection', kind: 'magnet', status: 'downloading', progress: 10,

@@ -442,6 +442,8 @@ pub struct QueueFilePayload {
     #[serde(flatten)]
     pub file: TransferFile,
     pub resource_relative_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<crate::BtFileIntent>,
 }
 
 impl std::ops::Deref for QueueFilePayload {

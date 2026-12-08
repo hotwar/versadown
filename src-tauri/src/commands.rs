@@ -2411,6 +2411,11 @@ async fn run_local_task_action(
         if !matches!(current.status, TaskStatus::Failed | TaskStatus::Cancelled) {
             return Err("当前任务不能重新下载".to_string());
         }
+        if confirmed_bt_root_retry(&state.store, &current)? {
+            let task = state.runtime.service().await.map_err(|error| error.to_string())?
+                .retry_bt_task(id).await.map_err(|error| error.to_string())?;
+            return task_action_outcome(&state.store, task, None);
+        }
         if !cloud_download_requires_signed_url_refresh(&current) {
             if let Some(duplicate) =
                 retry_duplicate_state(&state.store, &current).map_err(|error| error.to_string())?
@@ -2518,6 +2523,13 @@ pub async fn resolve_duplicate_download(
     task_payload(&state.store, task)
 }
 
+fn confirmed_bt_root_retry(store: &TaskStore, task: &DownloadTask) -> Result<bool, String> {
+    Ok(matches!(task.kind.as_str(), "magnet" | "torrent")
+        && matches!(task.status, TaskStatus::Failed | TaskStatus::Cancelled)
+        && store.selection_confirmed(task.id).map_err(|error| error.to_string())?
+        && !store.files(task.id).map_err(|error| error.to_string())?.is_empty())
+}
+
 pub(crate) async fn resubmit_task(
     app: AppHandle,
     state: &AppState,
@@ -2617,6 +2629,14 @@ pub(crate) async fn resubmit_task(
         return crate::cloud::commands::queue_cloud_dispatch(app.clone(), state, task, options)
             .await
             .map_err(|e| e.to_string());
+    }
+    if matches!(task.kind.as_str(), "torrent" | "magnet") && options.continue_download
+        && state.store.selection_confirmed(task.id).map_err(|error| error.to_string())?
+        && !state.store.files(task.id).map_err(|error| error.to_string())?.is_empty()
+    {
+        return state.runtime.service().await.map_err(|error| error.to_string())?
+            .control_bt_files(task.id, crate::BtFileScope::All, crate::BtFileAction::Resume)
+            .await.map_err(|error| error.to_string());
     }
     if task.kind == "torrent" {
         return Err("种子任务请重新添加后再选择文件下载".to_string());
@@ -2866,6 +2886,54 @@ fn completed_task_file_paths(store: &TaskStore, task_id: Uuid) -> Result<Vec<Pat
         .collect())
 }
 
+/// Resolve a file scope from persisted records, never from a display path or
+/// a synthetic tree-row ID. A completed leaf can be opened before its siblings.
+fn task_file_scope_paths(
+    store: &TaskStore,
+    task_id: Uuid,
+    indices: &[u32],
+    require_complete: bool,
+) -> Result<Vec<PathBuf>, String> {
+    let task = store.find(task_id).map_err(|error| error.to_string())?;
+    if !matches!(task.kind.as_str(), "torrent" | "magnet") || indices.is_empty() {
+        return Err("download.error.invalidFileScope".into());
+    }
+    let files = store.files(task_id).map_err(|error| error.to_string())?;
+    let mut seen = HashSet::new();
+    let mut paths = Vec::new();
+    for index in indices {
+        if !seen.insert(*index) { continue; }
+        let file = files.iter().find(|file| file.index == *index)
+            .ok_or_else(|| "download.error.invalidFileScope".to_string())?;
+        let path = PathBuf::from(&file.path);
+        if !path.is_absolute() {
+            return Err("download.error.filePathUnavailable".into());
+        }
+        if require_complete {
+            if file.completed_length < file.length {
+                return Err("download.error.fileIncomplete".into());
+            }
+            if !path.is_file() {
+                return Err("download.error.fileUnavailable".into());
+            }
+        }
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
+fn task_file_scope_directory(store: &TaskStore, task_id: Uuid, indices: &[u32]) -> Result<PathBuf, String> {
+    let paths = task_file_scope_paths(store, task_id, indices, false)?;
+    let mut directory = paths[0].parent().ok_or("download.error.filePathUnavailable")?.to_path_buf();
+    for path in &paths[1..] {
+        while !path.starts_with(&directory) {
+            if !directory.pop() { return Err("download.error.filePathUnavailable".into()); }
+        }
+    }
+    if !directory.is_dir() { return Err("download.error.fileUnavailable".into()); }
+    Ok(directory)
+}
+
 fn task_video_paths(store: &TaskStore, task_id: Uuid) -> Result<Vec<PathBuf>, String> {
     Ok(completed_task_file_paths(store, task_id)?
         .into_iter()
@@ -2888,7 +2956,7 @@ fn video_playlist_path(task_id: Uuid, videos: &[PathBuf]) -> Result<PathBuf, Str
 }
 
 #[tauri::command]
-pub fn open_task_directory(task_id: String, state: State<'_, AppState>) -> Result<(), String> {
+pub fn open_task_directory(task_id: String, file_indices: Option<Vec<u32>>, state: State<'_, AppState>) -> Result<(), String> {
     let id = Uuid::parse_str(&task_id).map_err(|_| "任务 ID 无效".to_string())?;
     let directory = match state
         .store
@@ -2897,12 +2965,16 @@ pub fn open_task_directory(task_id: String, state: State<'_, AppState>) -> Resul
     {
         Some(group) => {
             ensure_private_group_access(&state, &group)?;
+            if file_indices.is_some() { return Err("download.error.invalidFileScope".into()); }
             cloud_directory_group_output_root(&group)?
         }
         None => {
             let task = state.store.find(id).map_err(|error| error.to_string())?;
             ensure_private_task_access(&state, &task)?;
-            task_output_directory(&state.store, id)?
+            match file_indices.as_deref() {
+                Some(indices) => task_file_scope_directory(&state.store, id, indices)?,
+                None => task_output_directory(&state.store, id)?,
+            }
         }
     };
     tauri_plugin_opener::open_path(&directory, None::<&str>)
@@ -2911,7 +2983,11 @@ pub fn open_task_directory(task_id: String, state: State<'_, AppState>) -> Resul
 
 fn task_associated_file_path(store: &TaskStore, task_id: Uuid) -> Result<PathBuf, String> {
     let files = completed_task_file_paths(store, task_id)?;
-    let path = match files.as_slice() {
+    associated_file_path(&files)
+}
+
+fn associated_file_path(files: &[PathBuf]) -> Result<PathBuf, String> {
+    let path = match files {
         [path] => path,
         [first, ..] if files.iter().all(|path| is_image_path(path)) => first,
         _ => return Err("该任务包含多个文件，请打开下载目录".to_string()),
@@ -2929,7 +3005,7 @@ fn task_associated_file_path(store: &TaskStore, task_id: Uuid) -> Result<PathBuf
 }
 
 #[tauri::command]
-pub fn open_task_file(task_id: String, state: State<'_, AppState>) -> Result<(), String> {
+pub fn open_task_file(task_id: String, file_indices: Option<Vec<u32>>, state: State<'_, AppState>) -> Result<(), String> {
     let id = Uuid::parse_str(&task_id).map_err(|_| "任务 ID 无效".to_string())?;
     if let Some(group) = state
         .store
@@ -2941,7 +3017,10 @@ pub fn open_task_file(task_id: String, state: State<'_, AppState>) -> Result<(),
         let task = state.store.find(id).map_err(|error| error.to_string())?;
         ensure_private_task_access(&state, &task)?;
     }
-    let path = task_associated_file_path(&state.store, id)?;
+    let path = match file_indices.as_deref() {
+        Some(indices) => associated_file_path(&task_file_scope_paths(&state.store, id, indices, true)?)?,
+        None => task_associated_file_path(&state.store, id)?,
+    };
     tauri_plugin_opener::open_path(&path, None::<&str>)
         .map_err(|error| format!("无法使用系统默认应用打开文件：{error}"))
 }
@@ -2962,7 +3041,7 @@ fn cloud_directory_group_output_root(group: &CloudDirectoryGroup) -> Result<Path
 }
 
 #[tauri::command]
-pub fn play_task_videos(task_id: String, state: State<'_, AppState>) -> Result<(), String> {
+pub fn play_task_videos(task_id: String, file_indices: Option<Vec<u32>>, state: State<'_, AppState>) -> Result<(), String> {
     let id = Uuid::parse_str(&task_id).map_err(|_| "任务 ID 无效".to_string())?;
     if let Some(group) = state
         .store
@@ -2973,11 +3052,15 @@ pub fn play_task_videos(task_id: String, state: State<'_, AppState>) -> Result<(
     } else {
         let task = state.store.find(id).map_err(|error| error.to_string())?;
         ensure_private_task_access(&state, &task)?;
-        if task.status != TaskStatus::Completed {
+        if file_indices.is_none() && task.status != TaskStatus::Completed {
             return Err("仅已完成任务可以播放视频".to_string());
         }
     }
-    let videos = task_video_paths(&state.store, id)?;
+    let videos = match file_indices.as_deref() {
+        Some(indices) => task_file_scope_paths(&state.store, id, indices, true)?
+            .into_iter().filter(|path| is_video_path(path)).collect(),
+        None => task_video_paths(&state.store, id)?,
+    };
     if videos.is_empty() {
         return Err("此任务中没有可播放的视频文件".to_string());
     }
@@ -3830,6 +3913,22 @@ fn purge_task_records(
 }
 
 #[tauri::command]
+pub async fn control_download_files(
+    task_id: String,
+    indices: Vec<u32>,
+    action: crate::BtFileAction,
+    state: State<'_, AppState>,
+) -> Result<TaskActionOutcome, String> {
+    let id = Uuid::parse_str(&task_id).map_err(|_| "download.error.btFileOperationUnavailable".to_string())?;
+    let current = state.store.find(id).map_err(|error| error.to_string())?;
+    ensure_private_task_access(&state, &current)?;
+    let service = state.runtime.service().await.map_err(|error| error.to_string())?;
+    let task = service.control_bt_files(id, crate::BtFileScope::Indices(indices), action)
+        .await.map_err(|error| error.to_string())?;
+    task_action_outcome(&state.store, task, None)
+}
+
+#[tauri::command]
 pub async fn select_files(
     task_id: String,
     indices: Vec<u32>,
@@ -3874,7 +3973,7 @@ pub async fn cancel_download_file(
         return Err("文件索引无效".to_string());
     }
     let task = service
-        .set_file_selected(id, file_index, false)
+        .control_bt_files(id, crate::BtFileScope::Indices(vec![file_index]), crate::BtFileAction::Exclude)
         .await
         .map_err(|error| error.to_string())?;
     task_payload(&state.store, task)
@@ -4208,6 +4307,23 @@ mod tests {
     };
 
     #[test]
+    fn bt_root_retry_routes_only_confirmed_existing_bt_records() {
+        let store = TaskStore::open_in_memory().unwrap();
+        for kind in ["magnet", "torrent", "file"] {
+            let task = store.create(NewTask { source: format!("fixture-{kind}"), name:"fixture".into(),kind:kind.into(),is_private:false }).unwrap();
+            let mut task = store.find(task.id).unwrap(); task.status = TaskStatus::Failed;
+            task = store.apply_transfer_snapshot(task).unwrap();
+            assert!(!confirmed_bt_root_retry(&store,&task).unwrap());
+            store.upsert_files(task.id,&[(1,"/saved/a.bin".into(),10,2,true)]).unwrap();
+            assert!(!confirmed_bt_root_retry(&store,&task).unwrap());
+            store.confirm_selection(task.id).unwrap();
+            assert_eq!(confirmed_bt_root_retry(&store,&task).unwrap(),kind != "file");
+            task.status = TaskStatus::Cancelled;
+            assert_eq!(confirmed_bt_root_retry(&store,&task).unwrap(),kind != "file");
+        }
+    }
+
+    #[test]
     fn task_paths_list_event_and_action_share_the_same_file_contract() {
         let store = TaskStore::open_in_memory().unwrap();
         let task = store.create(NewTask {
@@ -4222,7 +4338,7 @@ mod tests {
         let event = serde_json::to_value(task_update_payload(&store, None, task).unwrap()).unwrap();
         let expected = serde_json::json!([{
             "index": 7, "path": actual, "length": 100, "completed_length": 25,
-            "selected": true, "resource_relative_path": "sub/a.bin"
+            "selected": true, "resource_relative_path": "sub/a.bin", "intent": "included"
         }]);
         assert_eq!(list[0]["files"], expected);
         assert_eq!(action["files"], expected);
@@ -6986,6 +7102,56 @@ mod tests {
         );
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn task_file_scope_opens_completed_leaves_of_an_unfinished_bt_task() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = TaskStore::open_in_memory().unwrap();
+        let task = store.create(NewTask {
+            source: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into(),
+            name: "Collection".into(), kind: "magnet".into(), is_private: false,
+        }).unwrap();
+        store.apply_transfer_snapshot(DownloadTask { status: TaskStatus::Downloading, ..task.clone() }).unwrap();
+        let notes = directory.path().join("notes.txt");
+        let video = directory.path().join("clip.mp4");
+        let partial = directory.path().join("partial.bin");
+        fs::write(&notes, b"notes").unwrap();
+        fs::write(&video, b"video").unwrap();
+        fs::write(&partial, b"part").unwrap();
+        store.upsert_files(task.id, &[
+            (2, notes.to_string_lossy().into_owned(), 5, 5, true),
+            (5, video.to_string_lossy().into_owned(), 5, 5, true),
+            (8, partial.to_string_lossy().into_owned(), 100, 4, true),
+        ]).unwrap();
+        let paths = task_file_scope_paths(&store, task.id, &[2, 2], true).unwrap();
+        assert_eq!(paths, vec![notes.clone()]);
+        assert_eq!(associated_file_path(&paths).unwrap(), notes);
+        assert_eq!(task_file_scope_paths(&store, task.id, &[5], true).unwrap(), vec![video]);
+        assert_eq!(task_file_scope_directory(&store, task.id, &[2, 8]).unwrap(), directory.path());
+        assert_eq!(task_file_scope_paths(&store, task.id, &[8], true).unwrap_err(), "download.error.fileIncomplete");
+        for invalid in [vec![], vec![99], vec![2, 99]] {
+            assert_eq!(task_file_scope_paths(&store, task.id, &invalid, true).unwrap_err(), "download.error.invalidFileScope");
+        }
+        assert_eq!(store.find(task.id).unwrap().status, TaskStatus::Downloading);
+    }
+
+    #[test]
+    fn task_file_scope_rejects_missing_relative_and_non_bt_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = TaskStore::open_in_memory().unwrap();
+        let task = store.create(NewTask {
+            source: directory.path().join("source.torrent").to_string_lossy().into_owned(),
+            name: "Collection".into(), kind: "torrent".into(), is_private: false,
+        }).unwrap();
+        store.upsert_files(task.id, &[
+            (1, directory.path().join("gone.txt").to_string_lossy().into_owned(), 5, 5, true),
+            (2, "relative.txt".into(), 5, 5, true),
+        ]).unwrap();
+        assert_eq!(task_file_scope_paths(&store, task.id, &[1], true).unwrap_err(), "download.error.fileUnavailable");
+        assert_eq!(task_file_scope_paths(&store, task.id, &[2], true).unwrap_err(), "download.error.filePathUnavailable");
+        let other = store.create(NewTask::direct("https://example.test/file.txt")).unwrap();
+        assert_eq!(task_file_scope_paths(&store, other.id, &[1], true).unwrap_err(), "download.error.invalidFileScope");
     }
 
     #[test]

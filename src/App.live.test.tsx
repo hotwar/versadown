@@ -12,7 +12,7 @@ const state = vi.hoisted(() => ({
   list: vi.fn(), parse: vi.fn(), submitVideo: vi.fn(), onTask: undefined as undefined | ((task: QueueTaskInput) => void),
   onFocus: undefined as undefined | ((event: { payload: boolean }) => void),
   listeners: new Map<string, (event: { payload: unknown }) => void>(), listen: vi.fn(),
-  confirm: vi.fn(), confirmCloud: vi.fn(), discardPrepared: vi.fn(), resolveDuplicate: vi.fn(), openDirectory: vi.fn(), selectFiles: vi.fn(), cancelFile: vi.fn(), getEngineState: vi.fn(), retryEngine: vi.fn(), taskAction: vi.fn(), retryWithNetwork: vi.fn(),
+  confirm: vi.fn(), confirmCloud: vi.fn(), discardPrepared: vi.fn(), resolveDuplicate: vi.fn(), openDirectory: vi.fn(), controlFiles: vi.fn(), openFile: vi.fn(), playVideos: vi.fn(), getEngineState: vi.fn(), retryEngine: vi.fn(), taskAction: vi.fn(), retryWithNetwork: vi.fn(),
   moveToRecycle: vi.fn(), purgeTasks: vi.fn(), deleteTasks: vi.fn(), setTaskPrivacy: vi.fn(), clipboardWrite: vi.fn(), clipboardRead: vi.fn(),
   updateAiSettings: vi.fn(), listAiModels: vi.fn(), startDragging: vi.fn().mockResolvedValue(undefined),
   reauthorizeFailedCloudTask: vi.fn(), completeCloudAuthorization: vi.fn(), getCompletedCloudAuthorization: vi.fn(),
@@ -28,7 +28,7 @@ vi.mock('./lib/api', () => ({
   submitVideoFormats: state.submitVideo,
   syncMainWindowIcon: vi.fn().mockResolvedValue(undefined), takeExternalLinks: state.takeExternalLinks,
   scanDownloadInputs: vi.fn().mockResolvedValue([]),
-  confirmDownload: state.confirm, confirmCloudShareDownload: state.confirmCloud, discardPreparedDownload: state.discardPrepared, runTaskAction: state.taskAction, retryTaskWithNetwork: state.retryWithNetwork, selectDownloadFiles: state.selectFiles, cancelDownloadFile: state.cancelFile,
+  confirmDownload: state.confirm, confirmCloudShareDownload: state.confirmCloud, discardPreparedDownload: state.discardPrepared, runTaskAction: state.taskAction, retryTaskWithNetwork: state.retryWithNetwork, controlDownloadFiles: state.controlFiles, openTaskFile: state.openFile, playTaskVideos: state.playVideos,
   getDownloadEngineState: state.getEngineState, retryDownloadEngine: state.retryEngine,
   getPrivacyTaskVisibility: state.privacyVisibility, lockPrivacyTasks: state.lockPrivacy,
   checkForAppUpdate: state.updateCheck, openExternalUrl: state.openExternalUrl,
@@ -112,8 +112,9 @@ beforeEach(() => {
   state.discardPrepared.mockReset().mockResolvedValue(undefined);
   state.resolveDuplicate.mockReset();
   state.openDirectory.mockReset();
-  state.selectFiles.mockReset();
-  state.cancelFile.mockReset();
+  state.controlFiles.mockReset().mockResolvedValue({});
+  state.openFile.mockReset().mockResolvedValue(undefined);
+  state.playVideos.mockReset().mockResolvedValue(undefined);
   state.getEngineState.mockReset();
   state.getEngineState.mockResolvedValue({ available: true, retrying: false });
   state.retryEngine.mockReset();
@@ -2282,7 +2283,7 @@ it('pauses queued tasks before freeing active slots when the launcher pauses all
   expect(await screen.findByRole('button', { name: '继续 waiting.zip' })).toBeVisible();
 });
 
-it('cancels one expanded torrent file without cancelling the parent task', async () => {
+it('BT file lifecycle excludes one file without cancelling the parent task', async () => {
   const user = userEvent.setup();
   const task: QueueTask = {
     id: 'torrent-files', name: '合集', kind: 'torrent', status: 'downloading', progress: 25,
@@ -2292,21 +2293,87 @@ it('cancels one expanded torrent file without cancelling the parent task', async
     ],
   };
   state.list.mockResolvedValueOnce([task]);
-  state.cancelFile.mockResolvedValueOnce({
+  state.controlFiles.mockResolvedValueOnce({ task: {
     ...task,
     files: [
-      { ...task.files![0], selected: false },
+      { ...task.files![0], selected: false, intent: 'excluded' },
       task.files![1],
     ],
-  });
+  } });
   render(<App />);
 
   await user.click(await screen.findByRole('button', { name: '展开 合集' }));
-  await user.click(screen.getByRole('button', { name: '取消 episode.mkv 下载' }));
+  await user.click(screen.getByRole('button', { name: '不下载 episode.mkv' }));
 
-  await waitFor(() => expect(state.cancelFile).toHaveBeenCalledWith('torrent-files', 1));
+  await waitFor(() => expect(state.controlFiles).toHaveBeenCalledWith('torrent-files', [1], 'exclude'));
   expect(state.taskAction).not.toHaveBeenCalledWith('torrent-files', 'cancel');
   expect(screen.getByRole('button', { name: '继续 episode.mkv' })).toBeVisible();
+});
+
+it('BT file lifecycle pauses the last running file through a file-scope action', async () => {
+  const user = userEvent.setup();
+  const task: QueueTask = { id: 'bt-last', name: '单文件种子', kind: 'torrent', status: 'downloading', progress: 20,
+    files: [{ index: 3, path: '/Downloads/clip.mp4', resource_relative_path: 'clip.mp4', length: 100, completed_length: 20, selected: true, intent: 'included' }] };
+  state.list.mockResolvedValue([task]);
+  state.controlFiles.mockResolvedValueOnce({ task: { ...task, status: 'paused', files: [{ ...task.files![0], selected: false, intent: 'paused' }] } });
+  render(<App />);
+  await user.click(await screen.findByRole('button', { name: '展开 单文件种子' }));
+  const pause = screen.getByRole('button', { name: '暂停 clip.mp4' });
+  expect(pause).toHaveAttribute('title', '暂停此文件下载');
+  await user.click(pause);
+  await waitFor(() => expect(state.controlFiles).toHaveBeenCalledWith('bt-last', [3], 'pause'));
+  expect(state.taskAction).not.toHaveBeenCalled();
+  expect(await screen.findByRole('button', { name: '继续 clip.mp4' })).toBeVisible();
+});
+
+it('BT file lifecycle resumes only the requested file while its parent is paused', async () => {
+  const user = userEvent.setup();
+  const task: QueueTask = { id: 'bt-scope', name: '范围下载', kind: 'magnet', status: 'paused', progress: 0,
+    files: [1, 2].map(index => ({ index, path: `/Downloads/${index}.bin`, resource_relative_path: `${index}.bin`, length: 100, completed_length: 0, selected: true, intent: 'included' })) };
+  state.list.mockResolvedValue([task]);
+  state.controlFiles.mockResolvedValueOnce({ task: { ...task, status: 'downloading', files: [
+    { ...task.files![0], intent: 'included' }, { ...task.files![1], selected: false, intent: 'paused' },
+  ] } });
+  render(<App />);
+  await user.click(await screen.findByRole('button', { name: '展开 范围下载' }));
+  await user.click(screen.getByRole('button', { name: '继续 1.bin' }));
+  await waitFor(() => expect(state.controlFiles).toHaveBeenCalledWith('bt-scope', [1], 'resume'));
+  expect(state.taskAction).not.toHaveBeenCalled();
+  expect(await screen.findByRole('button', { name: '暂停 1.bin' })).toBeVisible();
+  expect(screen.getByRole('button', { name: '继续 2.bin' })).toBeVisible();
+});
+
+it('BT file lifecycle opens a completed leaf by its real parent and file index', async () => {
+  const user = userEvent.setup();
+  const task: QueueTask = { id: 'bt-open', name: '未完成合集', kind: 'torrent', status: 'downloading', progress: 50,
+    files: [
+      { index: 7, path: '/Downloads/notes.txt', resource_relative_path: 'notes.txt', length: 10, completed_length: 10, selected: true, intent: 'included' },
+      { index: 9, path: '/Downloads/video.mp4', resource_relative_path: 'video.mp4', length: 100, completed_length: 100, selected: true, intent: 'included' },
+      { index: 11, path: '/Downloads/later.bin', resource_relative_path: 'later.bin', length: 1000, completed_length: 0, selected: true, intent: 'included' },
+    ] };
+  state.list.mockResolvedValue([task]);
+  render(<App />);
+  await user.click(await screen.findByRole('button', { name: '展开 未完成合集' }));
+  await user.click(screen.getByRole('button', { name: /打开.*notes.txt/ }));
+  expect(state.openFile).toHaveBeenCalledWith('bt-open', [7]);
+  await user.click(screen.getByRole('button', { name: /播放.*video.mp4/ }));
+  expect(state.playVideos).toHaveBeenCalledWith('bt-open', [9]);
+  expect(state.taskAction).not.toHaveBeenCalled();
+});
+
+it('BT file lifecycle refreshes a partially applied engine action before reporting failure', async () => {
+  const user = userEvent.setup();
+  const task: QueueTask = { id: 'bt-failure', name: '恢复失败', kind: 'torrent', status: 'paused', progress: 0,
+    files: [{ index: 1, path: '/Downloads/one.bin', resource_relative_path: 'one.bin', length: 100, completed_length: 0, selected: false, intent: 'excluded' }] };
+  let failed = false;
+  state.list.mockImplementation(() => Promise.resolve([{ ...task, files: [{ ...task.files![0], intent: failed ? 'paused' : 'excluded' }] }]));
+  state.controlFiles.mockImplementation(async () => { failed = true; throw new Error('引擎继续失败'); });
+  render(<App />);
+  await user.click(await screen.findByRole('button', { name: '展开 恢复失败' }));
+  await user.click(screen.getByRole('button', { name: '继续 one.bin' }));
+  await screen.findByText('引擎继续失败');
+  expect(screen.queryByText('未选择下载')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '继续 one.bin' })).toBeVisible();
 });
 
 it('keeps live task events working while focus snapshots wait for native dragging to finish', async () => {
@@ -2512,7 +2579,7 @@ it('does not expose the obsolete queue confirmation shortcut for an awaiting mag
   await screen.findByText('collection');
   expect(screen.queryByRole('button', { name: '确认下载 collection' })).not.toBeInTheDocument();
   expect(screen.queryByRole('dialog', { name: '确认下载内容' })).not.toBeInTheDocument();
-  expect(state.selectFiles).not.toHaveBeenCalled();
+  expect(state.controlFiles).not.toHaveBeenCalled();
 });
 
 it('fills a magnet confirmation dialog when its task files arrive later', async () => {
