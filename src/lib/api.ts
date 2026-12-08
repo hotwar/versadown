@@ -1,7 +1,7 @@
 import { AgentConnectionInfo, AgentAccessSettings, AiSettings, AiSettingsInput, AppSettings, AppUpdate, CloudShareAccessCodeRequired, CloudShareBatchFailure, CloudShareBatchResult, ConfirmResource, DownloadEngineState, DownloadGlobalStat, DuplicateDownloadState, ParseDownloadResult, PrivacyTaskVisibility, QueueTask, ScanDownloadResult, TaskActionResult, TaskCommand } from './types';
 import { isWechatArticle, videoMessage } from './webVideo';
 import { shareFailureMessage } from '../i18n/shareFailureMessage';
-import type { ScanDownloadProgress, TaskNetwork, VideoPreview, XunleiEngineStatus } from './types';
+import type { DeleteTasksOutcome, ScanDownloadProgress, TaskNetwork, VideoPreview, XunleiEngineStatus } from './types';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { ThemeId } from './theme';
 import { t, type TranslationKey } from '../i18n';
@@ -327,8 +327,10 @@ export async function purgeRecycledTasks(taskIds: string[], deleteFiles: boolean
   if (isTauriRuntime()) await invoke('purge_recycled_tasks', { taskIds, deleteFiles });
 }
 
-export async function deleteTasks(taskIds: string[], deleteFiles: boolean): Promise<void> {
-  if (isTauriRuntime()) await invoke('delete_tasks', { taskIds, deleteFiles });
+export async function deleteTasks(taskIds: string[], deleteFiles: boolean): Promise<DeleteTasksOutcome> {
+  return isTauriRuntime()
+    ? invoke<DeleteTasksOutcome>('delete_tasks', { taskIds, deleteFiles })
+    : { outcomes: taskIds.map(taskId => ({ taskId, deleted: true })) };
 }
 
 export async function selectDownloadFiles(taskId: string, indices: number[]): Promise<QueueTask | undefined> {

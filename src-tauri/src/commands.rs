@@ -3175,21 +3175,93 @@ fn recycle_cloud_directory_group(
     cloud_directory_group_queue_task(store, group.id)
 }
 
-fn recycle_local_task_for_permanent_deletion(
-    store: &TaskStore,
-    task_id: Uuid,
-) -> Result<(), String> {
-    let task = store.find(task_id).map_err(|error| error.to_string())?;
-    match task.status {
-        TaskStatus::Recycled | TaskStatus::Cancelled => Ok(()),
-        TaskStatus::Completed | TaskStatus::Failed => {
-            store
-                .transition(task_id, TaskStatus::Recycled)
-                .map_err(|error| error.to_string())?;
-            Ok(())
-        }
-        _ => Err("任务仍在运行，无法删除".to_string()),
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskDeletionOutcome {
+    pub task_id: String,
+    pub deleted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DeleteTasksOutcome {
+    pub outcomes: Vec<TaskDeletionOutcome>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct TaskDeletionTarget {
+    id: Uuid,
+    directory: bool,
+}
+
+fn task_deletion_target(store: &TaskStore, task_id: &str) -> Result<TaskDeletionTarget, String> {
+    let id = Uuid::parse_str(task_id).map_err(|_| "任务 ID 无效".to_string())?;
+    let group = store.cloud_directory_group(id).map_err(|error| error.to_string())?
+        .or(store.cloud_directory_group_for_task(id).map_err(|error| error.to_string())?);
+    if let Some(group) = group {
+        return Ok(TaskDeletionTarget { id: group.id, directory: true });
     }
+    store.find(id).map_err(|error| error.to_string())?;
+    Ok(TaskDeletionTarget { id, directory: false })
+}
+
+async fn settle_task_deletions<F, Fut>(
+    requests: Vec<(String, Result<TaskDeletionTarget, String>)>,
+    mut delete: F,
+) -> DeleteTasksOutcome
+where
+    F: FnMut(TaskDeletionTarget) -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    let mut settled = HashMap::<TaskDeletionTarget, Result<(), String>>::new();
+    let mut outcomes = Vec::with_capacity(requests.len());
+    for (task_id, target) in requests {
+        let result = match target {
+            Ok(target) => {
+                if let Some(result) = settled.get(&target) {
+                    result.clone()
+                } else {
+                    let result = delete(target).await;
+                    settled.insert(target, result.clone());
+                    result
+                }
+            }
+            Err(error) => Err(error),
+        };
+        outcomes.push(TaskDeletionOutcome { task_id, deleted: result.is_ok(), error: result.err() });
+    }
+    DeleteTasksOutcome { outcomes }
+}
+
+async fn delete_task_target(
+    target: TaskDeletionTarget,
+    delete_files: bool,
+    app: &AppHandle,
+    state: &AppState,
+    cloud: &Arc<crate::cloud::commands::CloudState>,
+) -> Result<(), String> {
+    if target.directory {
+        let group = state.store.cloud_directory_group(target.id)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "目录下载任务不存在".to_string())?;
+        ensure_private_group_access(state, &group)?;
+        if task_is_active(group.status) {
+            run_cloud_directory_group_action(app.clone(), state, &group, "cancel").await?;
+        }
+    } else {
+        let task = state.store.find(target.id).map_err(|error| error.to_string())?;
+        ensure_private_task_access(state, &task)?;
+        if task_is_active(task.status) {
+            run_local_task_action(target.id.to_string(), "cancel".to_string(), app.clone()).await?;
+        }
+    }
+    // Do not move stopped tasks to Recycled before cleanup succeeds: a failed
+    // file operation must leave a visible, retryable task with its real status.
+    purge_task_batch(
+        Arc::clone(&state.store), Arc::clone(cloud),
+        vec![target.id.to_string()], delete_files, false,
+    ).await
 }
 
 #[tauri::command]
@@ -3199,78 +3271,17 @@ pub async fn delete_tasks(
     app: AppHandle,
     state: State<'_, AppState>,
     cloud: State<'_, Arc<crate::cloud::commands::CloudState>>,
-) -> Result<(), String> {
-    let mut local_task_ids = Vec::new();
-    let mut group_ids = Vec::new();
-    let mut seen_local_task_ids = HashSet::new();
-    let mut seen_group_ids = HashSet::new();
-
-    for task_id in &task_ids {
-        let id = Uuid::parse_str(task_id).map_err(|_| "任务 ID 无效".to_string())?;
-        if let Some(group) = state
-            .store
-            .cloud_directory_group(id)
-            .map_err(|error| error.to_string())?
-        {
-            ensure_private_group_access(&state, &group)?;
-            if seen_group_ids.insert(group.id) {
-                group_ids.push(group.id);
-            }
-            continue;
-        }
-        if let Some(group) = state
-            .store
-            .cloud_directory_group_for_task(id)
-            .map_err(|error| error.to_string())?
-        {
-            ensure_private_group_access(&state, &group)?;
-            if seen_group_ids.insert(group.id) {
-                group_ids.push(group.id);
-            }
-            continue;
-        }
-        let task = state.store.find(id).map_err(|error| error.to_string())?;
-        ensure_private_task_access(&state, &task)?;
-        if seen_local_task_ids.insert(id) {
-            local_task_ids.push(id);
-        }
-    }
-
-    for group_id in &group_ids {
-        let group = state
-            .store
-            .cloud_directory_group(*group_id)
-            .map_err(|error| error.to_string())?
-            .ok_or_else(|| "目录下载任务不存在".to_string())?;
-        if task_is_active(group.status) {
-            run_cloud_directory_group_action(app.clone(), &state, &group, "cancel").await?;
-        }
-        recycle_cloud_directory_group(&state.store, *group_id)?;
-    }
-
-    for task_id in &local_task_ids {
-        let task = state
-            .store
-            .find(*task_id)
-            .map_err(|error| error.to_string())?;
-        if task_is_active(task.status) {
-            run_local_task_action(task_id.to_string(), "cancel".to_string(), app.clone()).await?;
-        }
-        recycle_local_task_for_permanent_deletion(&state.store, *task_id)?;
-    }
-
-    let purge_ids = group_ids
-        .into_iter()
-        .chain(local_task_ids)
-        .map(|id| id.to_string())
-        .collect();
-    purge_recycled_task_batch(
-        Arc::clone(&state.store),
-        Arc::clone(cloud.inner()),
-        purge_ids,
-        delete_files,
-    )
-    .await
+) -> Result<DeleteTasksOutcome, String> {
+    // Resolve every original selection before deleting a directory root. A root
+    // and its selected children share one operation, but each requested ID gets
+    // an outcome so clients can remove only acknowledged rows.
+    let requests = task_ids.into_iter().map(|task_id| {
+        let target = task_deletion_target(&state.store, &task_id);
+        (task_id, target)
+    }).collect();
+    Ok(settle_task_deletions(requests, |target| {
+        delete_task_target(target, delete_files, &app, state.inner(), cloud.inner())
+    }).await)
 }
 
 fn remove_recorded_download_file(path: &Path) -> Result<(), String> {
@@ -3690,6 +3701,16 @@ async fn purge_recycled_task_batch(
     task_ids: Vec<String>,
     delete_files: bool,
 ) -> Result<(), String> {
+    purge_task_batch(store, cloud, task_ids, delete_files, true).await
+}
+
+async fn purge_task_batch(
+    store: Arc<TaskStore>,
+    cloud: Arc<crate::cloud::commands::CloudState>,
+    task_ids: Vec<String>,
+    delete_files: bool,
+    recycled_only: bool,
+) -> Result<(), String> {
     // A cancelled root can be visible before its in-flight URL resolution
     // returns. Do not delete membership while that submission is still linking.
     let mut locked_groups = Vec::new();
@@ -3740,7 +3761,11 @@ async fn purge_recycled_task_batch(
         }
         let mut groups = Vec::with_capacity(group_ids.len());
         for group_id in group_ids {
-            let (group, tasks) = prepare_cloud_directory_group_for_purge(&store, group_id)?;
+            let (group, tasks) = if recycled_only {
+                prepare_cloud_directory_group_for_purge(&store, group_id)?
+            } else {
+                prepare_cloud_directory_group_for_deletion(&store, group_id)?
+            };
             for task in tasks {
                 if seen_task_ids.insert(task.id) {
                     ids.push(task.id);
@@ -3748,7 +3773,7 @@ async fn purge_recycled_task_batch(
             }
             groups.push(group);
         }
-        purge_recycled_task_records(&store, &cloud.share_plans, &ids, delete_files)?;
+        purge_task_records(&store, &cloud.share_plans, &ids, delete_files, recycled_only)?;
         for group in groups {
             store
                 .remove_cloud_directory_group(group.id)
@@ -3758,6 +3783,28 @@ async fn purge_recycled_task_batch(
     })
     .await
     .map_err(|_| "后台删除任务中断".to_string())?
+}
+
+fn prepare_cloud_directory_group_for_deletion(
+    store: &TaskStore,
+    group_id: Uuid,
+) -> Result<(CloudDirectoryGroup, Vec<DownloadTask>), String> {
+    let group = store.cloud_directory_group(group_id).map_err(|error| error.to_string())?
+        .ok_or_else(|| "目录下载任务不存在".to_string())?;
+    if task_is_active(group.status) {
+        return Err("任务仍在运行，无法删除".to_string());
+    }
+    let mut tasks = Vec::new();
+    for item in store.cloud_directory_group_items(group_id).map_err(|error| error.to_string())? {
+        if let Some(id) = item.task_id {
+            let task = store.find(id).map_err(|error| error.to_string())?;
+            if task_is_active(task.status) {
+                return Err("任务仍在运行，无法删除".to_string());
+            }
+            tasks.push(task);
+        }
+    }
+    Ok((group, tasks))
 }
 
 fn prepare_cloud_directory_group_for_purge(
@@ -3815,11 +3862,22 @@ fn purge_cloud_directory_group(
         .map_err(|error| error.to_string())
 }
 
+#[cfg(test)]
 fn purge_recycled_task_records(
     store: &TaskStore,
     plans: &crate::cloud::share::CloudSharePlanStore,
     ids: &[Uuid],
     delete_files: bool,
+) -> Result<(), String> {
+    purge_task_records(store, plans, ids, delete_files, true)
+}
+
+fn purge_task_records(
+    store: &TaskStore,
+    plans: &crate::cloud::share::CloudSharePlanStore,
+    ids: &[Uuid],
+    delete_files: bool,
+    recycled_only: bool,
 ) -> Result<(), String> {
     if ids.is_empty() {
         return Ok(());
@@ -3827,7 +3885,10 @@ fn purge_recycled_task_records(
     let mut tasks = Vec::with_capacity(ids.len());
     for id in ids {
         let task = store.find(*id).map_err(|error| error.to_string())?;
-        if !matches!(task.status, TaskStatus::Recycled | TaskStatus::Cancelled) {
+        if task_is_active(task.status) {
+            return Err("任务仍在运行，无法删除".to_string());
+        }
+        if recycled_only && !matches!(task.status, TaskStatus::Recycled | TaskStatus::Cancelled) {
             return Err("只有回收站中的任务可以彻底删除".to_string());
         }
         tasks.push(task);
@@ -6231,31 +6292,139 @@ mod tests {
     }
 
     #[test]
-    fn permanent_deletion_preparation_recycles_completed_and_failed_tasks() {
-        let store = TaskStore::open_in_memory().unwrap();
-        let completed = store
-            .create(NewTask::direct("https://example.test/completed.zip"))
-            .unwrap();
-        let completed = store
-            .apply_transfer_snapshot(DownloadTask {
-                status: TaskStatus::Completed,
-                progress: 100,
-                ..completed
-            })
-            .unwrap();
-        let failed = store
-            .create(NewTask::direct("https://example.test/failed.zip"))
-            .unwrap();
-        let failed = store.fail(failed.id, "fixture").unwrap();
+    fn task_deletion_success_allows_same_magnet_source_again_and_retires_all_gids() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(TaskStore::open_in_memory().unwrap());
+        let cloud = Arc::new(crate::cloud::commands::CloudState::new(directory.path().join("cloud")).unwrap());
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+        let source = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
+        let original = prepare_download(source, &store).unwrap().task;
+        let mut task = store.bind_metadata_gid(original.id, "metadata-gid").unwrap();
+        task.aria_gid = Some("payload-gid".into());
+        task.followed_by_gid = Some("followed-gid".into());
+        task.status = TaskStatus::Cancelled;
+        store.apply_transfer_snapshot(task).unwrap();
+        let file = directory.path().join("payload.bin");
+        fs::write(&file, b"partial").unwrap();
+        store.upsert_files(original.id, &[(1, file.to_string_lossy().into_owned(), 100, 7, true)]).unwrap();
+        assert!(prepare_download(source, &store).unwrap().duplicate.is_some());
 
-        recycle_local_task_for_permanent_deletion(&store, completed.id).unwrap();
-        recycle_local_task_for_permanent_deletion(&store, failed.id).unwrap();
+        let id = original.id.to_string();
+        let result = settle_task_deletions(vec![(id.clone(), task_deletion_target(&store, &id))], |target| {
+            purge_task_batch(Arc::clone(&store), Arc::clone(&cloud), vec![target.id.to_string()], true, false)
+        }).await;
 
-        assert_eq!(
-            store.find(completed.id).unwrap().status,
-            TaskStatus::Recycled
-        );
-        assert_eq!(store.find(failed.id).unwrap().status, TaskStatus::Recycled);
+        assert!(result.outcomes[0].deleted);
+        assert!(!file.exists());
+        assert!(matches!(store.find(original.id), Err(crate::StoreError::NotFound(_))));
+        for gid in ["metadata-gid", "payload-gid", "followed-gid"] {
+            assert!(store.was_engine_gid_deleted(gid).unwrap());
+        }
+        let recreated = prepare_download(source, &store).unwrap();
+        assert!(recreated.duplicate.is_none());
+        assert_ne!(recreated.task.id, original.id);
+        });
+    }
+
+    #[test]
+    fn task_deletion_partial_failure_preserves_stopped_status_and_processes_later_items() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(TaskStore::open_in_memory().unwrap());
+        let cloud = Arc::new(crate::cloud::commands::CloudState::new(directory.path().join("cloud")).unwrap());
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+        let mut ids = Vec::new();
+        for (index, status) in [TaskStatus::Completed, TaskStatus::Failed, TaskStatus::Cancelled].into_iter().enumerate() {
+            let task = store.create(NewTask::direct(format!("https://example.test/keep-{index}"))).unwrap();
+            store.apply_transfer_snapshot(DownloadTask { status, ..task.clone() }).unwrap();
+            // A directory is an invalid recorded payload file; this is a deterministic
+            // filesystem failure on every platform, including privileged CI runners.
+            store.upsert_files(task.id, &[(1, directory.path().to_string_lossy().into_owned(), 100, 10, true)]).unwrap();
+            ids.push(task.id.to_string());
+        }
+        let removable = store.create(NewTask::direct("https://example.test/remove")).unwrap();
+        store.fail(removable.id, "fixture").unwrap();
+        ids.push(removable.id.to_string());
+        ids.push("invalid-id".into());
+        let requests = ids.iter().map(|id| (id.clone(), task_deletion_target(&store, id))).collect();
+        let result = settle_task_deletions(requests, |target| {
+            purge_task_batch(Arc::clone(&store), Arc::clone(&cloud), vec![target.id.to_string()], true, false)
+        }).await;
+
+        assert_eq!(result.outcomes.len(), 5);
+        for (index, expected) in [TaskStatus::Completed, TaskStatus::Failed, TaskStatus::Cancelled].into_iter().enumerate() {
+            assert!(!result.outcomes[index].deleted);
+            assert!(result.outcomes[index].error.is_some());
+            assert_eq!(store.find(Uuid::parse_str(&ids[index]).unwrap()).unwrap().status, expected);
+        }
+        assert!(result.outcomes[3].deleted);
+        assert!(matches!(store.find(removable.id), Err(crate::StoreError::NotFound(_))));
+        assert!(!result.outcomes[4].deleted);
+        let json = serde_json::to_value(&result).unwrap();
+        assert_eq!(json["outcomes"][3]["taskId"], ids[3]);
+        assert!(json["outcomes"][3].get("error").is_none());
+        });
+    }
+
+    #[test]
+    fn task_deletion_failure_keeps_an_active_record_when_cancellation_did_not_stop_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(TaskStore::open_in_memory().unwrap());
+        let cloud = Arc::new(crate::cloud::commands::CloudState::new(directory.path().join("cloud")).unwrap());
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+        let task = store.create(NewTask::direct("https://example.test/still-running")).unwrap();
+        store.apply_transfer_snapshot(DownloadTask { status: TaskStatus::Downloading, ..task.clone() }).unwrap();
+        let id = task.id.to_string();
+        let result = settle_task_deletions(vec![(id.clone(), task_deletion_target(&store, &id))], |target| {
+            purge_task_batch(Arc::clone(&store), Arc::clone(&cloud), vec![target.id.to_string()], true, false)
+        }).await;
+        assert!(!result.outcomes[0].deleted);
+        assert_eq!(store.find(task.id).unwrap().status, TaskStatus::Downloading);
+        });
+    }
+
+    #[test]
+    fn task_deletion_coalesces_directory_and_child_and_preserves_original_outcomes() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(TaskStore::open_in_memory().unwrap());
+        let cloud = Arc::new(crate::cloud::commands::CloudState::new(directory.path().join("cloud")).unwrap());
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+        let group = store.create_cloud_directory_group(
+            NewCloudDirectoryGroup::new(CloudProvider::Quark, "remote", "Series", directory.path()),
+            &[NewCloudDirectoryGroupItem::new("file", &[] as &[&str], "one.bin", Some(10))],
+        ).unwrap();
+        let item = store.cloud_directory_group_items(group.id).unwrap().remove(0);
+        let task = store.create(NewTask::direct("cloud://quark/file")).unwrap();
+        store.apply_transfer_snapshot(DownloadTask { status: TaskStatus::Completed, ..task.clone() }).unwrap();
+        store.link_cloud_directory_group_item_task(group.id, item.id, task.id).unwrap();
+        store.cancel_cloud_directory_group(group.id).unwrap();
+        let ids = [group.id.to_string(), task.id.to_string()];
+        store.upsert_files(task.id, &[(1, directory.path().to_string_lossy().into_owned(), 10, 10, true)]).unwrap();
+        let requests = ids.iter().map(|id| (id.clone(), task_deletion_target(&store, id))).collect();
+        let failed = settle_task_deletions(requests, |target| {
+            purge_task_batch(Arc::clone(&store), Arc::clone(&cloud), vec![target.id.to_string()], true, false)
+        }).await;
+        assert!(failed.outcomes.iter().all(|item| !item.deleted));
+        assert_eq!(store.cloud_directory_group(group.id).unwrap().unwrap().status, TaskStatus::Cancelled);
+        assert_eq!(store.find(task.id).unwrap().status, TaskStatus::Completed);
+
+        // Retry while retaining files; a failed cleanup did not strand a hidden
+        // recycled directory or discard the original parent/child association.
+        let requests = ids.iter().map(|id| (id.clone(), task_deletion_target(&store, id))).collect();
+        let calls = std::cell::Cell::new(0);
+        let result = settle_task_deletions(requests, |target| {
+            calls.set(calls.get() + 1);
+            purge_task_batch(Arc::clone(&store), Arc::clone(&cloud), vec![target.id.to_string()], false, false)
+        }).await;
+        assert_eq!(calls.get(), 1);
+        assert_eq!(result.outcomes.iter().map(|item| item.task_id.as_str()).collect::<Vec<_>>(), ids.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(result.outcomes.iter().all(|item| item.deleted));
+        assert!(store.cloud_directory_group(group.id).unwrap().is_none());
+        assert!(matches!(store.find(task.id), Err(crate::StoreError::NotFound(_))));
+        });
     }
 
     #[cfg(windows)]

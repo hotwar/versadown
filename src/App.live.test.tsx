@@ -121,7 +121,7 @@ beforeEach(() => {
   state.retryWithNetwork.mockReset();
   state.moveToRecycle.mockReset();
   state.purgeTasks.mockReset();
-  state.deleteTasks.mockReset();
+  state.deleteTasks.mockReset().mockImplementation(async (ids: string[]) => ({ outcomes: ids.map(taskId => ({ taskId, deleted: true })) }));
   state.setTaskPrivacy.mockReset();
   state.clipboardWrite.mockReset();
   state.clipboardRead.mockReset().mockResolvedValue('');
@@ -1195,7 +1195,6 @@ it('shows every visible task in all and keeps failed tasks out of downloading', 
 it('uses permanent deletion for an active task instead of only cancelling it', async () => {
   const task: QueueTask = { ...oldTask, id: 'delete-active', name: 'active-delete.zip' };
   state.list.mockImplementation((scope?: string) => Promise.resolve(scope === 'active' ? [task] : []));
-  state.deleteTasks.mockResolvedValue(undefined);
   const user = userEvent.setup();
   render(<App />);
 
@@ -1208,6 +1207,100 @@ it('uses permanent deletion for an active task instead of only cancelling it', a
 
   await waitFor(() => expect(state.deleteTasks).toHaveBeenCalledWith(['delete-active'], false));
   expect(state.taskAction).not.toHaveBeenCalled();
+});
+
+async function confirmDeleteFromRow(name: string) {
+  fireEvent.contextMenu(await screen.findByText(name));
+  fireEvent.click(screen.getByRole('menuitem', { name: '删除任务' }));
+  const dialog = screen.getByRole('dialog', { name: '彻底删除任务' });
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '彻底删除任务' })); });
+}
+
+it('deletion lifecycle keeps a pending task visible until acknowledged and rejects late snapshots', async () => {
+  const task: QueueTask = { ...oldTask, id: 'pending-delete', name: 'pending-magnet', kind: 'magnet' };
+  const deletion = deferred<{ outcomes: { taskId: string; deleted: boolean }[] }>();
+  let saved: QueueTask[] = [task];
+  state.list.mockImplementation((scope?: string) => Promise.resolve(scope === 'terminal' ? [] : saved));
+  state.deleteTasks.mockReturnValue(deletion.promise);
+  render(<App />);
+  await confirmDeleteFromRow(task.name);
+  const row = screen.getByText(task.name).closest('.task-row')!;
+  expect(row).toHaveAttribute('aria-busy', 'true');
+  expect(row).toHaveTextContent('正在删除');
+  expect(within(row as HTMLElement).getByRole('button', { name: /更多操作/ })).toBeDisabled();
+  act(() => state.onTask?.({ ...task, progress: 80 }));
+  expect(screen.getByText(task.name)).toBeVisible();
+  saved = [];
+  await act(async () => deletion.resolve({ outcomes: [{ taskId: task.id, deleted: true }] }));
+  await waitFor(() => expect(screen.queryByText(task.name)).not.toBeInTheDocument());
+  act(() => state.onTask?.(task));
+  expect(screen.queryByText(task.name)).not.toBeInTheDocument();
+});
+
+it('deletion lifecycle retains a cancelled task after file cleanup fails and can retry deletion', async () => {
+  const task: QueueTask = { ...oldTask, id: 'failed-delete', name: 'cleanup-failed-magnet', kind: 'magnet' };
+  let saved = task;
+  state.list.mockImplementation((scope?: string) => Promise.resolve(
+    scope === 'active' ? (saved.status === 'downloading' ? [saved] : []) : scope === 'terminal' ? (saved.status === 'cancelled' ? [saved] : []) : [saved]
+  ));
+  state.deleteTasks.mockImplementationOnce(async () => {
+    saved = { ...task, status: 'cancelled' };
+    return { outcomes: [{ taskId: task.id, deleted: false, error: 'file is in use' }] };
+  });
+  render(<App />);
+  await confirmDeleteFromRow(task.name);
+  await screen.findByText(/file is in use/);
+  expect(screen.getByRole('tab', { name: /全部/ })).toHaveAttribute('aria-selected', 'true');
+  const row = screen.getByText(task.name).closest('.task-row')!;
+  expect(row).toHaveTextContent('已取消');
+  expect(row).toHaveAttribute('aria-busy', 'false');
+  expect(screen.getByText(/file is in use/)).toBeVisible();
+  await confirmDeleteFromRow(task.name);
+  await waitFor(() => expect(state.deleteTasks).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.queryByText(task.name)).not.toBeInTheDocument());
+});
+
+it('deletion lifecycle refreshes active records when cancelling a task fails', async () => {
+  const task: QueueTask = { ...oldTask, id: 'cancel-failed', name: 'cancel-failed.zip' };
+  state.list.mockImplementation((scope?: string) => Promise.resolve(scope === 'terminal' ? [] : [task]));
+  state.deleteTasks.mockRejectedValueOnce(new Error('engine unavailable'));
+  render(<App />);
+  await confirmDeleteFromRow(task.name);
+  await waitFor(() => expect(screen.getByText('engine unavailable')).toBeVisible());
+  expect(state.list).toHaveBeenCalledWith();
+  expect(screen.getByText(task.name).closest('.task-row')).toHaveAttribute('aria-busy', 'false');
+  expect(screen.getByText(task.name).closest('.task-row')).toHaveTextContent('下载中');
+});
+
+it('deletion lifecycle only removes successful members of a mixed batch', async () => {
+  const first: QueueTask = { ...oldTask, id: 'delete-ok', name: 'delete-ok.zip' };
+  const second: QueueTask = { ...oldTask, id: 'delete-failed', name: 'delete-failed.zip' };
+  let saved = [first, second];
+  state.list.mockImplementation((scope?: string) => Promise.resolve(scope === 'terminal' ? [] : saved));
+  state.deleteTasks.mockImplementationOnce(async () => {
+    saved = [{ ...second, status: 'cancelled' }];
+    return { outcomes: [{ taskId: first.id, deleted: true }, { taskId: second.id, deleted: false, error: 'cleanup failed' }] };
+  });
+  render(<App />);
+  await screen.findByText(first.name);
+  fireEvent.click(screen.getByRole('checkbox', { name: t('ui.workspace.selectAll') }));
+  fireEvent.click(screen.getByRole('button', { name: '删除', exact: true }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: '彻底删除任务' })).getByRole('button', { name: '彻底删除任务' }));
+  await waitFor(() => expect(screen.queryByText(first.name)).not.toBeInTheDocument());
+  expect(screen.getByText(second.name)).toBeVisible();
+  expect(await screen.findByText(/已删除 1 项，1 项删除失败/)).toBeVisible();
+});
+
+it('deletion lifecycle makes retained cancelled tasks visible and searchable', async () => {
+  const task: QueueTask = { ...oldTask, id: 'retained-cancelled', name: 'retained-cancelled-magnet', kind: 'magnet', status: 'cancelled' };
+  state.list.mockImplementation((scope?: string) => Promise.resolve(scope === 'active' ? [] : [task]));
+  render(<App />);
+  const input = await openSearch();
+  fireEvent.change(input, { target: { value: task.name } });
+  const result = await within(screen.getByRole('dialog', { name: '搜索任务' })).findByRole('button', { name: new RegExp(task.name) });
+  fireEvent.click(result);
+  expect(screen.getByRole('tab', { name: /全部/ })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByText(task.name)).toBeVisible();
 });
 
 it('selects only the current tab tasks with Ctrl+A across all four task tabs', async () => {
@@ -1286,7 +1379,6 @@ it('deletes every selected active task from the multi-selection menu', async () 
   const first: QueueTask = { ...oldTask, id: 'delete-1', name: 'first-delete.zip' };
   const second: QueueTask = { ...oldTask, id: 'delete-2', name: 'second-delete.zip' };
   state.list.mockImplementation((scope?: string) => Promise.resolve(scope === 'active' ? [first, second] : []));
-  state.deleteTasks.mockResolvedValue(undefined);
   const user = userEvent.setup();
   render(<App />);
 
@@ -1327,7 +1419,6 @@ it('permanently deletes every selected completed task from the multi-selection m
   const first: QueueTask = { ...oldTask, id: 'done-delete-1', name: 'first-done.zip', status: 'completed', progress: 100 };
   const second: QueueTask = { ...oldTask, id: 'done-delete-2', name: 'second-done.zip', status: 'completed', progress: 100 };
   state.list.mockImplementation((scope?: string) => Promise.resolve(scope === 'terminal' ? [first, second] : []));
-  state.deleteTasks.mockResolvedValue(undefined);
   const user = userEvent.setup();
   render(<App />);
 

@@ -76,6 +76,10 @@ export interface TaskActionResult {
   queueTask?: QueueTask;
 }
 
+export interface DeleteTasksOutcome {
+  outcomes: Array<{ taskId: string; deleted: boolean; error?: string }>;
+}
+
 export interface CloudShareBatchFailure {
   selectedId: string;
   code: string;

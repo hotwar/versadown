@@ -54,8 +54,6 @@ type TaskSortMode = 'manual' | 'default-all' | 'created-desc' | 'created-asc' | 
 type HeaderPanelMode = 'search' | null;
 type PrivacyTaskFilter = 'all' | 'private' | 'ordinary';
 
-const backgroundPurgeFrameSize = 24;
-const backgroundPurgeFrameDelayMs = 16;
 const initialTaskSorts: Record<TaskListTab, TaskSortMode> = {
   all: 'default-all',
   active: 'created-desc',
@@ -199,8 +197,8 @@ function TaskSortControl({ tab, value, onChange, privacyFilter, onPrivacyFilterC
   </div>;
 }
 
-const hiddenTaskStatuses = new Set<QueueTask['status']>(['cancelled', 'recycled']);
-const completedOrFailedStatuses = new Set<QueueTask['status']>(['completed', 'failed']);
+const hiddenTaskStatuses = new Set<QueueTask['status']>(['recycled']);
+const completedOrFailedStatuses = new Set<QueueTask['status']>(['completed', 'failed', 'cancelled']);
 
 function isActiveDownloadTask(status: QueueTask['status']) {
   return !hiddenTaskStatuses.has(status) && !completedOrFailedStatuses.has(status);
@@ -226,12 +224,13 @@ function isDownloadInput(value: string): boolean {
 function taskTabForSearchResult(task: QueueTask): TaskListTab {
   if (task.status === 'completed') return 'completed';
   if (task.status === 'failed') return 'failed';
+  if (task.status === 'cancelled') return 'all';
   return 'active';
 }
 
 function searchTaskMatches(task: QueueTask, keyword: string): boolean {
   const normalizedKeyword = keyword.trim().toLocaleLowerCase();
-  if (!normalizedKeyword || task.status === 'recycled' || task.status === 'cancelled') return false;
+  if (!normalizedKeyword || task.status === 'recycled') return false;
   return [displayTaskName(task), task.source, task.error].some((value) => value?.toLocaleLowerCase().includes(normalizedKeyword));
 }
 
@@ -490,6 +489,7 @@ export function App() {
   const [engineState, setEngineState] = useState<DownloadEngineState>({ available: true, retrying: false });
   const taskUpdates = useRef(createTaskUpdateMerger());
   const purgingTaskIds = useRef(new Set<string>());
+  const [deletingTaskIds, setDeletingTaskIds] = useState<readonly string[]>([]);
   const permanentlyPurgedTaskIds = useRef(new Set<string>());
   const purgeInProgressRef = useRef(false);
   const engineEventEpoch = useRef(0);
@@ -1370,6 +1370,7 @@ export function App() {
   }
 
   async function taskCommand(id: string, command: TaskCommand) {
+    if (taskIsBeingDeleted(id)) return;
     const task = findQueueTask(tasks, id);
     if (!task) return;
     if (command === 'details') { setSelectedTaskId(id); setDetailsTaskId(id); return; }
@@ -1470,7 +1471,7 @@ export function App() {
   }
 
   async function batchTaskCommand(ids: readonly string[], command: BatchTaskCommand) {
-    const uniqueIds = [...new Set(ids)];
+    const uniqueIds = [...new Set(ids)].filter(id => !taskIsBeingDeleted(id));
     const targets = uniqueIds.map((id) => findQueueTask(tasks, id)).filter((task): task is QueueTask => Boolean(task));
     if (!targets.length) return;
     try {
@@ -1538,6 +1539,7 @@ export function App() {
   }
 
   async function selectTaskFile(taskId: string, fileIndex: number, selected: boolean) {
+    if (taskIsBeingDeleted(taskId)) return;
     const task = findQueueTask(tasks, taskId);
     const files = task?.files;
     if (!task || !files?.some((file) => file.index === fileIndex)) return;
@@ -1565,6 +1567,7 @@ export function App() {
   }
 
   async function cancelTaskFile(taskId: string, fileIndex: number) {
+    if (taskIsBeingDeleted(taskId)) return;
     try {
       const updated = await cancelDownloadFile(taskId, fileIndex);
       if (updated) {
@@ -1575,66 +1578,63 @@ export function App() {
     }
   }
 
+  function taskIsBeingDeleted(id: string) {
+    return [...purgingTaskIds.current].some(rootId => {
+      const root = findQueueTask(tasksRef.current, rootId);
+      return rootId === id || Boolean(root && findQueueTask([root], id));
+    });
+  }
+
   async function confirmTaskRemoval(deleteFiles: boolean) {
     const ids = pendingPurgeTaskIds ?? [];
     if (!ids.length || purgeInProgressRef.current) return;
-    const removeTasksFromQueue = (taskIds: readonly string[]) => {
-      const removed = new Set(taskIds);
-      tasksRef.current = tasksRef.current.filter((task) => !removed.has(task.id));
-      setTasks(tasksRef.current);
-      setSelectedTaskIds((current) => current.filter((id) => !removed.has(id)));
-      setDetailsTaskId((current) => current && removed.has(current) ? null : current);
-    };
-    const successMessage = deleteFiles ? t('download.removedWithFiles') : t('download.removedKeepingFiles');
     purgeInProgressRef.current = true;
-    for (const id of ids) purgingTaskIds.current.add(id);
-    protectRemovedTasksFromOlderSnapshots(ids);
+    ids.forEach(id => purgingTaskIds.current.add(id));
+    setDeletingTaskIds(ids);
     setPendingPurgeTaskIds(null);
-    setNotice({ kind: 'working', message: t('download.removingProgress', { removed: 0, total: ids.length }) });
-
-    let removed = 0;
-    let timer: number | undefined;
-    const removeVisibleTasks = () => {
-      const batch = ids.slice(removed, removed + backgroundPurgeFrameSize);
-      if (!batch.length) return;
-      removeTasksFromQueue(batch);
-      removed += batch.length;
-      setNotice({ kind: 'working', message: t('download.removingProgress', { removed, total: ids.length }) });
-      if (removed < ids.length) {
-        timer = window.setTimeout(removeVisibleTasks, backgroundPurgeFrameDelayMs);
+    setNotice({ kind: 'working', message: t('download.removingTasks', { count: ids.length }) });
+    try {
+      const result = await deleteTasks(ids, deleteFiles);
+      const deleted = result.outcomes.filter(item => item.deleted).map(item => item.taskId);
+      const removed = new Set(deleted);
+      // Only an acknowledged deletion blocks late engine events and snapshots.
+      const deletedTreeIds = new Set(deleted);
+      const collectDeletedChildren = (task: QueueTask) => {
+        deletedTreeIds.add(task.id);
+        task.children?.forEach(collectDeletedChildren);
+      };
+      deleted.forEach(id => { const task = findQueueTask(tasksRef.current, id); if (task) collectDeletedChildren(task); });
+      protectRemovedTasksFromOlderSnapshots([...deletedTreeIds]);
+      deletedTreeIds.forEach(id => permanentlyPurgedTaskIds.current.add(id));
+      tasksRef.current = tasksRef.current.filter(task => !removed.has(task.id));
+      setTasks(tasksRef.current);
+      setSelectedTaskIds(current => current.filter(id => !removed.has(id)));
+      setDetailsTaskId(current => current && removed.has(current) ? null : current);
+      ids.forEach(id => purgingTaskIds.current.delete(id));
+      await refreshTaskSnapshot(() => false, undefined, false);
+      const failures = result.outcomes.filter(item => !item.deleted);
+      if (failures.length) {
+        // Keep a cancelled/failed item reachable even when deletion began in an active tab.
+        setDownloadTab('all');
+        const detail = failures.map(item => {
+          const task = findQueueTask(tasksRef.current, item.taskId);
+          return `${task ? displayTaskName(task) : item.taskId}: ${item.error ?? t('download.removeFailed')}`;
+        }).join('\n');
+        setNotice({ kind: 'error', message: t('download.removalPartial', { removed: deleted.length, failed: failures.length, detail }) });
+      } else {
+        setNotice({ kind: 'success', message: t(deleteFiles ? 'download.removedWithFiles' : 'download.removedKeepingFiles') });
       }
-    };
-    const removeRemainingVisibleTasks = () => {
-      if (timer !== undefined) window.clearTimeout(timer);
-      timer = undefined;
-      if (removed < ids.length) {
-        removeTasksFromQueue(ids.slice(removed));
-        removed = ids.length;
-      }
-    };
-
-    const purge = deleteTasks(ids, deleteFiles);
-    removeVisibleTasks();
-    void (async () => {
-      try {
-        await purge;
-        removeRemainingVisibleTasks();
-        await refreshTaskSnapshot(() => false, 'terminal');
-        for (const id of ids) {
-          permanentlyPurgedTaskIds.current.add(id);
-          purgingTaskIds.current.delete(id);
-        }
-        purgeInProgressRef.current = false;
-        setNotice({ kind: 'success', message: successMessage });
-      } catch (error) {
-        if (timer !== undefined) window.clearTimeout(timer);
-        timer = undefined;
-        await refreshTaskSnapshot(() => false, 'terminal', false);
-        for (const id of ids) purgingTaskIds.current.delete(id);
-        purgeInProgressRef.current = false;
-        setNotice({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
-      }
-    })();
+    } catch (error) {
+      ids.forEach(id => purgingTaskIds.current.delete(id));
+      // A failed cancel can leave an active task; restore both snapshot scopes.
+      await refreshTaskSnapshot(() => false, undefined, false);
+      setDownloadTab('all');
+      setNotice({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      ids.forEach(id => purgingTaskIds.current.delete(id));
+      setDeletingTaskIds([]);
+      purgeInProgressRef.current = false;
+    }
   }
 
   function selectSearchResult(task: QueueTask) {
@@ -1838,7 +1838,7 @@ export function App() {
             {selectedTaskIds.length > 0 && <div className="queue-batch-actions" role="group" aria-label={t('ui.workspace.selected', { count: selectedTaskIds.length })}><span>{t('ui.workspace.selected', { count: selectedTaskIds.length })}</span>{(['pause', 'resume', 'delete'] as const).map(command => <button type="button" className="vd-secondary" key={command} onClick={() => void batchTaskCommand(selectedTaskIds, command)}>{t(command === 'pause' ? 'download.action.pause' : command === 'resume' ? 'download.action.start' : 'download.action.delete')}</button>)}<button type="button" className="vd-text-button" onClick={() => setSelectedTaskIds([])}>{t('ui.workspace.clearSelection')}</button></div>}
           </div>
           <section className="queue-area">
-            <DownloadQueue hideSelectAll sortMode={taskSorts[downloadTab]} onColumnSort={sortTaskColumn} tasks={visibleTasks} privacyEnabled={settings.privacyDownloadEnabled === true} manualProxyAvailable={hasManualProxy(settings.proxy)} selectedTaskId={selectedTaskId} selectedTaskIds={selectedTaskIds} onSelect={() => {}} onSelectionChange={(ids) => setSelectedTaskIds([...ids])} onCommand={taskCommand} onBatchCommand={batchTaskCommand} onReorder={(orderedTaskIds) => setTaskOrderPreferences((current) => ({
+            <DownloadQueue deletingTaskIds={deletingTaskIds} hideSelectAll sortMode={taskSorts[downloadTab]} onColumnSort={sortTaskColumn} tasks={visibleTasks} privacyEnabled={settings.privacyDownloadEnabled === true} manualProxyAvailable={hasManualProxy(settings.proxy)} selectedTaskId={selectedTaskId} selectedTaskIds={selectedTaskIds} onSelect={() => {}} onSelectionChange={(ids) => setSelectedTaskIds([...ids])} onCommand={taskCommand} onBatchCommand={batchTaskCommand} onReorder={(orderedTaskIds) => setTaskOrderPreferences((current) => ({
               sorts: { ...current.sorts, [downloadTab]: 'manual' },
               orders: {
                 ...current.orders,
