@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmResource, ParseDownloadResult, ScanDownloadProgress, ScanDownloadResult, VideoFormat, VideoPreview } from '../lib/types';
 import { videoConfirmation, preferredVideoFormatIds } from '../lib/webVideo';
+import { taskFileResourcePath } from '../lib/taskFileTree';
 import { t } from '../i18n';
 import { cloudProviderLabel } from '../i18n/cloudProviderLabel';
 
@@ -98,7 +99,7 @@ export function canExpandDownloadDraft(result: ParseDownloadResult): boolean {
   const task = result.task ?? result.duplicate?.task;
   if (task?.kind === 'folder') return true;
   const resources = result.confirmation?.resources
-    ?? task?.files?.map(file => ({ name: file.path }))
+    ?? task?.files?.map(file => ({ name: taskFileResourcePath(file) }))
     ?? [];
   return hasExpandableResourceTree(resources);
 }

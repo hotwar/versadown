@@ -7,6 +7,90 @@ use versadown_lib::{DownloadService, NewTask, TaskStatus, TaskStore, UriSubmissi
 
 const VALID_MAGNET: &str = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
 
+#[tokio::test]
+async fn task_paths_torrent_destination_and_resource_root_survive_confirmation_and_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("tasks.db");
+    let old = directory.path().join("old");
+    let chosen = directory.path().join("chosen");
+    let destination = Arc::new(Mutex::new(old.clone()));
+    let wire_destination = destination.clone();
+    let active = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let wire_active = active.clone();
+    let (client, server) = fixture::server(move |request| match request["method"].as_str().unwrap() {
+        "aria2.addTorrent" => json!("path-gid"),
+        "aria2.changeOption" => {
+            if let Some(path) = request["params"][2]["dir"].as_str() {
+                *wire_destination.lock().unwrap() = PathBuf::from(path);
+            }
+            json!("OK")
+        }
+        "aria2.unpause" => {
+            wire_active.store(true, std::sync::atomic::Ordering::SeqCst);
+            json!("path-gid")
+        }
+        "aria2.tellStatus" => {
+            let mut status = fixture::status("path-gid", if wire_active.load(std::sync::atomic::Ordering::SeqCst) { "active" } else { "paused" }, 0);
+            let destination = wire_destination.lock().unwrap();
+            status["dir"] = json!(destination.to_string_lossy());
+            status["bittorrent"] = json!({"info": {"name": "Root"}});
+            status["files"] = json!([{"index":"1","path": destination.join("Root/Root/sub/a.bin").to_string_lossy(),"length":"100","completedLength":"0","selected":"true"}]);
+            status
+        }
+        other => panic!("unexpected method {other}"),
+    }).await;
+    let task_id;
+    {
+        let store = Arc::new(TaskStore::open_path(&database).unwrap());
+        let task = store.create(torrent_task(torrent_source("label.torrent"))).unwrap();
+        task_id = task.id;
+        let service = DownloadService::new(Arc::new(client), store.clone());
+        service.submit_torrent(task_id, "dG9ycmVudA==".into(), vec![],
+            [("dir".into(), old.to_string_lossy().into_owned())].into_iter().collect()).await.unwrap();
+        let initial = versadown_lib::list_queue_tasks_for_scope(&store, None).unwrap();
+        assert_eq!(initial[0].files[0].resource_relative_path, "Root/sub/a.bin");
+        assert_eq!(initial[0].files[0].path, old.join("Root/Root/sub/a.bin").to_string_lossy());
+        service.select_files_with_options(task_id, vec![1], UriSubmissionOptions {
+            directory: Some(chosen.clone()), ..Default::default()
+        }).await.unwrap();
+    }
+    let store = TaskStore::open_path(&database).unwrap();
+    let restored = versadown_lib::list_queue_tasks_for_scope(&store, None).unwrap();
+    assert_eq!(restored[0].id, task_id.to_string());
+    assert_eq!(restored[0].files[0].resource_relative_path, "Root/sub/a.bin");
+    assert_eq!(restored[0].files[0].path, chosen.join("Root/Root/sub/a.bin").to_string_lossy());
+    server.abort();
+}
+
+#[tokio::test]
+async fn task_paths_existing_tasks_are_flat_until_the_engine_supplies_their_directory() {
+    let (client, server) = fixture::server(|request| match request["method"].as_str().unwrap() {
+        "aria2.tellActive" | "aria2.tellWaiting" => json!([]),
+        "system.multicall" => {
+            let mut status = fixture::status("existing-path-gid", "paused", 0);
+            status["dir"] = json!("/actual/old-destination");
+            status["bittorrent"] = json!({"info":{"name":"Root"}});
+            status["files"] = json!([{"index":"1","path":"/actual/old-destination/Root/sub/a.bin","length":"100","completedLength":"0","selected":"true"}]);
+            json!([[status]])
+        }
+        "aria2.getGlobalStat" => fixture::global(),
+        other => panic!("unexpected method {other}"),
+    }).await;
+    let store = Arc::new(TaskStore::open_in_memory().unwrap());
+    let task = store.create(magnet_task()).unwrap();
+    store.bind_gid(task.id, "existing-path-gid").unwrap();
+    let actual = "/actual/old-destination/Root/sub/a.bin";
+    store.upsert_files(task.id, &[(1, actual.into(), 100, 0, true)]).unwrap();
+    let before = versadown_lib::list_queue_tasks_for_scope(&store, None).unwrap();
+    assert_eq!(before[0].files[0].resource_relative_path, "a.bin");
+    let service = DownloadService::new(Arc::new(client), store.clone());
+    service.reconcile_now().await.unwrap();
+    let after = versadown_lib::list_queue_tasks_for_scope(&store, None).unwrap();
+    assert_eq!(after[0].files[0].resource_relative_path, "sub/a.bin");
+    assert_eq!(after[0].files[0].path, actual);
+    server.abort();
+}
+
 fn fixture_path(name: &str) -> PathBuf {
     std::env::temp_dir().join("versadown-bt-fixture").join(name)
 }

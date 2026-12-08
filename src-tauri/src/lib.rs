@@ -53,6 +53,7 @@ mod policy;
 mod privacy;
 mod processing;
 mod store;
+mod task_paths;
 mod startup;
 mod startup_error;
 mod tray_icon;

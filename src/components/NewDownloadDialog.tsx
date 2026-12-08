@@ -2,6 +2,7 @@ import { FormEvent, ReactNode, useEffect, useLayoutEffect, useRef, useState } fr
 import { isTauriRuntime, listPersistedTasks, openWechatArticle } from '../lib/api';
 import { isWechatArticle } from '../lib/webVideo';
 import { formatBytes } from '../lib/downloadEvents';
+import { taskFileResourcePath } from '../lib/taskFileTree';
 import { CloudShareProvider, ConfirmResource, ParseDownloadResult, ScanDownloadProgress, ScanDownloadResult, TaskNetwork, VideoPreview } from '../lib/types';
 import { ResourceFileRow } from './ResourceFileRow';
 import { VideoFormatCard } from './VideoFormatCard';
@@ -91,7 +92,7 @@ function batchItemResources(item: DownloadDraftItem): readonly ConfirmResource[]
   return task?.files?.map((file) => ({
     id: String(file.index),
     index: file.index,
-    name: file.path,
+    name: taskFileResourcePath(file),
     size: `${file.length} B`,
     selected: file.selected,
   })) ?? [];
@@ -143,7 +144,7 @@ function BatchSelectionCheckbox({ ariaLabel, checked, indeterminate, disabled, o
   return <input ref={input} type="checkbox" aria-label={ariaLabel} checked={checked} disabled={disabled} onChange={onChange} />;
 }
 
-function batchResourceRootPrefixLength(resources: readonly ConfirmResource[], rootName: string): number {
+function shareResourceRootPrefixLength(resources: readonly ConfirmResource[], rootName: string): number {
   const paths = resources.map(resource => resource.name.split(/[\\/]/).filter(Boolean));
   if (!paths.length) return 0;
   const rootPositions = paths.map(parts => parts.findIndex(part => part === rootName));
@@ -154,8 +155,10 @@ function batchResourceRootPrefixLength(resources: readonly ConfirmResource[], ro
   return first && paths.every(parts => parts.length > 1 && parts[0] === first) ? 1 : 0;
 }
 
-function buildBatchResourceTree(resources: readonly ConfirmResource[], rootName: string, sortMode?: BatchResourceSortMode): readonly BatchResourceTreeNode[] {
-  const prefixLength = batchResourceRootPrefixLength(resources, rootName);
+function buildBatchResourceTree(resources: readonly ConfirmResource[], rootName: string | undefined, sortMode?: BatchResourceSortMode): readonly BatchResourceTreeNode[] {
+  // BT resources are already relative to their resource root. Only share
+  // previews still include a presentation root in their resource names.
+  const prefixLength = rootName === undefined ? 0 : shareResourceRootPrefixLength(resources, rootName);
   const entries = resources.map(resource => {
     const original = resource.name.split(/[\\/]/).filter(Boolean);
     const parts = original.slice(prefixLength);
@@ -266,7 +269,7 @@ function BatchResourceSortControl({ value, onChange }: { value?: BatchResourceSo
   </div>;
 }
 
-function BatchResourceList({ resources, disabled, rootName, rootRow, onToggle }: { resources: readonly ConfirmResource[]; disabled: boolean; rootName: string; rootRow: ReactNode; onToggle(resourceId: string): void }) {
+function BatchResourceList({ resources, disabled, rootName, rootRow, onToggle }: { resources: readonly ConfirmResource[]; disabled: boolean; rootName?: string; rootRow: ReactNode; onToggle(resourceId: string): void }) {
   const [filter, setFilter] = useState<BatchResourceFilter>('all');
   const [sortMode, setSortMode] = useState<BatchResourceSortMode>();
   const [expandedDirectories, setExpandedDirectories] = useState<Set<string>>(() => new Set());
@@ -431,7 +434,7 @@ function BatchNewDownloadDialog({
           const files = task?.files;
           if (!task || !files?.length) return;
           batch.updateResources(item.id, files.map(file => ({
-            id: String(file.index), index: file.index, name: file.path,
+            id: String(file.index), index: file.index, name: taskFileResourcePath(file),
             size: `${file.completed_length} B / ${file.length} B`, selected: file.selected,
           })), task.name);
         });
@@ -572,6 +575,8 @@ function BatchNewDownloadDialog({
         const title = batchItemTitle(item);
         const wechatArticle = isWechatArticle(item.input);
         const resources = batchItemResources(item);
+        const resourceRelativePaths = Boolean(item.result?.confirmation?.isBitTorrent
+          || (!item.result?.confirmation && (item.result?.task?.files || item.result?.duplicate?.task.files)));
         const video = item.result?.confirmation?.video;
         if (video && item.status === 'ready') return <VideoFormatCard key={item.id} video={video} selected={item.selected} formatIds={resources.filter(r => r.selected).map(r => r.id)}
           onSelectVideo={() => batch.toggleItem(item.id)} onSelectFormat={id => batch.toggleResource(item.id, id)} onRemove={() => removeDraft(item.id)} disabled={submitting || closing} submissionError={item.error} onReparse={() => batch.retry(item.id)} />;
@@ -604,7 +609,7 @@ function BatchNewDownloadDialog({
             <button type="button" data-tooltip={t('batch.removeNamed', { name: title })} aria-label={t('batch.removeNamed', { name: title })} disabled={busy} onClick={() => removeDraft(item.id)}>×</button>
           </div>;
         return <article key={item.id} className={`batch-download-item ${item.status}${item.expanded && canExpand ? ' expanded' : ''}`}>
-          {item.expanded && canExpand ? <BatchResourceList resources={resources} disabled={existingTask || busy} rootName={title} rootRow={rootRow} onToggle={resourceId => batch.toggleResource(item.id, resourceId)} /> : rootRow}
+          {item.expanded && canExpand ? <BatchResourceList resources={resources} disabled={existingTask || busy} rootName={resourceRelativePaths ? undefined : title} rootRow={rootRow} onToggle={resourceId => batch.toggleResource(item.id, resourceId)} /> : rootRow}
           {((item.status === 'parsing' && item.kind === 'magnet') || waitingForBitTorrentFileList) && <MagnetMetadataHint key={item.generation} />}
           {wechatArticle && item.status === 'failed' && <div className="wechat-recovery">
             <p>{t('video.wechatBrowserHint')}</p>

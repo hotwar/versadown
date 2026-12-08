@@ -378,7 +378,7 @@ it('does not expose expansion for a single-file torrent task', () => {
   render(<DownloadQueue
     tasks={[{
       id: 'single-file-torrent', name: 'movie.mkv', kind: 'torrent', status: 'downloading', progress: 25,
-      files: [{ index: 1, path: 'D://Downloads/movie.mkv', length: 100, completed_length: 25, selected: true }],
+      files: [{ index: 1, path: 'D://Downloads/movie.mkv', resource_relative_path: 'movie.mkv', length: 100, completed_length: 25, selected: true }],
     }]}
     selectedTaskId={null}
     onSelect={() => {}}
@@ -395,8 +395,8 @@ it('does not turn non-BT file metadata into a file-selection tree', () => {
     tasks={[{
       id: 'cloud-fallback-files', name: '云盘目录', kind: 'cloud', status: 'downloading', progress: 20,
       files: [
-        { index: 1, path: 'first.bin', length: 100, completed_length: 20, selected: true },
-        { index: 2, path: 'second.bin', length: 100, completed_length: 10, selected: true },
+        { index: 1, path: 'first.bin', resource_relative_path: 'first.bin', length: 100, completed_length: 20, selected: true },
+        { index: 2, path: 'second.bin', resource_relative_path: 'second.bin', length: 100, completed_length: 10, selected: true },
       ],
     }]}
     selectedTaskId={null}
@@ -417,8 +417,8 @@ it('keeps completed multi-file BT tasks inspectable alongside completed cloud fo
       {
         id: 'completed-torrent-files', name: '完成的 BT 合集', kind: 'torrent', status: 'completed', progress: 100,
         files: [
-          { index: 1, path: 'D:/Downloads/one.mkv', length: 100, completed_length: 100, selected: true },
-          { index: 2, path: 'D:/Downloads/two.mkv', length: 100, completed_length: 100, selected: true },
+          { index: 1, path: 'D:/Downloads/one.mkv', resource_relative_path: 'one.mkv', length: 100, completed_length: 100, selected: true },
+          { index: 2, path: 'D:/Downloads/two.mkv', resource_relative_path: 'two.mkv', length: 100, completed_length: 100, selected: true },
         ],
       },
       {
@@ -456,7 +456,7 @@ it('renders completed cloud-directory media children with full sizes and playbac
         },
         {
           id: 'completed-file-metadata-child', name: 'cached.mp4', kind: 'cloud', status: 'completed', progress: 100,
-          files: [{ index: 1, path: 'D:/Downloads/cached.mp4', length: 3_145_728, completed_length: 3_145_728, selected: true }],
+          files: [{ index: 1, path: 'D:/Downloads/cached.mp4', resource_relative_path: 'cached.mp4', length: 3_145_728, completed_length: 3_145_728, selected: true }],
         },
       ],
     }]}
@@ -540,8 +540,8 @@ it('uses file operations instead of transfer status for expanded multi-file task
     tasks={[{
       id: 'torrent-files', name: '演示合集', kind: 'torrent', status: 'downloading', progress: 25,
       files: [
-        { index: 1, path: 'D://演示合集/episode-01.mkv', length: 1024 * 1024 * 1024, completed_length: 1536 * 1024, selected: true },
-        { index: 2, path: 'D://演示合集/readme.txt', length: 10, completed_length: 0, selected: false },
+        { index: 1, path: 'D://演示合集/episode-01.mkv', resource_relative_path: 'episode-01.mkv', length: 1024 * 1024 * 1024, completed_length: 1536 * 1024, selected: true },
+        { index: 2, path: 'D://演示合集/readme.txt', resource_relative_path: 'readme.txt', length: 10, completed_length: 0, selected: false },
       ],
     }]}
     selectedTaskId={null}
@@ -574,9 +574,9 @@ it('groups multi-level BT file paths into separately expandable directories', as
     tasks={[{
       id: 'hierarchical-bt', name: 'Black Myth', kind: 'magnet', status: 'downloading', progress: 12,
       files: [
-        { index: 1, path: 'D:/Downloads/Black Myth/_extras/readme.txt', length: 10, completed_length: 0, selected: true },
-        { index: 2, path: 'D:/Downloads/Black Myth/Engine/Binaries/game.exe', length: 20, completed_length: 0, selected: true },
-        { index: 3, path: 'D:/Downloads/Black Myth/b1.exe', length: 30, completed_length: 0, selected: true },
+        { index: 1, path: 'D:/Downloads/Black Myth/_extras/readme.txt', resource_relative_path: '_extras/readme.txt', length: 10, completed_length: 0, selected: true },
+        { index: 2, path: 'D:/Downloads/Black Myth/Engine/Binaries/game.exe', resource_relative_path: 'Engine/Binaries/game.exe', length: 20, completed_length: 0, selected: true },
+        { index: 3, path: 'D:/Downloads/Black Myth/b1.exe', resource_relative_path: 'b1.exe', length: 30, completed_length: 0, selected: true },
       ],
     }]}
     selectedTaskId={null}
@@ -606,8 +606,8 @@ it('shows a continue operation for selected files when their parent task is paus
     tasks={[{
       id: 'paused-torrent', name: '暂停合集', kind: 'torrent', status: 'paused', progress: 25,
       files: [
-        { index: 1, path: 'D://暂停合集/episode.mkv', length: 100, completed_length: 25, selected: true },
-        { index: 2, path: 'D://暂停合集/readme.txt', length: 10, completed_length: 0, selected: true },
+        { index: 1, path: 'D://暂停合集/episode.mkv', resource_relative_path: 'episode.mkv', length: 100, completed_length: 25, selected: true },
+        { index: 2, path: 'D://暂停合集/readme.txt', resource_relative_path: 'readme.txt', length: 10, completed_length: 0, selected: true },
       ],
     }]}
     selectedTaskId={null}
@@ -707,8 +707,8 @@ it('does not render a changing BT file-count summary after metadata is available
       id: 'magnet-files-ready', name: 'Black Myth', kind: 'magnet', status: 'downloading', progress: 8,
       completed_length: 42 * 1024 * 1024, total_length: 142.1 * 1024 * 1024 * 1024,
       files: [
-        { index: 1, path: 'Black Myth/b1.exe', length: 100, completed_length: 42, selected: true },
-        { index: 2, path: 'Black Myth/Engine/game.exe', length: 100, completed_length: 0, selected: true },
+        { index: 1, path: 'Black Myth/b1.exe', resource_relative_path: 'b1.exe', length: 100, completed_length: 42, selected: true },
+        { index: 2, path: 'Black Myth/Engine/game.exe', resource_relative_path: 'Engine/game.exe', length: 100, completed_length: 0, selected: true },
       ],
     }]}
     selectedTaskId={null}
@@ -909,8 +909,8 @@ it('opens the directory when a completed task mixes video and other files', asyn
     id: 'completed-video', name: '纪录片合集', kind: 'torrent' as const, status: 'completed' as const, progress: 100,
     completed_at: 1_788_998_400,
     files: [
-      { index: 1, path: 'D:/Downloads/documentary.mp4', length: 1_073_741_824, completed_length: 1_073_741_824, selected: true },
-      { index: 2, path: 'D:/Downloads/notes.txt', length: 524_288, completed_length: 524_288, selected: true },
+      { index: 1, path: 'D:/Downloads/documentary.mp4', resource_relative_path: 'documentary.mp4', length: 1_073_741_824, completed_length: 1_073_741_824, selected: true },
+      { index: 2, path: 'D:/Downloads/notes.txt', resource_relative_path: 'notes.txt', length: 524_288, completed_length: 524_288, selected: true },
     ],
   };
   render(<DownloadQueue
@@ -940,8 +940,8 @@ it.each([
     id: `completed-${type}-collection`, name: `${type} collection`, kind: 'torrent' as const,
     status: 'completed' as const, progress: 100,
     files: [
-      ...names.map((name, index) => ({ index: index + 1, path: `D:/Downloads/${name}`, length: 100, completed_length: 100, selected: true })),
-      { index: 3, path: 'D:/Downloads/unselected.txt', length: 100, completed_length: 0, selected: false },
+      ...names.map((name, index) => ({ index: index + 1, path: `D:/Downloads/${name}`, resource_relative_path: name, length: 100, completed_length: 100, selected: true })),
+      { index: 3, path: 'D:/Downloads/unselected.txt', resource_relative_path: 'unselected.txt', length: 100, completed_length: 0, selected: false },
     ],
   };
   render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onCommand={onCommand} />);
@@ -957,8 +957,8 @@ it('opens the directory when completed selected files mix video and audio', asyn
     id: 'completed-mixed-media', name: 'mixed media', kind: 'torrent' as const,
     status: 'completed' as const, progress: 100,
     files: [
-      { index: 1, path: 'D:/Downloads/episode.mp4', length: 100, completed_length: 100, selected: true },
-      { index: 2, path: 'D:/Downloads/soundtrack.mp3', length: 100, completed_length: 100, selected: true },
+      { index: 1, path: 'D:/Downloads/episode.mp4', resource_relative_path: 'episode.mp4', length: 100, completed_length: 100, selected: true },
+      { index: 2, path: 'D:/Downloads/soundtrack.mp3', resource_relative_path: 'soundtrack.mp3', length: 100, completed_length: 100, selected: true },
     ],
   };
   render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onCommand={onCommand} />);
@@ -1014,7 +1014,7 @@ it('opens the download directory for a completed task without video files', asyn
     tasks={[{
       id: 'completed-archive', name: 'archive.zip', kind: 'file', status: 'completed', progress: 100,
       updated_at: 1_788_998_400,
-      files: [{ index: 1, path: 'D:/Downloads/archive.zip', length: 1_572_864, completed_length: 1_572_864, selected: true }],
+      files: [{ index: 1, path: 'D:/Downloads/archive.zip', resource_relative_path: 'archive.zip', length: 1_572_864, completed_length: 1_572_864, selected: true }],
     }]}
     selectedTaskId={null}
     onSelect={() => {}}
@@ -1033,19 +1033,19 @@ it('opens only completed images with the associated application and other files 
     tasks={[
       {
         id: 'completed-text', name: 'notes.txt', kind: 'file', status: 'completed', progress: 100,
-        files: [{ index: 1, path: 'D:/Downloads/notes.txt', length: 128, completed_length: 128, selected: true }],
+        files: [{ index: 1, path: 'D:/Downloads/notes.txt', resource_relative_path: 'notes.txt', length: 128, completed_length: 128, selected: true }],
       },
       {
         id: 'completed-image', name: 'cover.png', kind: 'file', status: 'completed', progress: 100,
-        files: [{ index: 1, path: 'D:/Downloads/cover.png', length: 256, completed_length: 256, selected: true }],
+        files: [{ index: 1, path: 'D:/Downloads/cover.png', resource_relative_path: 'cover.png', length: 256, completed_length: 256, selected: true }],
       },
       {
         id: 'completed-pdf', name: 'guide.pdf', kind: 'file', status: 'completed', progress: 100,
-        files: [{ index: 1, path: 'D:/Downloads/guide.pdf', length: 512, completed_length: 512, selected: true }],
+        files: [{ index: 1, path: 'D:/Downloads/guide.pdf', resource_relative_path: 'guide.pdf', length: 512, completed_length: 512, selected: true }],
       },
       {
         id: 'completed-office', name: 'report.docx', kind: 'file', status: 'completed', progress: 100,
-        files: [{ index: 1, path: 'D:/Downloads/report.docx', length: 1024, completed_length: 1024, selected: true }],
+        files: [{ index: 1, path: 'D:/Downloads/report.docx', resource_relative_path: 'report.docx', length: 1024, completed_length: 1024, selected: true }],
       },
     ]}
     selectedTaskId={null}
@@ -1068,19 +1068,19 @@ it('classifies completed local filenames without treating hash or question-mark 
     tasks={[
       {
         id: 'completed-hash-text', name: 'notes#1.txt', kind: 'file', status: 'completed', progress: 100,
-        files: [{ index: 1, path: 'D:/Downloads/notes#1.txt', length: 128, completed_length: 128, selected: true }],
+        files: [{ index: 1, path: 'D:/Downloads/notes#1.txt', resource_relative_path: 'notes#1.txt', length: 128, completed_length: 128, selected: true }],
       },
       {
         id: 'completed-disguised-executable', name: 'notes.txt#1.exe', kind: 'file', status: 'completed', progress: 100,
-        files: [{ index: 1, path: 'D:/Downloads/notes.txt#1.exe', length: 128, completed_length: 128, selected: true }],
+        files: [{ index: 1, path: 'D:/Downloads/notes.txt#1.exe', resource_relative_path: 'notes.txt#1.exe', length: 128, completed_length: 128, selected: true }],
       },
       {
         id: 'completed-question-text', name: 'notes?1.txt', kind: 'file', status: 'completed', progress: 100,
-        files: [{ index: 1, path: 'D:/Downloads/notes?1.txt', length: 128, completed_length: 128, selected: true }],
+        files: [{ index: 1, path: 'D:/Downloads/notes?1.txt', resource_relative_path: 'notes?1.txt', length: 128, completed_length: 128, selected: true }],
       },
       {
         id: 'completed-question-executable', name: 'notes.txt?1.exe', kind: 'file', status: 'completed', progress: 100,
-        files: [{ index: 1, path: 'D:/Downloads/notes.txt?1.exe', length: 128, completed_length: 128, selected: true }],
+        files: [{ index: 1, path: 'D:/Downloads/notes.txt?1.exe', resource_relative_path: 'notes.txt?1.exe', length: 128, completed_length: 128, selected: true }],
       },
     ]}
     selectedTaskId={null}

@@ -2528,10 +2528,12 @@ it('fills a magnet confirmation dialog when its task files arrive later', async 
 
   act(() => { state.onTask?.({
     id: 'magnet-1', name: 'collection', kind: 'magnet', status: 'awaiting_user', progress: 0,
-    files: [{ index: 1, path: 'episode.mkv', length: 1024, completed_length: 0, selected: true }]
+    files: [{ index: 1, path: '/Users/weiran/Downloads/collection/episode.mkv', resource_relative_path: 'episode.mkv', length: 1024, completed_length: 0, selected: true }]
   }); });
 
   expect(screen.getByText('episode.mkv')).toBeVisible();
+  expect(screen.getByRole('dialog', { name: '确认下载内容' })).not.toHaveTextContent('Downloads');
+  expect(document.querySelector('.parse-task-summary strong')).toHaveTextContent('collection');
   expect(screen.queryByText('正在获取文件信息…')).not.toBeInTheDocument();
 });
 
@@ -2540,7 +2542,7 @@ it('polls a pending magnet confirmation when a metadata event is missed', async 
     .mockResolvedValueOnce([])
     .mockResolvedValue([{
       id: 'magnet-poll', name: 'collection', kind: 'magnet', status: 'awaiting_user', progress: 0,
-      files: [{ index: 1, path: 'episode.mkv', length: 1024, completed_length: 0, selected: true }]
+      files: [{ index: 1, path: 'C:\\Users\\weiran\\Downloads\\collection\\episode.mkv', resource_relative_path: 'episode.mkv', length: 1024, completed_length: 0, selected: true }]
     }]);
   state.parse.mockResolvedValueOnce({
     confirmation: { taskId: 'magnet-poll', requiresConfirmation: true, resources: [], processing: [], isBitTorrent: true }
@@ -2550,6 +2552,8 @@ it('polls a pending magnet confirmation when a metadata event is missed', async 
   await act(async () => { state.listeners.get('launcher-parse')?.({ payload: 'magnet:?xt=urn:btih:poll' }); });
 
   await waitFor(() => expect(screen.getByText('episode.mkv')).toBeVisible(), { timeout: 1200 });
+  expect(screen.getByRole('dialog', { name: '确认下载内容' })).not.toHaveTextContent('Downloads');
+  expect(document.querySelector('.parse-task-summary strong')).toHaveTextContent('collection');
   expect(screen.queryByText('正在获取文件信息…')).not.toBeInTheDocument();
 });
 

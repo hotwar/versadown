@@ -59,6 +59,8 @@ export interface QueueTaskInput extends Omit<QueueTask, 'children'> {
 export interface DownloadFile {
   index: number;
   path: string;
+  /** Backend-resolved path relative to the resource root; never an output-directory path. */
+  resource_relative_path?: string;
   length: number;
   completed_length: number;
   selected: boolean;

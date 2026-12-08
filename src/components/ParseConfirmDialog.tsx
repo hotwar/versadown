@@ -36,17 +36,10 @@ function relativePathParts(value: string, downloadDirectory?: string): string[] 
   return /^[a-z]:$/i.test(relative[0] ?? '') ? relative.slice(1) : relative;
 }
 
-function torrentRoot(resources: readonly ConfirmResource[], downloadDirectory?: string): string | undefined {
-  const candidates = resources.map((resource) => relativePathParts(resource.name, downloadDirectory));
-  if (!candidates.length || candidates.some((parts) => parts.length < 2)) return undefined;
-  const root = candidates[0][0];
-  return candidates.every((parts) => parts[0] === root) ? root : undefined;
-}
-
-function displayResourceName(resource: ConfirmResource, root: string | undefined, downloadDirectory?: string): string {
+function displayResourceName(resource: ConfirmResource, downloadDirectory?: string): string {
   const parts = relativePathParts(resource.name, downloadDirectory);
   if (!parts.length) return resource.name;
-  return root && parts[0] === root ? parts.slice(1).join('/') || root : parts.join('/');
+  return parts.join('/');
 }
 
 function resourceCategory(resource: ConfirmResource): Exclude<ResourceFilter, 'all'> {
@@ -86,13 +79,12 @@ export function ParseConfirmDialog({ result, placement = 'modal', downloadDirect
   const selectedCount = resources.length ? selected.length : result.isBitTorrent ? 0 : 1;
   const visibleResources = filter === 'all' ? resources : resources.filter((resource) => resourceCategory(resource) === filter);
   const allSelected = resources.length > 0 && selected.length === resources.length;
-  const root = result.isBitTorrent ? torrentRoot(resources, downloadDirectory) : undefined;
   const providerKey = cloudShareProvider(result.taskId);
   useEffect(() => {
     setShowProcessing(false);
     setShowPassword(false);
   }, [result.taskId]);
-  const taskTitle = root || (result.title && !result.title.startsWith('magnet:') ? result.title : (result.isBitTorrent ? t('download.kind.torrentTask') : t('download.content')));
+  const taskTitle = result.title && !result.title.startsWith('magnet:') ? result.title : (result.isBitTorrent ? t('download.kind.torrentTask') : t('download.content'));
   const changeSelection = (resourceId: string) => {
     onSelectionChange(resources.map((item) => item.id === resourceId ? { ...item, selected: !item.selected } : item).filter((item) => item.selected).map((item) => item.id));
   };
@@ -125,7 +117,7 @@ export function ParseConfirmDialog({ result, placement = 'modal', downloadDirect
           {(['all', 'video', 'other'] as ResourceFilter[]).map((option) => <button key={option} type="button" className={filter === option ? 'active' : ''} onClick={() => setFilter(option)}>{t(`batch.filter.${option}` as Parameters<typeof t>[0])}</button>)}
         </div>
       </div>}
-      <div className="resource-list">{resources.length ? visibleResources.map((resource) => <ResourceFileRow key={resource.id} resource={resource} disabled={submitting} displayName={displayResourceName(resource, root, downloadDirectory)} onToggle={() => changeSelection(resource.id)} />) : <p className="resource-loading">{t('download.retrievingFileInfo')}</p>}</div>
+      <div className="resource-list">{resources.length ? visibleResources.map((resource) => <ResourceFileRow key={resource.id} resource={resource} disabled={submitting} displayName={result.isBitTorrent ? resource.name : displayResourceName(resource, downloadDirectory)} onToggle={() => changeSelection(resource.id)} />) : <p className="resource-loading">{t('download.retrievingFileInfo')}</p>}</div>
       {result.isBitTorrent && !resources.length && <MagnetMetadataHint key={result.taskId} />}
     </div>}
     {hasProcessing && <button className="disclosure" onClick={() => setShowProcessing(!showProcessing)}>{showProcessing ? t('common.collapse') : t('common.view')} {t('download.postProcessingAndPassword')} {showProcessing ? '⌃' : '⌄'}</button>}

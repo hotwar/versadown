@@ -378,10 +378,10 @@ it('filters batch resources by category and toggles the visible category selecti
     onParse={async () => ({ confirmation: {
       taskId: 'categorized', title: '分类目录', requiresConfirmation: true, isBitTorrent: true, processing: [],
       resources: [
-        { id: 'video', name: '分类目录/movie.mkv', size: '1 GB', selected: true },
-        { id: 'image', name: '分类目录/poster.jpg', size: '2 MB', selected: true },
-        { id: 'archive', name: '分类目录/source.zip', size: '2 GB', selected: true },
-        { id: 'other', name: '分类目录/readme.txt', size: '3 KB', selected: true },
+        { id: 'video', name: 'movie.mkv', size: '1 GB', selected: true },
+        { id: 'image', name: 'poster.jpg', size: '2 MB', selected: true },
+        { id: 'archive', name: 'source.zip', size: '2 GB', selected: true },
+        { id: 'other', name: 'readme.txt', size: '3 KB', selected: true },
       ],
     } })}
     onDiscardPrepared={vi.fn()}
@@ -451,9 +451,9 @@ it('sorts expanded batch resources by name and size', async () => {
     onParse={async () => ({ confirmation: {
       taskId: 'sorted', title: '排序目录', requiresConfirmation: true, isBitTorrent: true, processing: [],
       resources: [
-        { id: 'zeta', name: '排序目录/zeta.txt', size: '20 MB', selected: true },
-        { id: 'alpha', name: '排序目录/alpha.mp4', size: '3 GB', selected: true },
-        { id: 'middle', name: '排序目录/middle.zip', size: '1 KB', selected: true },
+        { id: 'zeta', name: 'zeta.txt', size: '20 MB', selected: true },
+        { id: 'alpha', name: 'alpha.mp4', size: '3 GB', selected: true },
+        { id: 'middle', name: 'middle.zip', size: '1 KB', selected: true },
       ],
     } })}
     onDiscardPrepared={vi.fn()}
@@ -714,8 +714,8 @@ it('shows files from an existing multi-file magnet instead of a fallback single 
       task: {
         id: 'existing-magnet', name: '合集', kind: 'magnet', status: 'downloading', progress: 35,
         files: [
-          { index: 1, path: '合集/episode-01.mp4', length: 100, completed_length: 35, selected: true },
-          { index: 2, path: '合集/episode-02.mp4', length: 200, completed_length: 0, selected: true },
+          { index: 1, path: '/weiran/download/合集/episode-01.mp4', resource_relative_path: 'episode-01.mp4', length: 100, completed_length: 35, selected: true },
+          { index: 2, path: '/weiran/download/合集/episode-02.mp4', resource_relative_path: 'episode-02.mp4', length: 200, completed_length: 0, selected: true },
         ],
       },
       state: 'existing_active',
@@ -758,8 +758,8 @@ it('shows the resolved name and files when a magnet keeps its original aria2 GID
     id: 'pending-magnet', name: '待获取的合集', kind: 'magnet', status: 'awaiting_user', progress: 0,
     aria_gid: 'metadata-gid', metadata_gid: 'metadata-gid',
     files: [
-      { index: 1, path: '待获取的合集/episode-01.mp4', length: 100, completed_length: 0, selected: true },
-      { index: 2, path: '待获取的合集/episode-02.mp4', length: 200, completed_length: 0, selected: true },
+      { index: 1, path: '/weiran/download/待获取的合集/episode-01.mp4', resource_relative_path: 'episode-01.mp4', length: 100, completed_length: 0, selected: true },
+      { index: 2, path: '/weiran/download/待获取的合集/episode-02.mp4', resource_relative_path: 'episode-02.mp4', length: 200, completed_length: 0, selected: true },
     ],
   }]);
   render(<NewDownloadDialog
@@ -802,7 +802,7 @@ it('offers a matching torrent file after a long wait and continues to resolve th
     expect(screen.getByRole('button', { name: '立即开始' })).toBeDisabled();
     vi.mocked(listPersistedTasks).mockResolvedValue([{
       id: 'pending', name: 'resolved.bin', kind: 'magnet', status: 'awaiting_user', progress: 0,
-      files: [{ index: 1, path: 'resolved.bin', length: 100, completed_length: 0, selected: true }],
+      files: [{ index: 1, path: '/Downloads/resolved.bin', resource_relative_path: 'resolved.bin', length: 100, completed_length: 0, selected: true }],
     }]);
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
     expect(screen.queryByText(/对应的 .torrent 文件/)).not.toBeInTheDocument();
@@ -818,7 +818,7 @@ it('submits an indexed magnet preview so confirmation can unpause native metadat
   const onSubmitBatch = vi.fn().mockResolvedValue(undefined);
   const preview = Array.from({ length: 100 }, (_, index) => ({
     id: String(index + 1),
-    name: `Black Myth Wukong/preview-${index + 1}.bin`,
+    name: `preview-${index + 1}.bin`,
     size: '1 B',
     selected: true,
   }));
@@ -1124,8 +1124,8 @@ it('presents an indexed external magnet list as downloadable while aria2 metadat
     onParse={async () => ({ confirmation: {
       taskId: 'external-list', title: '完整文件列表', requiresConfirmation: true, processing: [], isBitTorrent: true, fileListPending: false,
       resources: [
-        { id: '1', name: '完整文件列表/one.bin', size: '10 MB', selected: true },
-        { id: '2', name: '完整文件列表/two.bin', size: '20 MB', selected: true },
+        { id: '1', name: 'one.bin', size: '10 MB', selected: true },
+        { id: '2', name: 'two.bin', size: '20 MB', selected: true },
       ],
     } })}
     onDiscardPrepared={vi.fn()}
@@ -1148,9 +1148,9 @@ it('shows only the task root direct children by default and keeps deeper directo
     onParse={async () => ({ confirmation: {
       taskId: 'nested', title: '合集', requiresConfirmation: true, isBitTorrent: true, processing: [],
       resources: [
-        { id: 'episode-1', name: '合集/Season 1/Episode 1/movie.mkv', size: '10 MB', selected: true },
-        { id: 'episode-2', name: '合集/Season 1/Episode 2/movie.mkv', size: '20 MB', selected: true },
-        { id: 'poster', name: '合集/poster.jpg', size: '1 MB', selected: true },
+        { id: 'episode-1', name: 'Season 1/Episode 1/movie.mkv', size: '10 MB', selected: true },
+        { id: 'episode-2', name: 'Season 1/Episode 2/movie.mkv', size: '20 MB', selected: true },
+        { id: 'poster', name: 'poster.jpg', size: '1 MB', selected: true },
       ],
     } })}
     onDiscardPrepared={vi.fn()}
@@ -1168,6 +1168,56 @@ it('shows only the task root direct children by default and keeps deeper directo
   expect(screen.getByText('Episode 1')).toBeVisible();
   expect(screen.getByText('Episode 2')).toBeVisible();
   expect(screen.queryByText('movie.mkv')).not.toBeInTheDocument();
+});
+
+it.each(['合集', 'Season 1'])('preserves the canonical BT subdirectory %s instead of stripping a matching or common prefix', async directory => {
+  const user = userEvent.setup();
+  const onSubmitBatch = vi.fn();
+  const input = 'magnet:?xt=urn:btih:resource-root';
+  render(<NewDownloadDialog open placement="modal" initialInput={input}
+    onScan={async () => [{ input, valid: true, kind: 'magnet' }]}
+    onParse={async () => ({ confirmation: {
+      taskId: 'resource-root', title: '合集', requiresConfirmation: true, isBitTorrent: true, processing: [],
+      resources: [
+        { id: '7', index: 7, name: `${directory}/episode.mp4`, size: '10 MB', selected: true },
+        { id: '12', index: 12, name: `${directory}/readme.txt`, size: '1 KB', selected: false },
+      ],
+    } })}
+    onSubmitBatch={onSubmitBatch} onClose={vi.fn()} />);
+
+  const expand = await screen.findByRole('button', { name: `展开目录 ${directory}` });
+  expect(screen.queryByRole('checkbox', { name: '选择 episode.mp4' })).not.toBeInTheDocument();
+  await user.click(expand);
+  expect(screen.getByRole('checkbox', { name: '选择 episode.mp4' })).toBeChecked();
+  expect(screen.getByRole('checkbox', { name: '选择 readme.txt' })).not.toBeChecked();
+  await user.click(screen.getByRole('button', { name: '立即开始' }));
+  expect(onSubmitBatch.mock.calls[0][0][0].result.confirmation.resources).toEqual([
+    expect.objectContaining({ id: '7', index: 7, name: `${directory}/episode.mp4`, selected: true }),
+    expect.objectContaining({ id: '12', index: 12, name: `${directory}/readme.txt`, selected: false }),
+  ]);
+});
+
+it.each([
+  '/weiran/download/合集/合集/episode.mp4',
+  'D:\\Downloads\\合集\\合集\\episode.mp4',
+  '\\\\server\\share\\合集\\合集\\episode.mp4',
+])('expands a single nested file from an existing BT task using its resource path: %s', async path => {
+  const input = 'magnet:?xt=urn:btih:existing-nested';
+  render(<NewDownloadDialog open placement="modal" initialInput={input}
+    onScan={async () => [{ input, valid: true, kind: 'magnet' }]}
+    onParse={async () => ({ duplicate: {
+      task: {
+        id: 'existing-nested', name: '合集', kind: 'magnet', status: 'downloading', progress: 35,
+        files: [{ index: 9, path, resource_relative_path: '合集/episode.mp4', length: 100, completed_length: 35, selected: true }],
+      }, state: 'existing_active',
+    } })}
+    onSubmitBatch={vi.fn()} onClose={vi.fn()} />);
+
+  await userEvent.click(await screen.findByRole('button', { name: '展开目录 合集' }));
+  expect(screen.getByRole('checkbox', { name: '选择 episode.mp4' })).toBeDisabled();
+  expect(screen.getByTitle('合集/episode.mp4')).toBeVisible();
+  expect(screen.queryByTitle(path)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /展开目录 (?:weiran|download|Downloads|server|share)/ })).not.toBeInTheDocument();
 });
 
 it('allows ready tasks to submit while pending tasks remain disabled', async () => {

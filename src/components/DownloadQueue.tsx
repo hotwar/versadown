@@ -3,7 +3,8 @@ import { Icon } from '../ui';
 import { videoMessage } from '../lib/webVideo';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { DownloadFile, QueueTask, TaskCommand } from '../lib/types';
+import { QueueTask, TaskCommand } from '../lib/types';
+import { taskFileTreeRows } from '../lib/taskFileTree';
 import { formatBytes, formatEta, formatSpeed, transferProgress } from '../lib/downloadEvents';
 import { downloadErrorMessage, isPrivateTask } from '../lib/queueTask';
 import { reorderTaskIds } from '../lib/taskOrder';
@@ -75,84 +76,6 @@ export function taskStateLabel(task: QueueTask): string {
   return t('download.status.active');
 }
 function knownBytes(value?: number, fallback = '—') { return value !== undefined && Number.isFinite(value) ? formatBytes(value) : fallback; }
-
-function childPathParts(value: string): string[] {
-  const parts = value.trim().replace(/\\/g, '/').replace(/\/{2,}/g, '/').split('/').filter(Boolean);
-  return /^[a-z]:$/i.test(parts[0] ?? '') ? parts.slice(1) : parts;
-}
-
-function btFilePathPrefixLength(files: readonly DownloadFile[], taskName: string): number {
-  const paths = files.map((file) => childPathParts(file.path));
-  if (!paths.length) return 0;
-  const titlePositions = paths.map((parts) => parts.findIndex((part) => part === taskName));
-  if (titlePositions[0] >= 0 && titlePositions.every((position) => position === titlePositions[0])) return titlePositions[0] + 1;
-  if (paths.some((parts) => parts.length < 2)) return 0;
-  const root = paths[0][0];
-  return paths.every((parts) => parts[0] === root) ? 1 : 0;
-}
-
-interface BtTreeEntry {
-  file: DownloadFile;
-  parts: string[];
-}
-
-function btFileTask(task: QueueTask, file: DownloadFile, name: string): QueueTask {
-  return {
-    id: `${task.id}-file-${file.index}`,
-    name,
-    kind: 'file',
-    status: task.status,
-    progress: file.length > 0 ? Math.min(100, Math.floor(file.completed_length * 100 / file.length)) : 0,
-    total_length: file.length,
-    completed_length: file.completed_length,
-    file_index: file.index,
-    selected: file.selected,
-  };
-}
-
-function buildBtFileTree(task: QueueTask): readonly QueueTask[] {
-  const files = task.files ?? [];
-  const prefixLength = btFilePathPrefixLength(files, displayTaskName(task));
-  const entries: BtTreeEntry[] = files.map((file) => {
-    const original = childPathParts(file.path);
-    const parts = original.slice(prefixLength);
-    return { file, parts: parts.length ? parts : [original.at(-1) ?? file.path] };
-  });
-  const build = (current: readonly BtTreeEntry[], parentPath: string[]): QueueTask[] => {
-    const directories = new Map<string, BtTreeEntry[]>();
-    const files: QueueTask[] = [];
-    current.forEach((entry) => {
-      if (entry.parts.length <= 1) {
-        files.push(btFileTask(task, entry.file, entry.parts[0]));
-        return;
-      }
-      const [directory, ...rest] = entry.parts;
-      const children = directories.get(directory) ?? [];
-      children.push({ file: entry.file, parts: rest });
-      directories.set(directory, children);
-    });
-    return [
-      ...Array.from(directories, ([name, children]) => {
-        const descendantFiles = children.map((child) => child.file);
-        const totalLength = descendantFiles.reduce((total, file) => total + file.length, 0);
-        const completedLength = descendantFiles.reduce((total, file) => total + file.completed_length, 0);
-        const path = [...parentPath, name];
-        return {
-          id: `${task.id}-directory-${path.join('/')}`,
-          name,
-          kind: 'folder' as const,
-          status: task.status,
-          progress: totalLength > 0 ? Math.min(100, Math.floor(completedLength * 100 / totalLength)) : 0,
-          total_length: totalLength,
-          completed_length: completedLength,
-          children: build(children, path),
-        };
-      }),
-      ...files,
-    ];
-  };
-  return build(entries, []);
-}
 
 const videoExtensions = new Set(['3gp', 'asf', 'avi', 'flv', 'm2ts', 'm4v', 'mkv', 'mov', 'mp4', 'mpeg', 'mpg', 'mts', 'ts', 'webm', 'wmv']);
 const audioExtensions = new Set(['aac', 'aiff', 'alac', 'ape', 'flac', 'm4a', 'mka', 'mp3', 'oga', 'ogg', 'opus', 'wav', 'wma']);
@@ -828,7 +751,7 @@ export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, s
         const completedFallback = isCompleted && task.kind !== 'folder' ? xunleiFallbackMessage(task.statusMessage) : undefined;
         const hasPersistentChildren = Boolean(task.children?.length);
         const isBtFileTree = !hasPersistentChildren && (task.kind === 'magnet' || task.kind === 'torrent') && Boolean(task.files?.length);
-        const taskChildren = hasPersistentChildren ? task.children : isBtFileTree ? buildBtFileTree(task) : undefined;
+        const taskChildren = hasPersistentChildren || isBtFileTree ? taskFileTreeRows(task) : undefined;
         const hasChildren = Boolean(taskChildren?.length)
           && (task.kind === 'folder' || taskChildren!.length > 1 || taskChildren!.some((child) => child.kind === 'folder'))
           && (!isCompleted || (task.kind === 'folder' && hasPersistentChildren) || isBtFileTree);

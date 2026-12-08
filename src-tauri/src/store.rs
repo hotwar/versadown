@@ -23,6 +23,9 @@ mod agent_permissions;
 mod agent_interactions;
 #[path = "store/mega_integrity.rs"]
 mod mega_integrity;
+#[path = "store/task_paths.rs"]
+mod task_paths;
+pub(crate) use task_paths::TaskPathContext;
 pub(crate) use mega_integrity::{is_mega_integrity_failure, is_mega_integrity_pending};
 
 use crate::network_proxy::TaskNetwork;
@@ -445,6 +448,7 @@ impl TaskStore {
             options_json TEXT NOT NULL,
             dispatched INTEGER NOT NULL DEFAULT 0
         );")?;
+        task_paths::create_tables(&connection)?;
         agent_resources::create_tables(&connection)?;
         agent_cloud::create_tables(&connection)?;
         agent_permissions::create_tables(&connection)?;

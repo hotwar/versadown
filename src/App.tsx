@@ -40,6 +40,7 @@ import { connectWindowInteraction, createWindowInteraction, supportsNativeWindow
 import { applyStoredTaskOrder, mergeVisibleTaskOrder } from './lib/taskOrder';
 import { applyMainWindowDpiSizing, installMainWindowFrame } from './lib/mainWindow';
 import { taskTransferBytes } from './lib/taskMetrics';
+import { taskFileResourcePath } from './lib/taskFileTree';
 import { settleTaskOperations } from './lib/taskBatch';
 import { t, useTranslation } from './i18n';
 import { BrandMark, Dialog, GlassActionButton, Icon, StatusRegion, TooltipProvider, useFeedback } from './ui';
@@ -779,8 +780,9 @@ export function App() {
           if (!current || current.taskId !== task.id || !task.files?.length) return current;
           return {
             ...current,
+            ...(current.isBitTorrent ? { title: task.name } : {}),
             resources: task.files.map((file) => ({
-              id: String(file.index), index: file.index, name: file.path,
+              id: String(file.index), index: file.index, name: taskFileResourcePath(file),
               size: `${file.completed_length} B / ${file.length} B`,
               selected: current.resources.find((resource) => resource.index === file.index || resource.id === String(file.index))?.selected ?? file.selected
             }))
@@ -832,8 +834,9 @@ export function App() {
           if (!current || current.taskId !== task.id) return current;
           return {
             ...current,
+            ...(current.isBitTorrent ? { title: task.name } : {}),
             resources: files.map((file) => ({
-              id: String(file.index), index: file.index, name: file.path,
+              id: String(file.index), index: file.index, name: taskFileResourcePath(file),
               size: `${file.completed_length} B / ${file.length} B`,
               selected: current.resources.find((resource) => resource.index === file.index || resource.id === String(file.index))?.selected ?? file.selected
             }))

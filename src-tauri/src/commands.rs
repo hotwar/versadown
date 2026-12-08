@@ -12,14 +12,14 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
 use crate::downloader::load_torrent_base64;
-use crate::models::{CloudDirectoryGroup, CloudDirectoryGroupItem, QueueTaskPayload};
+use crate::models::{CloudDirectoryGroup, CloudDirectoryGroupItem, QueueFilePayload, QueueTaskPayload};
 use crate::network_proxy::TaskNetwork;
 use crate::{
     cloud::{share::CloudShareConfirmation, CloudProvider, CredentialStore, SystemCredentialStore},
     confirm_download, duplicate_state, prepare_download, resolve_magnet_metadata,
     retry_duplicate_state, AiSettings, AiSettingsInput, AppSettings, DownloadAction,
     DownloadServiceError, DownloadTask, DuplicateDownloadState, LauncherVisibility, ParseOutcome,
-    ParseResource, TaskStatus, TaskStore, TransferFile, UriSubmissionOptions,
+    ParseResource, TaskStatus, TaskStore, UriSubmissionOptions,
 };
 
 #[derive(Serialize)]
@@ -63,7 +63,7 @@ pub struct AppState {
 pub struct DownloadTaskPayload {
     #[serde(flatten)]
     pub task: DownloadTask,
-    pub files: Vec<TransferFile>,
+    pub files: Vec<QueueFilePayload>,
     pub cleanup_pending: bool,
     /// A queue-safe action hint for callers that receive a task-action result
     /// before the next list projection arrives.
@@ -270,7 +270,7 @@ pub(crate) fn task_payload_with_cleanup(
         } else {
             false
         };
-    let files = store.files(task.id).map_err(|error| error.to_string())?;
+    let files = crate::task_paths::queue_file_payloads(store, task.id).map_err(|error| error.to_string())?;
     let reauthorization_required = crate::cloud::commands::requires_cloud_reauthorization_failure(
         task.failure_code.as_deref(),
     );
@@ -319,30 +319,7 @@ fn validated_download_directory(value: &str) -> Result<PathBuf, String> {
 }
 
 fn magnet_preview_task_directory_name(task_name: &str) -> String {
-    #[cfg(windows)]
-    {
-        task_name
-            .chars()
-            .map(|character| {
-                if character.is_control()
-                    || matches!(
-                        character,
-                        '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
-                    )
-                {
-                    '_'
-                } else {
-                    character
-                }
-            })
-            .collect::<String>()
-            .trim_end_matches(|character| character == ' ' || character == '.')
-            .to_owned()
-    }
-    #[cfg(not(windows))]
-    {
-        task_name.to_owned()
-    }
+    crate::task_paths::torrent_directory_name(task_name, cfg!(windows))
 }
 
 pub(crate) fn magnet_preview_file_path(
@@ -402,84 +379,6 @@ pub(crate) fn magnet_preview_file_path(
         return Err(unsafe_path());
     }
     Ok(path)
-}
-
-fn magnet_preview_relative_path(
-    task_name: &str,
-    stored_path: &Path,
-    multi_file: bool,
-) -> Result<PathBuf, String> {
-    let unsafe_path = || "磁链文件路径不安全，无法创建任务".to_string();
-    if !stored_path.is_absolute() {
-        return stored_path
-            .components()
-            .all(|component| matches!(component, Component::Normal(_)))
-            .then(|| stored_path.to_path_buf())
-            .ok_or_else(unsafe_path);
-    }
-    if !multi_file {
-        return stored_path
-            .file_name()
-            .map(PathBuf::from)
-            .ok_or_else(unsafe_path);
-    }
-
-    let components = stored_path.components().collect::<Vec<_>>();
-    let original_root = task_name.trim();
-    let normalized_root = magnet_preview_task_directory_name(original_root);
-    let Some(root_index) = components.iter().rposition(|component| {
-        matches!(component, Component::Normal(name) if {
-            let name = name.to_string_lossy();
-            name == original_root || name == normalized_root
-        })
-    }) else {
-        return Err(unsafe_path());
-    };
-    let mut relative = PathBuf::new();
-    for component in &components[root_index + 1..] {
-        let Component::Normal(name) = component else {
-            return Err(unsafe_path());
-        };
-        relative.push(name);
-    }
-    (!relative.as_os_str().is_empty())
-        .then_some(relative)
-        .ok_or_else(unsafe_path)
-}
-
-fn rebase_magnet_preview_files(
-    store: &TaskStore,
-    task: &DownloadTask,
-    download_directory: &Path,
-) -> Result<(), String> {
-    if !matches!(task.kind.as_str(), "magnet" | "torrent") {
-        return Ok(());
-    }
-    let files = store.files(task.id).map_err(|error| error.to_string())?;
-    let multi_file = files.len() > 1;
-    let rebased = files
-        .into_iter()
-        .map(|file| {
-            let relative =
-                magnet_preview_relative_path(&task.name, Path::new(&file.path), multi_file)?;
-            let path = magnet_preview_file_path(
-                download_directory,
-                &task.name,
-                &relative.to_string_lossy(),
-                multi_file,
-            )?;
-            Ok((
-                file.index,
-                path.to_string_lossy().into_owned(),
-                file.length,
-                file.completed_length,
-                file.selected,
-            ))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    store
-        .upsert_files(task.id, &rebased)
-        .map_err(|error| error.to_string())
 }
 
 pub(crate) fn download_submission_options_for_directory(
@@ -1179,14 +1078,13 @@ where
 }
 
 fn parse_resources(store: &TaskStore, task_id: Uuid) -> Result<Vec<ParseResource>, String> {
-    Ok(store
-        .files(task_id)
+    Ok(crate::task_paths::queue_file_payloads(store, task_id)
         .map_err(|error| error.to_string())?
         .into_iter()
         .map(|file| ParseResource {
             id: file.index.to_string(),
             index: file.index,
-            name: file.path,
+            name: file.resource_relative_path.clone(),
             size: format!("{} B", file.length),
             selected: file.selected,
         })
@@ -1237,11 +1135,6 @@ pub async fn confirm_download_command(
             .into_iter()
             .map(|value| value.parse::<u32>().map_err(|_| "文件索引无效".to_string()))
             .collect::<Result<Vec<_>, _>>()?;
-        let download_directory = options
-            .directory
-            .clone()
-            .ok_or_else(|| "磁链任务缺少下载目录".to_string())?;
-        rebase_magnet_preview_files(&state.store, &current, &download_directory)?;
         let task = service
             .select_files_with_options(id, indices, options)
             .await
@@ -1514,7 +1407,7 @@ pub(crate) fn queue_task_payload_from_task(
     store: &TaskStore,
     mut task: DownloadTask,
 ) -> Result<QueueTaskPayload, String> {
-    let files = store.files(task.id).map_err(|error| error.to_string())?;
+    let files = crate::task_paths::queue_file_payloads(store, task.id).map_err(|error| error.to_string())?;
     let reauthorization_required = crate::cloud::commands::requires_cloud_reauthorization_failure(
         task.failure_code.as_deref(),
     );
@@ -1700,7 +1593,7 @@ fn linked_cloud_directory_item_payload(
     Ok(payload)
 }
 
-fn selected_transfer_files_total_length(files: &[TransferFile]) -> Option<u64> {
+fn selected_transfer_files_total_length(files: &[QueueFilePayload]) -> Option<u64> {
     files
         .iter()
         .filter(|file| file.selected)
@@ -4313,6 +4206,31 @@ mod tests {
         models::{NewCloudDirectoryGroup, NewCloudDirectoryGroupItem},
         DuplicateDownloadState, NewTask,
     };
+
+    #[test]
+    fn task_paths_list_event_and_action_share_the_same_file_contract() {
+        let store = TaskStore::open_in_memory().unwrap();
+        let task = store.create(NewTask {
+            source: "magnet:?xt=urn:btih:0123456789012345678901234567890123456789".into(),
+            name: "Custom display name".into(), kind: "magnet".into(), is_private: false,
+        }).unwrap();
+        let actual = "/Users/weiran/Downloads/root/sub/a.bin";
+        store.upsert_files(task.id, &[(7, actual.into(), 100, 25, true)]).unwrap();
+        store.record_task_path_context(task.id, Some("/Users/weiran/Downloads"), Some("root")).unwrap();
+        let list = serde_json::to_value(list_queue_tasks_for_scope(&store, None).unwrap()).unwrap();
+        let action = serde_json::to_value(task_payload(&store, task.clone()).unwrap()).unwrap();
+        let event = serde_json::to_value(task_update_payload(&store, None, task).unwrap()).unwrap();
+        let expected = serde_json::json!([{
+            "index": 7, "path": actual, "length": 100, "completed_length": 25,
+            "selected": true, "resource_relative_path": "sub/a.bin"
+        }]);
+        assert_eq!(list[0]["files"], expected);
+        assert_eq!(action["files"], expected);
+        assert_eq!(event["files"], expected);
+        let preview = parse_resources(&store, list[0]["id"].as_str().unwrap().parse().unwrap()).unwrap();
+        assert_eq!(preview[0].name, "sub/a.bin");
+        assert_eq!(preview[0].index, 7);
+    }
 
     #[tokio::test]
     async fn magnet_preview_returns_while_the_index_is_still_resolving() {
@@ -7434,6 +7352,7 @@ mod tests {
                 is_private: false,
             })
             .unwrap();
+        let task = store.transition(task.id, TaskStatus::AwaitingUser).unwrap();
         store
             .upsert_files(
                 task.id,
@@ -7444,7 +7363,8 @@ mod tests {
             )
             .unwrap();
 
-        rebase_magnet_preview_files(&store, &task, Path::new(r"E:\Chosen")).unwrap();
+        store.record_task_path_context(task.id, Some(r"D:\Old"), Some("Collection")).unwrap();
+        crate::task_paths::record_accepted_output_directory(&store, &task, r"E:\Chosen").unwrap();
 
         let paths = store
             .files(task.id)
@@ -7468,8 +7388,8 @@ mod tests {
         let stored = Path::new(r"D:\Old\Collection_\Disc 1\a.bin");
 
         assert_eq!(
-            magnet_preview_relative_path(task_name, stored, true).unwrap(),
-            PathBuf::from(r"Disc 1\a.bin")
+            crate::task_paths::relative_to_output(&stored.to_string_lossy(), r"D:\Old").unwrap(),
+            "Collection_/Disc 1/a.bin"
         );
         assert_eq!(
             magnet_preview_file_path(Path::new(r"E:\Chosen"), task_name, r"Disc 1\a.bin", true,)
@@ -7480,7 +7400,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn unsafe_magnet_preview_paths_fail_before_persisting_any_rebased_files() {
+    fn unsafe_magnet_preview_paths_are_not_relocated() {
         let store = TaskStore::open_in_memory().unwrap();
         let task = store
             .create(NewTask {
@@ -7491,6 +7411,7 @@ mod tests {
             })
             .unwrap();
         let original = r"D:\Old\Collection\..\outside.bin";
+        let task = store.transition(task.id, TaskStatus::AwaitingUser).unwrap();
         store
             .upsert_files(
                 task.id,
@@ -7501,7 +7422,8 @@ mod tests {
             )
             .unwrap();
 
-        assert!(rebase_magnet_preview_files(&store, &task, Path::new(r"E:\Chosen")).is_err());
+        store.record_task_path_context(task.id, Some(r"D:\Old"), Some("Collection")).unwrap();
+        crate::task_paths::record_accepted_output_directory(&store, &task, r"E:\Chosen").unwrap();
         assert_eq!(store.files(task.id).unwrap()[0].path, original);
     }
 

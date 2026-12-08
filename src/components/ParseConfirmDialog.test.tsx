@@ -122,14 +122,14 @@ it('removes expanded processing content when the next result has none', async ()
   expect(screen.getByRole('dialog').querySelector('.processing-summary')).toBeNull();
 });
 
-it('uses the torrent root as the title, hides the local path, formats byte sizes, and lets the user choose this task destination', async () => {
+it('uses the resolved torrent title and relative paths, formats byte sizes, and lets the user choose this task destination', async () => {
   const user = userEvent.setup();
   const onConfirm = vi.fn();
   const browseDirectory = vi.fn().mockResolvedValue('E:\\Media');
   render(<ParseConfirmDialog
-    result={{ ...result, title: 'magnet:?xt=urn:btih:fixture', resources: [
-      { id: 'a', name: 'D://合集/episode.mp4', size: '0 B / 168996012 B', selected: true },
-      { id: 'b', name: 'D://合集/readme.txt', size: '136 B', selected: true }
+    result={{ ...result, title: '合集', resources: [
+      { id: 'a', name: 'episode.mp4', size: '0 B / 168996012 B', selected: true },
+      { id: 'b', name: 'readme.txt', size: '136 B', selected: true }
     ], isBitTorrent: true }}
     downloadDirectory={'D:\\'}
     browseDirectory={browseDirectory}
@@ -150,6 +150,22 @@ it('uses the torrent root as the title, hides the local path, formats byte sizes
   expect(onConfirm).toHaveBeenCalledWith(['a', 'b'], 'E:\\Media');
 });
 
+
+it.each(['合集', 'Season 1', 'weiran/download'])('preserves canonical BT resource paths under %s without deriving a title or removing a destination prefix', async directory => {
+  const onSelectionChange = vi.fn();
+  render(<ParseConfirmDialog
+    result={{ ...result, title: '合集', isBitTorrent: true, resources: [
+      { id: '7', name: `${directory}/episode.mp4`, size: '10 MB', selected: true },
+      { id: '12', name: `${directory}/readme.txt`, size: '1 KB', selected: false },
+    ] }}
+    downloadDirectory="/weiran/download" onConfirm={vi.fn()} onSelectionChange={onSelectionChange} onClose={vi.fn()}
+  />);
+
+  expect(screen.getByText('合集')).toBeVisible();
+  expect(screen.getByRole('checkbox', { name: `选择 ${directory}/episode.mp4` })).toBeChecked();
+  await userEvent.click(screen.getByRole('checkbox', { name: `选择 ${directory}/readme.txt` }));
+  expect(onSelectionChange).toHaveBeenCalledWith(['7', '12']);
+});
 
 it('keeps the real prepared selection and displays submission failure in its fixed feedback slot', async () => {
   const onConfirm = vi.fn().mockRejectedValueOnce(new Error('Destination unavailable')).mockResolvedValueOnce(undefined);

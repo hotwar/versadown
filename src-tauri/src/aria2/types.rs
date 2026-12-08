@@ -119,6 +119,9 @@ pub struct Aria2Status {
     pub download_speed: String,
     pub upload_speed: String,
     pub connections: String,
+    /// Authoritative per-job destination returned by tellStatus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
     #[serde(default)]
     pub files: Vec<Aria2File>,
     #[serde(default)]
@@ -353,6 +356,7 @@ mod tests {
             connections: "0".into(),
             files: vec![],
             bittorrent: None,
+            dir: None,
             followed_by: vec![],
             error_code: code.map(str::to_owned),
             error_message: message.map(str::to_owned),
