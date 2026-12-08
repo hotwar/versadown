@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { BatchTaskCommand, displayTaskName, DownloadQueue, QueueSelectAll, taskSourceLabel, type QueueSortField } from './components/DownloadQueue';
+import { displayTaskName, DownloadQueue, QueueSelectAll, taskSourceLabel, type QueueSortField } from './components/DownloadQueue';
 import { NewDownloadDialog } from './components/NewDownloadDialog';
 import { effectiveDownloadDirectory, settingsWithRememberedDirectory } from './lib/downloadDirectory';
 import { selectedResourceIds, type DraftSubmissionFailure, type DownloadDraftItem } from './components/useDownloadDraftBatch';
@@ -42,6 +42,7 @@ import { applyMainWindowDpiSizing, installMainWindowFrame } from './lib/mainWind
 import { taskTransferBytes } from './lib/taskMetrics';
 import { taskFileResourcePath } from './lib/taskFileTree';
 import { settleTaskOperations } from './lib/taskBatch';
+import { refreshActionRequest, resolveSelectionToolbarActions, type DownloadActionRequest } from './lib/taskActions';
 import { t, useTranslation } from './i18n';
 import { BrandMark, Dialog, GlassActionButton, Icon, StatusRegion, TooltipProvider, useFeedback } from './ui';
 import { version } from '../src-tauri/tauri.conf.json';
@@ -479,7 +480,7 @@ export function App() {
     const mode = taskSorts[downloadTab];
     return mode === 'default-all' || mode === 'created-desc' ? prioritizeNewActiveTasks(sorted, newActiveTaskIds) : sorted;
   }, [downloadTab, newActiveTaskIds, taskOrders, taskSorts, unsortedVisibleTasks]);
-  const detailsTask = useMemo(() => filteredPrivacyTasks.flatMap((task) => [task, ...(task.children ?? [])]).find((task) => task.id === detailsTaskId), [detailsTaskId, filteredPrivacyTasks]);
+  const detailsTask = useMemo(() => detailsTaskId ? findQueueTask(filteredPrivacyTasks, detailsTaskId) : undefined, [detailsTaskId, filteredPrivacyTasks]);
   const downloadingTasks = filteredPrivacyTasks.filter((task) => task.status === 'downloading');
   const currentSpeed = formatSpeed(downloadingTasks.reduce((total, task) => total + (task.download_speed ?? 0), 0));
   const pendingPurgeTasks = (pendingPurgeTaskIds ?? []).flatMap((id) => {
@@ -512,6 +513,18 @@ export function App() {
   tasksRef.current = tasks;
   settingsRef.current = settings;
   const duplicate = duplicateQueue[0] ?? null;
+  const selectionActions = resolveSelectionToolbarActions(visibleTasks, selectedTaskIds, {
+    privacyEnabled: settings.privacyDownloadEnabled === true,
+    manualProxyAvailable: hasManualProxy(settings.proxy),
+    disabledTaskIds: new Set(deletingTaskIds),
+  });
+  useEffect(() => {
+    const visibleIds = new Set(visibleTasks.map(task => task.id));
+    setSelectedTaskIds(current => {
+      const next = current.filter(id => visibleIds.has(id));
+      return next.length === current.length ? current : next;
+    });
+  }, [visibleTasks]);
 
   const windowInteraction = useRef<ReturnType<typeof createWindowInteraction> | null>(null);
   const [nativeWindowDrag, setNativeWindowDrag] = useState(false);
@@ -990,7 +1003,7 @@ export function App() {
       const visibleSelectedIds = ids.filter((id) => visibleTaskIds.has(id));
       return visibleSelectedIds.length === ids.length ? ids : visibleSelectedIds;
     });
-    setDetailsTaskId((id) => id && privacyVisibleTasks.some((task) => task.id === id) ? id : null);
+    setDetailsTaskId((id) => id && findQueueTask(privacyVisibleTasks, id) ? id : null);
     if (!wasUnlocked) return;
     setConfirmation(null);
     setDuplicateQueue([]);
@@ -1087,37 +1100,14 @@ export function App() {
   }
 
   async function runLauncherBatchAction(command: 'pause' | 'resume') {
-    const targets = tasksRef.current.filter((task) => (privacyVisibility.unlocked || !isPrivateTask(task)) && (command === 'pause' ? ['downloading', 'queued'].includes(task.status) : task.status === 'paused'));
-    if (!targets.length) return;
-    const actionTargets = command === 'resume'
-      ? targets.filter((task) => !pendingStartTaskIds.current.has(task.id))
-      : targets;
-    if (!actionTargets.length) return;
-    const optimisticTargets = command === 'resume' ? actionTargets : [];
-    optimisticTargets.forEach(queueTaskOptimistically);
-    const results = await settleTaskOperations(actionTargets.map((task) => ({ task, run: () => runTaskAction(task.id, command) })), command === 'pause');
-    let failure: unknown;
-    let refreshNeeded = false;
-    for (const [index, result] of results.entries()) {
-      const task = actionTargets[index];
-      if (result.status === 'rejected') {
-        failure ??= result.reason;
-        if (command === 'resume' && optimisticTargets.some((target) => target.id === task.id)) {
-          restoreTaskAfterStartFailure(task, result.reason);
-        }
-        pendingStartTaskIds.current.delete(task.id);
-        continue;
-      }
-      const snapshot = result.value.queueTask ?? result.value.task;
-      if (snapshot) {
-        applyTaskProjection(snapshot);
-      } else if (command === 'resume') {
-        refreshNeeded = true;
-      }
-      pendingStartTaskIds.current.delete(task.id);
-    }
-    if (failure) setNotice({ kind: 'error', message: failure instanceof Error ? failure.message : String(failure) });
-    if (refreshNeeded) void refreshTaskSnapshot(() => false, 'active');
+    const request = refreshActionRequest(tasksRef.current, { command, targets: tasksRef.current
+      .filter(task => privacyVisibility.unlocked || !isPrivateTask(task))
+      .map(task => ({ kind: 'task' as const, taskId: task.id })) }, {
+      privacyEnabled: settingsRef.current.privacyDownloadEnabled === true,
+      manualProxyAvailable: hasManualProxy(settingsRef.current.proxy),
+      disabledTaskIds: purgingTaskIds.current,
+    });
+    if (request) await executeDownloadAction(request);
   }
 
   useEffect(() => {
@@ -1374,9 +1364,9 @@ export function App() {
 
   async function taskCommand(id: string, command: TaskCommand) {
     if (taskIsBeingDeleted(id)) return;
-    const task = findQueueTask(tasks, id);
+    const task = findQueueTask(tasksRef.current, id);
     if (!task) return;
-    if (command === 'details') { setSelectedTaskId(id); setDetailsTaskId(id); return; }
+    if (command === 'details') { setDetailsTaskId(id); return; }
     if (command === 'delete') { setPendingPurgeTaskIds([id]); return; }
     const optimisticStart = command === 'resume' || command === 'retry' || command === 'retry_direct' || command === 'retry_proxy';
     if (optimisticStart) {
@@ -1458,6 +1448,9 @@ export function App() {
         ? restoreTaskAfterStartFailure(task, error)
         : error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
           ? error.message : String(error);
+      if (['magnet', 'torrent'].includes(task.kind) && ['pause', 'resume', 'retry'].includes(command)) {
+        await refreshTaskSnapshot(() => false, undefined, false);
+      }
       setNotice({ kind: 'error', message });
     } finally {
       if (optimisticStart) pendingStartTaskIds.current.delete(id);
@@ -1473,102 +1466,103 @@ export function App() {
     await navigator.clipboard.writeText(value);
   }
 
-  async function batchTaskCommand(ids: readonly string[], command: BatchTaskCommand) {
-    const uniqueIds = [...new Set(ids)].filter(id => !taskIsBeingDeleted(id));
-    const targets = uniqueIds.map((id) => findQueueTask(tasks, id)).filter((task): task is QueueTask => Boolean(task));
-    if (!targets.length) return;
+  async function executeDownloadAction(request: DownloadActionRequest) {
+    const current = refreshActionRequest(tasksRef.current, request, {
+      privacyEnabled: settingsRef.current.privacyDownloadEnabled === true,
+      manualProxyAvailable: hasManualProxy(settingsRef.current.proxy),
+      disabledTaskIds: purgingTaskIds.current,
+    });
+    if (!current) {
+      setNotice({ kind: 'info', message: t('download.actions.selectionChanged') });
+      return;
+    }
+    const { command, targets } = current;
+    if (targets.length === 1 && targets[0].kind === 'task' && command !== 'exclude_files') {
+      await taskCommand(targets[0].taskId, command);
+      return;
+    }
+    const tasksById = new Map(targets.flatMap(target => {
+      const task = findQueueTask(tasksRef.current, target.taskId);
+      return task ? [[target.taskId, task] as const] : [];
+    }));
     try {
       if (command === 'copy_link') {
-        const links = targets.map((task) => task.source?.trim()).filter((source): source is string => Boolean(source));
+        const links = [...tasksById.values()].flatMap(task => task.source?.trim() ? [task.source.trim()] : []);
         if (!links.length) throw new Error(t('download.error.noSelectedSourcesToCopy'));
         await writeClipboardText(links.join('\n'));
         setNotice({ kind: 'success', message: t('download.linksCopied', { count: links.length }) });
         return;
       }
       if (command === 'delete') {
-        setPendingPurgeTaskIds(targets.map((task) => task.id));
+        setPendingPurgeTaskIds([...tasksById.keys()]);
         return;
       }
-
       const privacyTarget = command === 'move_to_private' ? true : command === 'move_to_normal' ? false : undefined;
-
-      type BatchTaskOperation = { task: QueueTask; optimisticStart?: boolean; run: () => Promise<QueueTask | undefined> };
-      const operations: BatchTaskOperation[] = targets.flatMap<BatchTaskOperation>((task) => {
-        if (privacyTarget !== undefined) return isPrivateTask(task) === privacyTarget
-          ? []
-          : [{ task, run: () => setTaskPrivacy(task.id, privacyTarget) }];
-        if (command === 'pause') return ['downloading', 'queued'].includes(task.status)
-          ? [{ task, run: () => runTaskAction(task.id, 'pause').then((result) => result.queueTask ?? result.task) }]
-          : [];
-        if (command === 'resume') {
-          if (task.status === 'paused' && !pendingStartTaskIds.current.has(task.id)) return [{ task, optimisticStart: true, run: () => runTaskAction(task.id, 'resume').then((result) => result.queueTask ?? result.task) }];
-          if (task.status === 'failed' && !pendingStartTaskIds.current.has(task.id)) return [{ task, optimisticStart: true, run: () => runTaskAction(task.id, 'retry').then((result) => result.queueTask ?? result.task) }];
-          return [];
-        }
-        return [];
+      type Operation = { task: QueueTask; scoped: boolean; optimistic: boolean; run(): Promise<TaskActionResult | undefined> };
+      const operations = targets.flatMap<Operation>(target => {
+        const task = tasksById.get(target.taskId);
+        if (!task) return [];
+        if (target.kind === 'bt-files') return [{ task, scoped: true, optimistic: false, run: async () => {
+          if (command === 'pause' || command === 'resume' || command === 'exclude_files') {
+            return controlDownloadFiles(task.id, target.indices, command === 'exclude_files' ? 'exclude' : command);
+          }
+          if (command === 'open_file') await openTaskFile(task.id, target.indices);
+          else if (command === 'play_videos') await playTaskVideos(task.id, target.indices);
+          else if (command === 'open_directory') await openTaskDirectory(task.id, target.indices);
+          return undefined;
+        } }];
+        if (command === 'exclude_files') return [];
+        const optimistic = ['resume', 'retry', 'retry_direct', 'retry_proxy'].includes(command);
+        if (optimistic && pendingStartTaskIds.current.has(task.id)) return [];
+        return [{ task, scoped: false, optimistic, run: async () => {
+          if (privacyTarget !== undefined) return { task: await setTaskPrivacy(task.id, privacyTarget) };
+          if (command === 'retry_direct' || command === 'retry_proxy') {
+            return retryTaskWithNetwork(task.id, command === 'retry_direct' ? 'direct' : 'proxy');
+          }
+          if (command === 'pause' || command === 'resume' || command === 'cancel' || command === 'retry' || command === 'retry_cleanup') {
+            return runTaskAction(task.id, command);
+          }
+          throw new Error(t('download.actions.selectionChanged'));
+        } }];
       });
-      operations.filter((operation) => operation.optimisticStart).forEach(({ task }) => queueTaskOptimistically(task));
+      operations.filter(operation => operation.optimistic).forEach(({ task }) => queueTaskOptimistically(task));
       const results = await settleTaskOperations(operations, command === 'pause');
-      let failure: unknown;
+      const failures: { name: string; message: string }[] = [];
       const newlyHiddenIds = new Set<string>();
       let refreshNeeded = false;
+      let scopedFailure = false;
       results.forEach((result, index) => {
         const operation = operations[index];
         if (result.status === 'rejected') {
-          failure ??= result.reason;
-          if (operation.optimisticStart) {
-            restoreTaskAfterStartFailure(operation.task, result.reason);
-            pendingStartTaskIds.current.delete(operation.task.id);
-          }
-          return;
+          const message = operation.optimistic
+            ? restoreTaskAfterStartFailure(operation.task, result.reason)
+            : result.reason instanceof Error ? result.reason.message : String(result.reason);
+          failures.push({ name: displayTaskName(operation.task), message });
+          scopedFailure ||= operation.scoped || ['magnet', 'torrent'].includes(operation.task.kind);
+        } else {
+          const updated = result.value?.queueTask ?? result.value?.task;
+          if (updated) {
+            const projected = applyTaskProjection(updated);
+            if (privacyTarget === true && !privacyVisibility.unlocked && isPrivateTask(projected)) newlyHiddenIds.add(projected.id);
+          } else if (operation.optimistic) refreshNeeded = true;
+          if (result.value?.duplicate) enqueueDuplicate(result.value.duplicate);
         }
-        if (result.value) {
-          const projected = applyTaskProjection(result.value);
-          if (privacyTarget === true && !privacyVisibility.unlocked && isPrivateTask(projected)) newlyHiddenIds.add(projected.id);
-        } else if (operation.optimisticStart) {
-          refreshNeeded = true;
-        }
-        if (operation.optimisticStart) pendingStartTaskIds.current.delete(operation.task.id);
+        if (operation.optimistic) pendingStartTaskIds.current.delete(operation.task.id);
       });
       if (newlyHiddenIds.size) {
-        setSelectedTaskIds((current) => current.filter((id) => !newlyHiddenIds.has(id)));
-        setDetailsTaskId((current) => current && newlyHiddenIds.has(current) ? null : current);
+        setSelectedTaskIds(ids => ids.filter(id => !newlyHiddenIds.has(id)));
+        setDetailsTaskId(id => id && newlyHiddenIds.has(id) ? null : id);
       }
-      if (failure) throw failure;
-      if (refreshNeeded) void refreshTaskSnapshot(() => false, 'active');
-    } catch (error) {
-      setNotice({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
-    }
-  }
-
-  async function controlTaskFiles(taskId: string, fileIndices: readonly number[], action: 'pause' | 'resume' | 'exclude') {
-    if (taskIsBeingDeleted(taskId)) return;
-    try {
-      const result = await controlDownloadFiles(taskId, fileIndices, action);
-      const updated = result.queueTask ?? result.task;
-      if (updated) applyTaskProjection(updated);
-    } catch (error) {
-      // A selection can succeed before an engine resume fails. Reconcile the
-      // persisted result before showing the error instead of retaining old UI state.
-      await refreshTaskSnapshot(() => false, undefined, false);
-      setNotice({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
-    }
-  }
-
-  async function selectTaskFile(taskId: string, fileIndex: number, selected: boolean) {
-    await controlTaskFiles(taskId, [fileIndex], selected ? 'resume' : 'pause');
-  }
-
-  async function cancelTaskFile(taskId: string, fileIndex: number) {
-    await controlTaskFiles(taskId, [fileIndex], 'exclude');
-  }
-
-  async function taskFileCommand(taskId: string, fileIndices: readonly number[], command: 'open_file' | 'open_directory' | 'play_videos') {
-    if (taskIsBeingDeleted(taskId)) return;
-    try {
-      if (command === 'open_file') await openTaskFile(taskId, fileIndices);
-      else if (command === 'play_videos') await playTaskVideos(taskId, fileIndices);
-      else await openTaskDirectory(taskId, fileIndices);
+      // A scoped selection can succeed before engine resume fails. Show the
+      // durable result before the error rather than restoring obsolete intent.
+      if (scopedFailure) await refreshTaskSnapshot(() => false, undefined, false);
+      else if (refreshNeeded) void refreshTaskSnapshot(() => false, 'active');
+      if (failures.length) setNotice({ kind: 'error', message: operations.length === 1
+        ? failures[0].message
+        : t('download.actions.partialFailure', {
+          count: operations.length - failures.length, failed: failures.length,
+          details: failures.map(failure => `${failure.name}: ${failure.message}`).join('\n'),
+        }) });
     } catch (error) {
       setNotice({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
     }
@@ -1831,10 +1825,17 @@ export function App() {
           </header>
           <div className="queue-selection" role="group" aria-label={t('ui.workspace.selectionActions')}>
             <label className="queue-select-all"><QueueSelectAll tasks={visibleTasks} selectedTaskIds={selectedTaskIds} onSelectionChange={setSelectedTaskIds} />{t('ui.workspace.selectAllLabel')}</label>
-            {selectedTaskIds.length > 0 && <div className="queue-batch-actions" role="group" aria-label={t('ui.workspace.selected', { count: selectedTaskIds.length })}><span>{t('ui.workspace.selected', { count: selectedTaskIds.length })}</span>{(['pause', 'resume', 'delete'] as const).map(command => <button type="button" className="vd-secondary" key={command} onClick={() => void batchTaskCommand(selectedTaskIds, command)}>{t(command === 'pause' ? 'download.action.pause' : command === 'resume' ? 'download.action.start' : 'download.action.delete')}</button>)}<button type="button" className="vd-text-button" onClick={() => setSelectedTaskIds([])}>{t('ui.workspace.clearSelection')}</button></div>}
+            {selectedTaskIds.length > 0 && <div className="queue-batch-actions" role="group" aria-label={t('ui.workspace.selected', { count: selectedTaskIds.length })}>
+              <span>{t('ui.workspace.selected', { count: selectedTaskIds.length })}</span>
+              {selectionActions.map(action => <button type="button" className="vd-secondary" key={action.command}
+                title={action.tooltip} disabled={!action.enabled} onClick={() => void executeDownloadAction(action.request)}>
+                <Icon name={action.icon} />{action.label}
+              </button>)}
+              <button type="button" className="vd-text-button" onClick={() => setSelectedTaskIds([])}>{t('ui.workspace.clearSelection')}</button>
+            </div>}
           </div>
           <section className="queue-area">
-            <DownloadQueue deletingTaskIds={deletingTaskIds} hideSelectAll sortMode={taskSorts[downloadTab]} onColumnSort={sortTaskColumn} tasks={visibleTasks} privacyEnabled={settings.privacyDownloadEnabled === true} manualProxyAvailable={hasManualProxy(settings.proxy)} selectedTaskId={selectedTaskId} selectedTaskIds={selectedTaskIds} onSelect={() => {}} onSelectionChange={(ids) => setSelectedTaskIds([...ids])} onCommand={taskCommand} onBatchCommand={batchTaskCommand} onReorder={(orderedTaskIds) => setTaskOrderPreferences((current) => ({
+            <DownloadQueue deletingTaskIds={deletingTaskIds} hideSelectAll sortMode={taskSorts[downloadTab]} onColumnSort={sortTaskColumn} tasks={visibleTasks} privacyEnabled={settings.privacyDownloadEnabled === true} manualProxyAvailable={hasManualProxy(settings.proxy)} selectedTaskId={selectedTaskId} selectedTaskIds={selectedTaskIds} onSelect={() => {}} onSelectionChange={(ids) => setSelectedTaskIds([...ids])} onAction={executeDownloadAction} onReorder={(orderedTaskIds) => setTaskOrderPreferences((current) => ({
               sorts: { ...current.sorts, [downloadTab]: 'manual' },
               orders: {
                 ...current.orders,
@@ -1844,7 +1845,7 @@ export function App() {
                   orderedTaskIds,
                 ),
               },
-            }))} onFileSelection={selectTaskFile} onFileCancel={cancelTaskFile} onFileCommand={taskFileCommand} />
+            }))} />
           </section>
         </section>}
         <section className="view-panel" hidden={view !== 'cloud'}><CloudWorkspace feedbackHost={view === 'cloud' ? pageFeedbackHost : null} visible={view === 'cloud'} authorizedAccount={authorizedAccount} client={cloudClient} activePage={cloudPage} onPageChange={setCloudPage} onProvidersChange={setAuthorizedCloudProviders} onDownloadTask={acceptCloudDownload} onOpenNetworkSettings={() => { setSettingsCategory('network'); setSettingsExpanded(true); setView('settings'); }} privacyDownloadEnabled={settings.privacyDownloadEnabled ?? false} /></section>

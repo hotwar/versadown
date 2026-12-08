@@ -1285,7 +1285,7 @@ it('deletion lifecycle only removes successful members of a mixed batch', async 
   render(<App />);
   await screen.findByText(first.name);
   fireEvent.click(screen.getByRole('checkbox', { name: t('ui.workspace.selectAll') }));
-  fireEvent.click(screen.getByRole('button', { name: '删除', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: '删除任务', exact: true }));
   fireEvent.click(within(screen.getByRole('dialog', { name: '彻底删除任务' })).getByRole('button', { name: '彻底删除任务' }));
   await waitFor(() => expect(screen.queryByText(first.name)).not.toBeInTheDocument());
   expect(screen.getByText(second.name)).toBeVisible();
@@ -1362,7 +1362,7 @@ it('starts every selected paused task from the multi-selection menu', async () =
   fireEvent.click((await screen.findByText('first-paused.zip')).closest('.task-row')!);
   fireEvent.click(screen.getByText('second-paused.zip').closest('.task-row')!, { ctrlKey: true });
   fireEvent.contextMenu(screen.getByText('first-paused.zip'));
-  fireEvent.click(screen.getByRole('menuitem', { name: '开始下载' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '继续 2' }));
 
   await waitFor(() => {
     expect(state.taskAction).toHaveBeenCalledWith('resume-1', 'resume');
@@ -1386,7 +1386,7 @@ it('deletes every selected active task from the multi-selection menu', async () 
   fireEvent.click((await screen.findByText('first-delete.zip')).closest('.task-row')!);
   fireEvent.click(screen.getByText('second-delete.zip').closest('.task-row')!, { ctrlKey: true });
   fireEvent.contextMenu(screen.getByText('first-delete.zip'));
-  await user.click(screen.getByRole('menuitem', { name: '删除' }));
+  await user.click(screen.getByRole('menuitem', { name: '删除任务' }));
   const dialog = screen.getByRole('dialog', { name: '彻底删除任务' });
   const deleteFiles = within(dialog).getByRole('checkbox', { name: '同时删除下载文件' });
   if ((deleteFiles as HTMLInputElement).checked) await user.click(deleteFiles);
@@ -1408,7 +1408,7 @@ it('pauses every selected running task from the multi-selection menu', async () 
   fireEvent.click((await screen.findByText('first-running.zip')).closest('.task-row')!);
   fireEvent.click(screen.getByText('second-running.zip').closest('.task-row')!, { ctrlKey: true });
   fireEvent.contextMenu(screen.getByText('first-running.zip'));
-  fireEvent.click(screen.getByRole('menuitem', { name: '暂停' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '暂停 2' }));
 
   await waitFor(() => {
     expect(state.taskAction).toHaveBeenCalledWith('pause-1', 'pause');
@@ -1427,7 +1427,7 @@ it('permanently deletes every selected completed task from the multi-selection m
   fireEvent.click((await screen.findByText('first-done.zip')).closest('.task-row')!);
   fireEvent.click(screen.getByText('second-done.zip').closest('.task-row')!, { ctrlKey: true });
   fireEvent.contextMenu(screen.getByText('first-done.zip'));
-  await user.click(screen.getByRole('menuitem', { name: '删除' }));
+  await user.click(screen.getByRole('menuitem', { name: '删除任务' }));
   const dialog = screen.getByRole('dialog', { name: '彻底删除任务' });
   const deleteFiles = within(dialog).getByRole('checkbox', { name: '同时删除下载文件' });
   if ((deleteFiles as HTMLInputElement).checked) await user.click(deleteFiles);
@@ -2303,7 +2303,8 @@ it('BT file lifecycle excludes one file without cancelling the parent task', asy
   render(<App />);
 
   await user.click(await screen.findByRole('button', { name: '展开 合集' }));
-  await user.click(screen.getByRole('button', { name: '不下载 episode.mkv' }));
+  await user.click(screen.getByRole('button', { name: '更多操作 episode.mkv' }));
+  await user.click(screen.getByRole('menuitem', { name: '不下载此文件' }));
 
   await waitFor(() => expect(state.controlFiles).toHaveBeenCalledWith('torrent-files', [1], 'exclude'));
   expect(state.taskAction).not.toHaveBeenCalledWith('torrent-files', 'cancel');
@@ -2930,4 +2931,119 @@ it('keeps download tabs available while rows are checked and clears selection on
   await user.click(screen.getByRole('tab', { name: /已完成/ }));
   expect(screen.getByRole('tab', { name: /已完成/ })).toHaveAttribute('aria-selected', 'true');
   expect(screen.queryByRole('group', { name: '已选 1 项' })).not.toBeInTheDocument();
+});
+
+it('selection actions separate mixed pause, resume and retry scopes', async () => {
+  const running = { ...oldTask, id: 'scope-running', name: 'running.zip' };
+  const paused: QueueTask = { ...oldTask, id: 'scope-paused', name: 'paused.zip', status: 'paused' };
+  const failed: QueueTask = { ...oldTask, id: 'scope-failed', name: 'failed.zip', status: 'failed' };
+  const completed: QueueTask = { ...oldTask, id: 'scope-complete', name: 'complete.zip', status: 'completed', progress: 100 };
+  const tasks = [running, paused, failed, completed];
+  state.list.mockResolvedValue(tasks);
+  const pending = deferred<{ task: QueueTask }>();
+  state.taskAction.mockReturnValue(pending.promise);
+  render(<App />);
+  await screen.findByText(running.name);
+  fireEvent.click(screen.getByRole('checkbox', { name: t('ui.workspace.selectAll') }));
+  const toolbar = within(document.querySelector('.queue-batch-actions')! as HTMLElement);
+  expect(toolbar.getByRole('button', { name: '暂停 1' })).toBeVisible();
+  expect(toolbar.getByRole('button', { name: '继续 1' })).toBeVisible();
+  expect(toolbar.getByRole('button', { name: '重试 1' })).toBeVisible();
+  fireEvent.click(toolbar.getByRole('button', { name: '继续 1' }));
+  await waitFor(() => expect(state.taskAction).toHaveBeenCalledWith(paused.id, 'resume'));
+  expect(state.taskAction).toHaveBeenCalledTimes(1);
+  await act(async () => { pending.resolve({ task: { ...paused, status: 'downloading' } }); });
+  expect(toolbar.queryByRole('button', { name: '继续 1' })).not.toBeInTheDocument();
+  expect(toolbar.getByRole('button', { name: '暂停 2' })).toBeVisible();
+});
+
+it('selection actions prune tasks when switching tabs and when selected active tasks finish', async () => {
+  const running = { ...oldTask, id: 'scope-active', name: 'active.zip' };
+  const completed: QueueTask = { ...oldTask, id: 'scope-done', name: 'done.zip', status: 'completed', progress: 100 };
+  state.list.mockResolvedValue([running, completed]);
+  render(<App />);
+  await screen.findByText(running.name);
+  fireEvent.click(screen.getByRole('checkbox', { name: t('ui.workspace.selectAll') }));
+  fireEvent.click(screen.getByRole('tab', { name: /下载中/ }));
+  expect(document.querySelectorAll('.task-row[aria-selected="true"]')).toHaveLength(0);
+  expect(document.querySelector('.queue-batch-actions')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText(running.name).closest('.task-row')!);
+  expect(within(document.querySelector('.queue-batch-actions')! as HTMLElement).queryByRole('button', { name: /继续|重试/ })).not.toBeInTheDocument();
+  act(() => { state.onTask?.({ ...running, status: 'completed', progress: 100, completed_length: 100 }); });
+  await waitFor(() => expect(document.querySelector('.queue-batch-actions')).not.toBeInTheDocument());
+});
+
+it('selection actions never resume all-excluded BT tasks from toolbar or launcher', async () => {
+  const task: QueueTask = { ...oldTask, id: 'excluded-root', name: 'excluded-root', kind: 'magnet', status: 'paused',
+    files: [{ index: 1, path: '/Downloads/unused.bin', resource_relative_path: 'unused.bin', length: 100, completed_length: 0, selected: false, intent: 'excluded' }] };
+  state.list.mockResolvedValue([task]);
+  render(<App />);
+  fireEvent.click((await screen.findByText(task.name)).closest('.task-row')!);
+  const toolbar = within(document.querySelector('.queue-batch-actions')! as HTMLElement);
+  expect(toolbar.queryByRole('button', { name: /继续|开始|重试/ })).not.toBeInTheDocument();
+  await waitFor(() => expect(state.listeners.get('launcher-command')).toBeDefined());
+  act(() => { state.listeners.get('launcher-command')?.({ payload: 'resume-all' }); });
+  expect(state.taskAction).not.toHaveBeenCalled();
+  expect(state.controlFiles).not.toHaveBeenCalled();
+});
+
+it('selection actions keep viewing details separate from task selection', async () => {
+  state.list.mockResolvedValue([oldTask]);
+  render(<App />);
+  const name = await screen.findByRole('button', { name: oldTask.name, exact: true });
+  fireEvent.click(name);
+  expect(screen.getByRole('dialog', { name: /任务详情/ })).toBeVisible();
+  expect(document.querySelector('.task-row')).toHaveAttribute('aria-selected', 'false');
+  expect(document.querySelector('.queue-batch-actions')).not.toBeInTheDocument();
+});
+
+it('selection actions preserve root selection while a child more menu operates only on that file', async () => {
+  const bt: QueueTask = { ...oldTask, id: 'bt-menu-scope', name: 'menu-scope', kind: 'torrent', files: [
+    { index: 1, path: '/Downloads/first.bin', resource_relative_path: 'first.bin', length: 100, completed_length: 10, selected: true, intent: 'included' },
+    { index: 2, path: '/Downloads/second.bin', resource_relative_path: 'second.bin', length: 100, completed_length: 0, selected: true, intent: 'included' },
+  ] };
+  state.list.mockResolvedValue([bt, oldTask]);
+  render(<App />);
+  await screen.findByText(bt.name);
+  fireEvent.click(screen.getByRole('checkbox', { name: t('ui.workspace.selectAll') }));
+  fireEvent.click(screen.getByRole('button', { name: `展开 ${bt.name}` }));
+  fireEvent.click(screen.getByRole('button', { name: /更多.*first.bin|first.bin.*更多/ }));
+  fireEvent.click(screen.getByRole('menuitem', { name: /不下载/ }));
+  await waitFor(() => expect(state.controlFiles).toHaveBeenCalledWith(bt.id, [1], 'exclude'));
+  expect(state.controlFiles).toHaveBeenCalledTimes(1);
+  expect(state.taskAction).not.toHaveBeenCalled();
+  expect(document.querySelectorAll('.task-row[aria-selected="true"]')).toHaveLength(2);
+});
+
+it('selection actions report partial bulk failure without reverting successful tasks', async () => {
+  const first: QueueTask = { ...oldTask, id: 'batch-success', name: 'successful.zip', status: 'paused' };
+  const second: QueueTask = { ...oldTask, id: 'batch-failure', name: 'blocked.zip', status: 'paused' };
+  state.list.mockResolvedValue([first, second]);
+  state.taskAction.mockImplementation((id: string) => id === first.id
+    ? Promise.resolve({ task: { ...first, status: 'downloading' } })
+    : Promise.reject(new Error('连接暂不可用')));
+  render(<App />);
+  await screen.findByText(first.name);
+  fireEvent.click(screen.getByRole('checkbox', { name: t('ui.workspace.selectAll') }));
+  fireEvent.click(within(document.querySelector('.queue-batch-actions')! as HTMLElement).getByRole('button', { name: '继续 2' }));
+  expect(await screen.findByText(/已完成 1 项操作，1 项失败/)).toBeVisible();
+  expect(screen.getByText(first.name).closest('.task-row')).toHaveTextContent('下载中');
+  expect(screen.getByText(second.name).closest('.task-row')).toHaveTextContent('已暂停');
+});
+
+it('selection actions pause a BT directory with one atomic file range', async () => {
+  const task: QueueTask = { ...oldTask, id: 'bt-directory-scope', name: 'range-collection', kind: 'torrent', files: [
+    { index: 1, path: '/Downloads/nested/one.bin', resource_relative_path: 'nested/one.bin', length: 100, completed_length: 10, selected: true, intent: 'included' },
+    { index: 2, path: '/Downloads/nested/two.bin', resource_relative_path: 'nested/two.bin', length: 100, completed_length: 0, selected: true, intent: 'included' },
+    { index: 3, path: '/Downloads/other.bin', resource_relative_path: 'other.bin', length: 100, completed_length: 0, selected: true, intent: 'included' },
+  ] };
+  state.list.mockResolvedValue([task]);
+  state.controlFiles.mockResolvedValue({ task: { ...task, files: task.files!.map(file => file.index === 3 ? file : { ...file, selected: false, intent: 'paused' }) } });
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: `展开 ${task.name}` }));
+  fireEvent.click(screen.getByRole('button', { name: /暂停.*nested/ }));
+  await waitFor(() => expect(state.controlFiles).toHaveBeenCalledWith(task.id, [1, 2], 'pause'));
+  expect(state.controlFiles).toHaveBeenCalledTimes(1);
+  expect(state.taskAction).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: '暂停 other.bin' })).toBeVisible();
 });

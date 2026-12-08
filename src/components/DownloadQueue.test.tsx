@@ -30,9 +30,9 @@ it('reorders all selected top-level tasks with pointer events when native HTML d
     { id: 'three', name: 'three.zip', kind: 'file', status: 'paused', progress: 0 },
     { id: 'one', name: 'one.zip', kind: 'file', status: 'paused', progress: 0 },
     { id: 'two', name: 'two.zip', kind: 'file', status: 'paused', progress: 0 },
-  ]} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} onReorder={onReorder} />);
+  ]} selectedTaskId={null} onSelect={() => {}} onAction={() => {}} onReorder={onReorder} />);
 
-  fireEvent.click(screen.getByText('one.zip'));
+  fireEvent.click(taskRow('one.zip'));
   fireEvent.click(screen.getByText('two.zip'), { ctrlKey: true });
   const first = screen.getByText('one.zip').closest('.task-row')!;
   const third = screen.getByText('three.zip').closest('.task-row')!;
@@ -61,29 +61,29 @@ it('selects all top-level tasks with Ctrl+A and reuses their batch menu', () => 
   render(<DownloadQueue tasks={[
     { id: 'one', name: 'one.zip', kind: 'file', status: 'paused', progress: 0 },
     { id: 'two', name: 'two.zip', kind: 'file', status: 'paused', progress: 0 },
-  ]} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} onBatchCommand={onBatchCommand} />);
+  ]} selectedTaskId={null} onSelect={() => {}} onAction={onBatchCommand} />);
   expect(fireEvent.keyDown(document, { key: 'a', ctrlKey: true })).toBe(false);
   expect(document.querySelectorAll('.task-row[aria-selected="true"]')).toHaveLength(2);
   fireEvent.contextMenu(screen.getByText('one.zip'));
-  fireEvent.click(screen.getByRole('menuitem', { name: /开始/ }));
-  expect(onBatchCommand).toHaveBeenCalledWith(['one', 'two'], 'resume');
+  fireEvent.click(screen.getByRole('menuitem', { name: '继续 2' }));
+  expect(onBatchCommand).toHaveBeenCalledWith({ command: 'resume', targets: [{ kind: 'task', taskId: 'one' }, { kind: 'task', taskId: 'two' }] });
 });
 
 it('does not hijack Ctrl+A while editing or when a dialog is open', () => {
   const { rerender } = render(<><input aria-label="edit" /><div contentEditable data-testid="editable" />
     <DownloadQueue tasks={[{ id: 'one', name: 'one.zip', kind: 'file', status: 'paused', progress: 0 }]}
-      selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} /></>);
+      selectedTaskId={null} onSelect={() => {}} onAction={() => {}} /></>);
   expect(fireEvent.keyDown(screen.getByLabelText('edit'), { key: 'a', ctrlKey: true })).toBe(true);
   expect(fireEvent.keyDown(screen.getByTestId('editable'), { key: 'a', ctrlKey: true })).toBe(true);
   expect(document.querySelectorAll('.task-row[aria-selected="true"]')).toHaveLength(0);
   rerender(<><div role="dialog" aria-modal="true">Confirm</div>
     <DownloadQueue tasks={[{ id: 'one', name: 'one.zip', kind: 'file', status: 'paused', progress: 0 }]}
-      selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} /></>);
+      selectedTaskId={null} onSelect={() => {}} onAction={() => {}} /></>);
   expect(fireEvent.keyDown(document, { key: 'a', ctrlKey: true })).toBe(true);
   expect(document.querySelectorAll('.task-row[aria-selected="true"]')).toHaveLength(0);
   rerender(<><dialog open>Upload picker</dialog>
     <DownloadQueue tasks={[{ id: 'one', name: 'one.zip', kind: 'file', status: 'paused', progress: 0 }]}
-      selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} /></>);
+      selectedTaskId={null} onSelect={() => {}} onAction={() => {}} /></>);
   expect(fireEvent.keyDown(document, { key: 'a', ctrlKey: true })).toBe(true);
   expect(document.querySelectorAll('.task-row[aria-selected="true"]')).toHaveLength(0);
 });
@@ -95,7 +95,7 @@ it('shows downloading peer counts after the peer-to-peer task type', () => {
     { id: 'ed2k', name: 'archive.zip', kind: 'ed2k', status: 'downloading', progress: 25, connections: 2 },
     { id: 'paused', name: 'paused.torrent', kind: 'torrent', status: 'paused', progress: 25, connections: 6, discovered_nodes: 9 },
     { id: 'file', name: 'file.iso', kind: 'file', status: 'downloading', progress: 25, connections: 99 },
-  ]} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
+  ]} selectedTaskId={null} onSelect={() => {}} onAction={() => {}} />);
 
   expectStateDetails('movie.mkv', '(3/8)');
   expectStateDetails('bundle', '(1/4)');
@@ -107,16 +107,16 @@ it('shows downloading peer counts after the peer-to-peer task type', () => {
 
 it('lets queued tasks pause and use the regular menu before aria2 promotes them', async () => {
   const user = userEvent.setup();
-  const onCommand = vi.fn();
+  const onAction = vi.fn();
   const { rerender } = render(<DownloadQueue tasks={[
     { id: 'queued-task', name: 'waiting.zip', kind: 'file', status: 'queued', progress: 0 },
-  ]} selectedTaskId={null} onSelect={() => {}} onCommand={onCommand} />);
+  ]} selectedTaskId={null} onSelect={() => {}} onAction={onAction} />);
 
   expect(taskState('waiting.zip')).toHaveTextContent('排队中');
   const pause = screen.getByRole('button', { name: '暂停 waiting.zip' });
   expect(pause).toBeEnabled();
   await user.click(pause);
-  expect(onCommand).toHaveBeenCalledWith('queued-task', 'pause');
+  expect(onAction).toHaveBeenCalledWith({ command: 'pause', targets: [{ kind: 'task', taskId: 'queued-task' }] });
   await user.click(screen.getByRole('button', { name: '更多操作 waiting.zip' }));
   expect(screen.getByRole('menu', { name: 'waiting.zip任务菜单' })).toBeVisible();
   expect(screen.getByRole('menuitem', { name: '打开下载目录' })).toBeVisible();
@@ -124,7 +124,7 @@ it('lets queued tasks pause and use the regular menu before aria2 promotes them'
 
   rerender(<DownloadQueue tasks={[
     { id: 'queued-task', name: 'waiting.zip', kind: 'file', status: 'downloading', progress: 0 },
-  ]} selectedTaskId={null} onSelect={() => {}} onCommand={onCommand} />);
+  ]} selectedTaskId={null} onSelect={() => {}} onAction={onAction} />);
 
   expect(screen.getByRole('button', { name: '暂停 waiting.zip' })).toBeEnabled();
   expect(screen.getByRole('button', { name: '更多操作 waiting.zip' })).toBeVisible();
@@ -135,7 +135,7 @@ it('shows a sharing marker only for completed peer-to-peer tasks that are still 
   render(<DownloadQueue tasks={[
     { id: 'sharing', name: 'sharing.mkv', kind: 'magnet', status: 'completed', progress: 100, completed_at: 1_789_095_720, p2p_sharing: true },
     { id: 'finished', name: 'finished.zip', kind: 'ed2k', status: 'completed', progress: 100, completed_at: 1_789_095_720, p2p_sharing: false },
-  ]} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
+  ]} selectedTaskId={null} onSelect={() => {}} onAction={() => {}} />);
 
   expect(screen.getByText('P2P 分享中')).toBeVisible();
   expectStateDetails('sharing.mkv', '2026-09-11 11:02');
@@ -158,7 +158,7 @@ it('shows live speed and downloaded bytes for expanded directory and file rows',
       children: [{ id: 'metrics-file', name: 'clip.mp4', kind: 'cloud', status: 'downloading', progress: 25,
         total_length: 2097152, completed_length: 524288, download_speed: 131072 }],
     }],
-  }]} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
+  }]} selectedTaskId={null} onSelect={() => {}} onAction={() => {}} />);
   await user.click(screen.getByRole('button', { name: '展开 传输目录' }));
   await user.click(screen.getByRole('button', { name: '展开 子目录' }));
   const rows = container.querySelectorAll('.child-row');
@@ -182,7 +182,7 @@ it('preserves completed file sizes and hides stale speed for paused children', a
       { id: 'complete-size', name: 'complete.bin', kind: 'cloud', status: 'completed', progress: 100,
         total_length: 4194304, completed_length: 32768, download_speed: 131072 },
     ],
-  }]} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
+  }]} selectedTaskId={null} onSelect={() => {}} onAction={() => {}} />);
   await user.click(screen.getByRole('button', { name: '展开 大小目录' }));
   const rows = container.querySelectorAll('.child-row');
   expect(rows[0].querySelector('.child-downloaded')).toHaveTextContent('512 KB');
@@ -202,7 +202,7 @@ it('places multi-file controls and child progress in stable aligned columns', as
   stylesheet.textContent = readFileSync('src/styles.css', 'utf8') + readFileSync('src/styles/queue-workspace.css', 'utf8');
   document.head.appendChild(stylesheet);
   try {
-    const { container } = render(<DownloadQueue tasks={[folderTask]} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
+    const { container } = render(<DownloadQueue tasks={[folderTask]} selectedTaskId={null} onSelect={() => {}} onAction={() => {}} />);
     await user.click(screen.getByRole('button', { name: '展开 Season 1' }));
 
     const topRow = container.querySelector('.task-row')!;
@@ -232,13 +232,13 @@ it('positions a bottom task menu fully inside the viewport', () => {
 
 it('keeps a folder as one row until the user expands it', async () => {
   const user = userEvent.setup();
-  const onCommand = vi.fn();
-  render(<DownloadQueue tasks={[folderTask]} selectedTaskId={null} onSelect={() => {}} onCommand={onCommand} />);
+  const onAction = vi.fn();
+  render(<DownloadQueue tasks={[folderTask]} selectedTaskId={null} onSelect={() => {}} onAction={onAction} />);
   expect(screen.queryByText('episode-01.mkv')).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: '展开 Season 1' }));
   expect(screen.getByText('episode-01.mkv')).toBeVisible();
   await user.click(screen.getByRole('button', { name: '暂停 episode-01.mkv' }));
-  expect(onCommand).toHaveBeenCalledWith('file-1', 'pause');
+  expect(onAction).toHaveBeenCalledWith({ command: 'pause', targets: [{ kind: 'task', taskId: 'file-1' }] });
 });
 
 it('skips offscreen rendering for collapsed task groups but restores full layout when expanded', async () => {
@@ -247,7 +247,7 @@ it('skips offscreen rendering for collapsed task groups but restores full layout
   stylesheet.textContent = readFileSync('src/styles.css', 'utf8') + readFileSync('src/styles/queue-workspace.css', 'utf8');
   document.head.appendChild(stylesheet);
   try {
-    const { container } = render(<DownloadQueue tasks={[folderTask]} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
+    const { container } = render(<DownloadQueue tasks={[folderTask]} selectedTaskId={null} onSelect={() => {}} onAction={() => {}} />);
     const taskGroup = container.querySelector('.task-group')!;
 
     expect(getComputedStyle(taskGroup).contentVisibility).toBe('auto');
@@ -262,7 +262,7 @@ it('skips offscreen rendering for collapsed task groups but restores full layout
 
 it('reveals nested cloud directory files only after each directory is expanded', async () => {
   const user = userEvent.setup();
-  const onCommand = vi.fn();
+  const onAction = vi.fn();
   render(<DownloadQueue tasks={[{
     id: 'season-1', name: 'Season 1', kind: 'folder', status: 'downloading', progress: 40,
     children: [
@@ -272,7 +272,7 @@ it('reveals nested cloud directory files only after each directory is expanded',
       },
       { id: 'failed-link', name: 'unavailable.mkv', kind: 'cloud', status: 'failed', progress: 0, error: 'link generation failed' },
     ],
-  }]} selectedTaskId={null} onSelect={() => {}} onCommand={onCommand} />);
+  }]} selectedTaskId={null} onSelect={() => {}} onAction={onAction} />);
 
   expect(screen.queryByText('Extras')).not.toBeInTheDocument();
   expect(screen.queryByText('behind.mkv')).not.toBeInTheDocument();
@@ -286,7 +286,7 @@ it('reveals nested cloud directory files only after each directory is expanded',
   await user.click(screen.getByRole('button', { name: '展开 Extras' }));
   expect(screen.getByText('behind.mkv')).toBeVisible();
   await user.click(screen.getByRole('button', { name: '暂停 behind.mkv' }));
-  expect(onCommand).toHaveBeenCalledWith('behind', 'pause');
+  expect(onAction).toHaveBeenCalledWith({ command: 'pause', targets: [{ kind: 'task', taskId: 'behind' }] });
 });
 
 it('shows an active cloud directory with the standard transfer metrics', () => {
@@ -299,7 +299,7 @@ it('shows an active cloud directory with the standard transfer metrics', () => {
     }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
   expect(taskRow('YM-JFSMBYHS').querySelector('.task-downloaded')).toHaveTextContent('15.8 MB');
@@ -319,7 +319,7 @@ it('keeps ETA in the status tooltip and speed in its own column', () => {
     }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
   expectStateDetails('large-file.bin', '剩余 49 秒');
@@ -339,7 +339,7 @@ it('renders completed and active task rows with the same geometry', () => {
       ]}
       selectedTaskId={null}
       onSelect={() => {}}
-      onCommand={() => {}}
+      onAction={() => {}}
     />);
 
     const activeRow = container.querySelector<HTMLElement>('[data-task-id="active-row"]')!;
@@ -364,7 +364,7 @@ it('renders task speed at the compact table weight', () => {
       }]}
       selectedTaskId={null}
       onSelect={() => {}}
-      onCommand={() => {}}
+      onAction={() => {}}
     />);
 
     expect(screen.getByText('6.6 MB/s')).toHaveClass('task-speed');
@@ -382,7 +382,7 @@ it('keeps a single-file torrent expandable for file-level intent controls', () =
     }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
   expect(screen.getByRole('button', { name: '展开 movie.mkv' })).toBeVisible();
@@ -390,8 +390,8 @@ it('keeps a single-file torrent expandable for file-level intent controls', () =
 });
 
 it('does not turn non-BT file metadata into a file-selection tree', () => {
-  const onFileSelection = vi.fn();
-  render(<DownloadQueue
+  const onAction = vi.fn();
+  render(<DownloadQueue onAction={onAction}
     tasks={[{
       id: 'cloud-fallback-files', name: '云盘目录', kind: 'cloud', status: 'downloading', progress: 20,
       files: [
@@ -401,13 +401,11 @@ it('does not turn non-BT file metadata into a file-selection tree', () => {
     }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
-    onFileSelection={onFileSelection}
   />);
 
   expect(screen.queryByRole('button', { name: '展开 云盘目录' })).not.toBeInTheDocument();
   expect(screen.queryByText('first.bin')).not.toBeInTheDocument();
-  expect(onFileSelection).not.toHaveBeenCalled();
+  expect(onAction).not.toHaveBeenCalled();
 });
 
 it('keeps completed multi-file BT tasks inspectable alongside completed cloud folders', async () => {
@@ -428,7 +426,7 @@ it('keeps completed multi-file BT tasks inspectable alongside completed cloud fo
     ]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
   expect(screen.queryByText('one.mkv')).not.toBeInTheDocument();
@@ -441,7 +439,7 @@ it('keeps completed multi-file BT tasks inspectable alongside completed cloud fo
 
 it('renders completed cloud-directory media children with full sizes and playback actions', async () => {
   const user = userEvent.setup();
-  const onCommand = vi.fn();
+  const onAction = vi.fn();
   render(<DownloadQueue
     tasks={[{
       id: 'completed-cloud-directory', name: '已完成媒体目录', kind: 'folder', status: 'completed', progress: 100,
@@ -462,7 +460,7 @@ it('renders completed cloud-directory media children with full sizes and playbac
     }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={onCommand}
+    onAction={onAction}
   />);
 
   await user.click(screen.getByRole('button', { name: '展开 已完成媒体目录' }));
@@ -472,14 +470,14 @@ it('renders completed cloud-directory media children with full sizes and playbac
   expect(taskRow('cached.mp4').querySelector('.child-total')).toHaveTextContent('3 MB');
   expect(screen.queryByText('网盘分享下载失败，请重试或重新解析分享链接')).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: '播放 episode.mp4' }));
-  expect(onCommand).toHaveBeenLastCalledWith('completed-video-child', 'play_videos');
+  expect(onAction).toHaveBeenLastCalledWith({ command: 'play_videos', targets: [{ kind: 'task', taskId: 'completed-video-child' }] });
   await user.click(screen.getByRole('button', { name: '播放 commentary.mp3' }));
-  expect(onCommand).toHaveBeenLastCalledWith('completed-audio-child', 'play_videos');
+  expect(onAction).toHaveBeenLastCalledWith({ command: 'play_videos', targets: [{ kind: 'task', taskId: 'completed-audio-child' }] });
 });
 
 it('keeps each completed file time in its status tooltip alongside full progress', async () => {
   const user = userEvent.setup();
-  const onCommand = vi.fn();
+  const onAction = vi.fn();
   const { container } = render(<DownloadQueue
     tasks={[{
       id: 'completed-time-directory', name: '已完成归档', kind: 'folder', status: 'completed', progress: 100,
@@ -490,7 +488,7 @@ it('keeps each completed file time in its status tooltip alongside full progress
     }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={onCommand}
+    onAction={onAction}
   />);
 
   await user.click(screen.getByRole('button', { name: '展开 已完成归档' }));
@@ -500,7 +498,7 @@ it('keeps each completed file time in its status tooltip alongside full progress
   expect(fileRow).toHaveTextContent('1 MB');
   expect(fileRow.querySelector('.task-progress')).toHaveTextContent('100%');
   await user.click(screen.getByRole('button', { name: '播放 finale.mp4' }));
-  expect(onCommand).toHaveBeenLastCalledWith('completed-time-file', 'play_videos');
+  expect(onAction).toHaveBeenLastCalledWith({ command: 'play_videos', targets: [{ kind: 'task', taskId: 'completed-time-file' }] });
 });
 
 it('keeps completed nested directories on their existing progress display', async () => {
@@ -518,7 +516,7 @@ it('keeps completed nested directories on their existing progress display', asyn
     }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
   await user.click(screen.getByRole('button', { name: '展开 完成根目录' }));
@@ -533,10 +531,9 @@ it('keeps completed nested directories on their existing progress display', asyn
 });
 
 it('uses file operations instead of transfer status for expanded multi-file tasks and removes local path noise', async () => {
+  const onAction = vi.fn();
   const user = userEvent.setup();
-  const onFileSelection = vi.fn();
-  const onFileCancel = vi.fn();
-  render(<DownloadQueue
+  render(<DownloadQueue onAction={onAction}
     tasks={[{
       id: 'torrent-files', name: '演示合集', kind: 'torrent', status: 'downloading', progress: 25,
       files: [
@@ -546,9 +543,6 @@ it('uses file operations instead of transfer status for expanded multi-file task
     }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
-    onFileSelection={onFileSelection}
-    onFileCancel={onFileCancel}
   />);
 
   await user.click(screen.getByRole('button', { name: '展开 演示合集' }));
@@ -562,11 +556,12 @@ it('uses file operations instead of transfer status for expanded multi-file task
   expect(screen.queryByText('1572864 B / 1073741824 B')).not.toBeInTheDocument();
 
   await user.click(screen.getByRole('button', { name: '暂停 episode-01.mkv' }));
-  expect(onFileSelection).toHaveBeenCalledWith('torrent-files', 1, false);
+  expect(onAction).toHaveBeenCalledWith({ command: 'pause', targets: [{ kind: 'bt-files', taskId: 'torrent-files', indices: [1] }] });
   expect(screen.getByRole('button', { name: '暂停 episode-01.mkv' })).toHaveAttribute('title', '暂停此文件下载');
-  expect(screen.getByRole('button', { name: '不下载 episode-01.mkv' })).toHaveAttribute('title', '不下载此文件');
-  await user.click(screen.getByRole('button', { name: '不下载 episode-01.mkv' }));
-  expect(onFileCancel).toHaveBeenCalledWith('torrent-files', 1);
+  await user.click(screen.getByRole('button', { name: '更多操作 episode-01.mkv' }));
+  expect(screen.getByRole('menuitem', { name: '不下载此文件' })).toHaveAttribute('title', '不下载此文件');
+  await user.click(screen.getByRole('menuitem', { name: '不下载此文件' }));
+  expect(onAction).toHaveBeenCalledWith({ command: 'exclude_files', targets: [{ kind: 'bt-files', taskId: 'torrent-files', indices: [1] }] });
   expect(screen.getByRole('button', { name: '继续 readme.txt' })).toBeVisible();
 });
 
@@ -583,7 +578,7 @@ it('groups multi-level BT file paths into separately expandable directories', as
     }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
   await user.click(screen.getByRole('button', { name: '展开 Black Myth' }));
@@ -603,8 +598,9 @@ it('groups multi-level BT file paths into separately expandable directories', as
 });
 
 it('shows a continue operation for selected files when their parent task is paused', async () => {
+  const onAction = vi.fn();
   const user = userEvent.setup();
-  render(<DownloadQueue
+  render(<DownloadQueue onAction={onAction}
     tasks={[{
       id: 'paused-torrent', name: '暂停合集', kind: 'torrent', status: 'paused', progress: 25,
       files: [
@@ -614,8 +610,6 @@ it('shows a continue operation for selected files when their parent task is paus
     }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
-    onFileSelection={() => {}}
   />);
 
   await user.click(screen.getByRole('button', { name: '展开 暂停合集' }));
@@ -624,35 +618,34 @@ it('shows a continue operation for selected files when their parent task is paus
 });
 
 it('distinguishes paused and excluded BT files after the engine deselects both', async () => {
-  const onFileSelection = vi.fn();
-  const onFileCancel = vi.fn();
-  render(<DownloadQueue tasks={[{
+  const onAction = vi.fn();
+  render(<DownloadQueue onAction={onAction} tasks={[{
     id: 'intent-bt', name: '意图合集', kind: 'torrent', status: 'downloading', progress: 25,
     files: [
       { index: 4, path: '/Downloads/paused.bin', resource_relative_path: 'paused.bin', length: 100, completed_length: 25, selected: false, intent: 'paused' },
       { index: 9, path: '/Downloads/excluded.bin', resource_relative_path: 'excluded.bin', length: 100, completed_length: 10, selected: false, intent: 'excluded' },
     ],
-  }]} privacyEnabled={false} selectedTaskId={null} onSelect={vi.fn()} onCommand={vi.fn()}
-    onFileSelection={onFileSelection} onFileCancel={onFileCancel} />);
+  }]} privacyEnabled={false} selectedTaskId={null} onSelect={vi.fn()} />);
 
   await userEvent.click(screen.getByRole('button', { name: '展开 意图合集' }));
   expect(taskState('paused.bin')).toHaveTextContent('已暂停');
   expect(taskState('excluded.bin')).toHaveTextContent('未选择下载');
   await userEvent.click(screen.getByRole('button', { name: '继续 paused.bin' }));
-  expect(onFileSelection).toHaveBeenLastCalledWith('intent-bt', 4, true);
+  expect(onAction).toHaveBeenLastCalledWith({ command: 'resume', targets: [{ kind: 'bt-files', taskId: 'intent-bt', indices: [4] }] });
   await userEvent.click(screen.getByRole('button', { name: '继续 excluded.bin' }));
-  expect(onFileSelection).toHaveBeenLastCalledWith('intent-bt', 9, true);
+  expect(onAction).toHaveBeenLastCalledWith({ command: 'resume', targets: [{ kind: 'bt-files', taskId: 'intent-bt', indices: [9] }] });
   expect(screen.queryByRole('button', { name: '不下载 excluded.bin' })).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: '不下载 paused.bin' }));
-  expect(onFileCancel).toHaveBeenCalledWith('intent-bt', 4);
+  await userEvent.click(screen.getByRole('button', { name: '更多操作 paused.bin' }));
+  await userEvent.click(screen.getByRole('menuitem', { name: '不下载此文件' }));
+  expect(onAction).toHaveBeenCalledWith({ command: 'exclude_files', targets: [{ kind: 'bt-files', taskId: 'intent-bt', indices: [4] }] });
 });
 
 it('keeps the only excluded BT file recoverable without offering an ineffective parent resume', async () => {
-  const onFileSelection = vi.fn();
-  render(<DownloadQueue tasks={[{
+  const onAction = vi.fn();
+  render(<DownloadQueue onAction={onAction} tasks={[{
     id: 'single-excluded', name: '单文件任务', kind: 'magnet', status: 'paused', progress: 25,
     files: [{ index: 7, path: '/Downloads/only.bin', resource_relative_path: 'only.bin', length: 100, completed_length: 25, selected: false, intent: 'excluded' }],
-  }]} privacyEnabled={false} selectedTaskId={null} onSelect={vi.fn()} onCommand={vi.fn()} onFileSelection={onFileSelection} />);
+  }]} privacyEnabled={false} selectedTaskId={null} onSelect={vi.fn()} />);
 
   expect(screen.queryByRole('button', { name: '继续 单文件任务' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: '展开 单文件任务' })).toHaveAttribute('title', '展开文件并选择要继续下载的内容');
@@ -661,70 +654,65 @@ it('keeps the only excluded BT file recoverable without offering an ineffective 
   await userEvent.keyboard('{Escape}');
   await userEvent.click(screen.getByRole('button', { name: '展开 单文件任务' }));
   await userEvent.click(screen.getByRole('button', { name: '继续 only.bin' }));
-  expect(onFileSelection).toHaveBeenCalledWith('single-excluded', 7, true);
+  expect(onAction).toHaveBeenCalledWith({ command: 'resume', targets: [{ kind: 'bt-files', taskId: 'single-excluded', indices: [7] }] });
 });
 
 it.each(['downloading', 'paused'] as const)('opens completed BT files by parent ID and file index while the parent is %s', async status => {
-  const onCommand = vi.fn();
-  const onFileCommand = vi.fn();
-  render(<DownloadQueue tasks={[{
+  const onAction = vi.fn();
+  render(<DownloadQueue onAction={onAction} tasks={[{
     id: 'real-bt', name: '仍有未完成文件', kind: 'torrent', status, progress: 50,
     files: [
       { index: 7, path: '/Downloads/episode.mp4', resource_relative_path: 'episode.mp4', length: 100, completed_length: 100, selected: false, intent: 'excluded' },
       { index: 12, path: '/Downloads/readme.txt', resource_relative_path: 'readme.txt', length: 10, completed_length: 10, selected: false, intent: 'paused' },
       { index: 20, path: '/Downloads/unfinished.bin', resource_relative_path: 'unfinished.bin', length: 100, completed_length: 10, selected: true, intent: 'included' },
     ],
-  }]} privacyEnabled={false} selectedTaskId={null} onSelect={vi.fn()} onCommand={onCommand} onFileCommand={onFileCommand} onFileSelection={vi.fn()} />);
+  }]} privacyEnabled={false} selectedTaskId={null} onSelect={vi.fn()} />);
 
   await userEvent.click(screen.getByRole('button', { name: '展开 仍有未完成文件' }));
   expect(taskState('episode.mp4')).toHaveTextContent('下载完成');
   expect(taskRow('episode.mp4').querySelector('.task-progress')).toHaveTextContent('100%');
   await userEvent.click(screen.getByRole('button', { name: '播放 episode.mp4' }));
-  expect(onFileCommand).toHaveBeenLastCalledWith('real-bt', [7], 'play_videos');
+  expect(onAction).toHaveBeenLastCalledWith({ command: 'play_videos', targets: [{ kind: 'bt-files', taskId: 'real-bt', indices: [7] }] });
   await userEvent.click(screen.getByRole('button', { name: '打开文本 readme.txt' }));
-  expect(onFileCommand).toHaveBeenLastCalledWith('real-bt', [12], 'open_file');
-  expect(onCommand).not.toHaveBeenCalled();
+  expect(onAction).toHaveBeenLastCalledWith({ command: 'open_file', targets: [{ kind: 'bt-files', taskId: 'real-bt', indices: [12] }] });
 });
 
 it('keeps an incomplete excluded file resumable after the selected BT scope completes', async () => {
-  const onFileSelection = vi.fn();
-  render(<DownloadQueue tasks={[{
+  const onAction = vi.fn();
+  render(<DownloadQueue onAction={onAction} tasks={[{
     id: 'completed-scope', name: '选择范围已完成', kind: 'torrent', status: 'completed', progress: 100,
     files: [
       { index: 1, path: 'ready.mp4', resource_relative_path: 'ready.mp4', length: 100, completed_length: 100, selected: true, intent: 'included' },
       { index: 2, path: 'later.bin', resource_relative_path: 'later.bin', length: 100, completed_length: 10, selected: false, intent: 'excluded' },
     ],
-  }]} privacyEnabled={false} selectedTaskId={null} onSelect={vi.fn()} onCommand={vi.fn()} onFileSelection={onFileSelection} />);
+  }]} privacyEnabled={false} selectedTaskId={null} onSelect={vi.fn()} />);
   await userEvent.click(screen.getByRole('button', { name: '展开 选择范围已完成' }));
   expect(taskState('later.bin')).toHaveTextContent('未选择下载');
   expect(taskRow('later.bin').querySelector('.task-progress')).toHaveTextContent('10%');
   await userEvent.click(screen.getByRole('button', { name: '继续 later.bin' }));
-  expect(onFileSelection).toHaveBeenCalledWith('completed-scope', 2, true);
+  expect(onAction).toHaveBeenCalledWith({ command: 'resume', targets: [{ kind: 'bt-files', taskId: 'completed-scope', indices: [2] }] });
 });
 
 it('resumes a failed BT file through the scoped callback instead of retrying the root or pausing it', async () => {
-  const onCommand = vi.fn();
-  const onFileSelection = vi.fn();
-  render(<DownloadQueue tasks={[{
+  const onAction = vi.fn();
+  render(<DownloadQueue onAction={onAction} tasks={[{
     id: 'failed-bt', name: '失败范围', kind: 'torrent', status: 'failed', progress: 20,
     files: [{ index: 7, path: 'retry.bin', resource_relative_path: 'retry.bin', length: 100, completed_length: 20, selected: true, intent: 'included' }],
-  }]} privacyEnabled={false} selectedTaskId={null} onSelect={vi.fn()} onCommand={onCommand} onFileSelection={onFileSelection} />);
+  }]} privacyEnabled={false} selectedTaskId={null} onSelect={vi.fn()} />);
   await userEvent.click(screen.getByRole('button', { name: '展开 失败范围' }));
   expect(screen.queryByRole('button', { name: '重试 retry.bin' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: '继续 retry.bin' })).toHaveAttribute('title', '继续此文件');
   await userEvent.click(screen.getByRole('button', { name: '继续 retry.bin' }));
-  expect(onFileSelection).toHaveBeenCalledWith('failed-bt', 7, true);
-  expect(onCommand).not.toHaveBeenCalled();
+  expect(onAction).toHaveBeenCalledWith({ command: 'resume', targets: [{ kind: 'bt-files', taskId: 'failed-bt', indices: [7] }] });
 });
 
 it('allows pausing and excluding confirmed metadata recovery but not the initial confirmation', async () => {
-  const onFileSelection = vi.fn();
-  const onFileCancel = vi.fn();
+  const onAction = vi.fn();
   const task = {
     id: 'metadata-bt', name: '恢复范围', kind: 'magnet' as const, status: 'awaiting_user' as const, progress: 20,
     files: [{ index: 9, path: 'nested/restoring.bin', resource_relative_path: 'nested/restoring.bin', length: 100, completed_length: 20, selected: true, intent: 'included' as const }],
   };
-  const props = { privacyEnabled: false, selectedTaskId: null, onSelect: vi.fn(), onCommand: vi.fn(), onFileSelection, onFileCancel };
+  const props = { privacyEnabled: false, selectedTaskId: null, onSelect: vi.fn(), onAction };
   const { rerender } = render(<DownloadQueue tasks={[task]} {...props} />);
   await userEvent.click(screen.getByRole('button', { name: '展开 恢复范围' }));
   await userEvent.click(screen.getByRole('button', { name: '展开 nested' }));
@@ -735,27 +723,27 @@ it('allows pausing and excluding confirmed metadata recovery but not the initial
   expectStateDetails('恢复范围', '正在恢复文件信息，请稍后再试。');
   expect(taskState('恢复范围').getAttribute('title')).not.toContain('download.error.btResumePending');
   await userEvent.click(screen.getByRole('button', { name: '暂停 restoring.bin' }));
-  expect(onFileSelection).toHaveBeenCalledWith('metadata-bt', 9, false);
-  await userEvent.click(screen.getByRole('button', { name: '不下载 restoring.bin' }));
-  expect(onFileCancel).toHaveBeenCalledWith('metadata-bt', 9);
+  expect(onAction).toHaveBeenCalledWith({ command: 'pause', targets: [{ kind: 'bt-files', taskId: 'metadata-bt', indices: [9] }] });
+  await userEvent.click(screen.getByRole('button', { name: '更多操作 restoring.bin' }));
+  await userEvent.click(screen.getByRole('menuitem', { name: '不下载此文件' }));
+  expect(onAction).toHaveBeenCalledWith({ command: 'exclude_files', targets: [{ kind: 'bt-files', taskId: 'metadata-bt', indices: [9] }] });
 });
 
 it.each(['cancelled', 'recycled', 'draft'] as const)('hides BT transfer controls under a %s parent while preserving completed media access', async status => {
-  const onFileCommand = vi.fn();
-  render(<DownloadQueue tasks={[{
+  const onAction = vi.fn();
+  render(<DownloadQueue onAction={onAction} tasks={[{
     id: 'blocked-bt', name: '不可控制范围', kind: 'torrent', status, progress: 20,
     files: [
       { index: 1, path: 'paused.bin', resource_relative_path: 'paused.bin', length: 100, completed_length: 20, selected: false, intent: 'paused' },
       { index: 2, path: 'excluded.bin', resource_relative_path: 'excluded.bin', length: 100, completed_length: 20, selected: false, intent: 'excluded' },
       { index: 3, path: 'complete.mp4', resource_relative_path: 'complete.mp4', length: 100, completed_length: 100, selected: true, intent: 'included' },
     ],
-  }]} privacyEnabled={false} selectedTaskId={null} onSelect={vi.fn()} onCommand={vi.fn()}
-    onFileSelection={vi.fn()} onFileCancel={vi.fn()} onFileCommand={onFileCommand} />);
+  }]} privacyEnabled={false} selectedTaskId={null} onSelect={vi.fn()} />);
   await userEvent.click(screen.getByRole('button', { name: '展开 不可控制范围' }));
   expect(within(taskRow('paused.bin')).queryByRole('button')).not.toBeInTheDocument();
   expect(within(taskRow('excluded.bin')).queryByRole('button')).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: '播放 complete.mp4' }));
-  expect(onFileCommand).toHaveBeenCalledWith('blocked-bt', [3], 'play_videos');
+  expect(onAction).toHaveBeenCalledWith({ command: 'play_videos', targets: [{ kind: 'bt-files', taskId: 'blocked-bt', indices: [3] }] });
 });
 
 it('keeps magnet metadata on the compact transfer-metrics row', () => {
@@ -764,7 +752,7 @@ it('keeps magnet metadata on the compact transfer-metrics row', () => {
     tasks={[{ id: 'magnet-1', name: source, source, kind: 'magnet', status: 'downloading', progress: 0, speed: '0 B/s', connections: 0 }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
   expect(screen.getByText('Lanterns.S01E04.1080p.HMAX.WEBRip.AAC5.1.10bits.x265-Rapta')).toBeVisible();
@@ -782,7 +770,7 @@ it('shows the shared loading indicator while a restored cloud task waits for log
     }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
   expectStateDetails('cloud.bin', '恢复网盘登录后继续下载');
@@ -800,7 +788,7 @@ it('renders silent login recovery and native SVIP acceleration as non-error stat
     }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
   expectStateDetails('cloud.bin', '正在自动恢复网盘登录');
   expect(taskState('cloud.bin')).not.toHaveClass('state-failed');
@@ -814,7 +802,7 @@ it('renders silent login recovery and native SVIP acceleration as non-error stat
     }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
   expectStateDetails('cloud.bin', '迅雷网盘任务');
   expect(taskState('cloud.bin')).not.toHaveClass('state-failed');
@@ -830,7 +818,7 @@ it('does not show file-information loading after a magnet transfer has started',
     }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
   expect(screen.getByText('Magnet')).toBeVisible();
@@ -850,7 +838,7 @@ it('does not render a changing BT file-count summary after metadata is available
     }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
   expect(screen.getByText('Magnet')).toBeVisible();
@@ -863,7 +851,7 @@ it('keeps the live magnet metadata stage in the transfer-metrics row', () => {
     tasks={[{ id: 'magnet-stage', name: '磁力下载', source: 'magnet:?xt=urn:btih:0123456789ABCDEF', kind: 'magnet', status: 'downloading', progress: 0, speed: '0 B/s', connections: 0, statusMessage: '正在获取种子信息，暂无节点连接' }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
   expectStateDetails('磁力下载', '正在获取种子信息，暂无节点连接');
@@ -887,7 +875,7 @@ it('labels protocol and cloud-provider tasks without exposing raw protocol links
     ]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
   expect(screen.getByTitle(/ED2K 下载/)).toHaveClass('task-state');
@@ -914,7 +902,7 @@ it('shows transferred bytes, live speed and ETA without exposing peer-count nois
     }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
   expect(taskRow('movie.mkv').querySelector('.task-downloaded')).toHaveTextContent('1 MB');
@@ -937,7 +925,7 @@ it('replaces paused transfer estimates with a single paused label and no status 
       }]}
       selectedTaskId={null}
       onSelect={() => {}}
-      onCommand={() => {}}
+      onAction={() => {}}
     />);
 
     const paused = screen.getByText('已暂停');
@@ -958,7 +946,7 @@ it('shows a failed state with its actionable error in the shared tooltip', () =>
     tasks={[{ id: 'failed-transfer', name: 'archive.zip', kind: 'file', status: 'failed', progress: 30, error: '服务器拒绝连接' }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
   expectStateDetails('archive.zip', '服务器拒绝连接');
@@ -967,7 +955,7 @@ it('shows a failed state with its actionable error in the shared tooltip', () =>
 
 it('offers reauthorization instead of a normal retry for a cloud task blocked by verification', async () => {
   const user = userEvent.setup();
-  const onCommand = vi.fn();
+  const onAction = vi.fn();
   const task = {
     id: 'reauthorize-cloud-task',
     name: 'blocked.zip',
@@ -978,22 +966,22 @@ it('offers reauthorization instead of a normal retry for a cloud task blocked by
     error: '网盘要求完成官方操作验证后重试',
     reauthorization_required: true,
   } as unknown as import('../lib/types').QueueTask;
-  render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onCommand={onCommand} />);
+  render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onAction={onAction} />);
 
   expect(screen.getByRole('button', { name: '重新授权 blocked.zip' })).toBeVisible();
-  expect(screen.getByRole('cell', { name: '重新授权' })).toBeVisible();
+  expect(taskState('blocked.zip')).toHaveTextContent('重新授权');
   expect(screen.queryByRole('button', { name: '重新下载 blocked.zip' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: '更多操作 blocked.zip' }));
   expect(screen.getByRole('menuitem', { name: '重新授权' })).toBeVisible();
   expect(screen.queryByRole('menuitem', { name: '重新下载' })).not.toBeInTheDocument();
 
   await user.click(screen.getByRole('menuitem', { name: '重新授权' }));
-  expect(onCommand).toHaveBeenCalledWith('reauthorize-cloud-task', 'reauthorize');
+  expect(onAction).toHaveBeenCalledWith({ command: 'reauthorize', targets: [{ kind: 'task', taskId: 'reauthorize-cloud-task' }] });
 });
 
 it('offers reopening the share page for a browser-captured download whose link expired', async () => {
   const user = userEvent.setup();
-  const onCommand = vi.fn();
+  const onAction = vi.fn();
   const task = {
     id: 'expired-gofile-task',
     name: 'report.pdf',
@@ -1005,28 +993,28 @@ it('offers reopening the share page for a browser-captured download whose link e
     failure_code: 'gofile_link_expired',
     reauthorization_required: false,
   } as unknown as import('../lib/types').QueueTask;
-  render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onCommand={onCommand} />);
+  render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onAction={onAction} />);
 
   expectStateDetails('report.pdf', 'Gofile 下载链接已过期，请重新打开分享页');
   await user.click(screen.getByRole('button', { name: '重新打开分享页 report.pdf' }));
-  expect(onCommand).toHaveBeenCalledWith('expired-gofile-task', 'reopen_share');
+  expect(onAction).toHaveBeenCalledWith({ command: 'reopen_share', targets: [{ kind: 'task', taskId: 'expired-gofile-task' }] });
   await user.click(screen.getByRole('button', { name: '更多操作 report.pdf' }));
   expect(screen.getByRole('menuitem', { name: '重新打开分享页' })).toBeVisible();
-  expect(screen.getByRole('menuitem', { name: '重新下载' })).toBeVisible();
+  expect(screen.queryByRole('menuitem', { name: '重新下载' })).not.toBeInTheDocument();
 });
 
 it('lets a completed browser-captured download reopen its share page for another file', async () => {
   const user = userEvent.setup();
-  const onCommand = vi.fn();
+  const onAction = vi.fn();
   const task = {
     id: 'done-gofile-task', name: 'report.pdf', kind: 'cloud', status: 'completed', progress: 100,
     source: 'cloud-share://gofile/' + 'a'.repeat(64) + '/' + 'b'.repeat(64),
   } as unknown as import('../lib/types').QueueTask;
-  render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onCommand={onCommand} />);
+  render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onAction={onAction} />);
 
   await user.click(screen.getByRole('button', { name: '更多操作 report.pdf' }));
   await user.click(screen.getByRole('menuitem', { name: '重新打开分享页' }));
-  expect(onCommand).toHaveBeenCalledWith('done-gofile-task', 'reopen_share');
+  expect(onAction).toHaveBeenCalledWith({ command: 'reopen_share', targets: [{ kind: 'task', taskId: 'done-gofile-task' }] });
 });
 
 it('keeps the normal retry for other failed cloud tasks', () => {
@@ -1034,14 +1022,14 @@ it('keeps the normal retry for other failed cloud tasks', () => {
     id: 'plain-failed', name: 'a.zip', kind: 'cloud', status: 'failed', progress: 0,
     source: 'cloud://baidu/file', error: '网络请求失败', failure_code: 'network_error',
   } as unknown as import('../lib/types').QueueTask;
-  render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
+  render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onAction={() => {}} />);
   expect(screen.getByRole('button', { name: '重新下载 a.zip' })).toBeVisible();
   expect(screen.queryByRole('button', { name: /重新打开分享页/ })).not.toBeInTheDocument();
 });
 
 it('opens the directory when a completed task mixes video and other files', async () => {
   const user = userEvent.setup();
-  const onCommand = vi.fn();
+  const onAction = vi.fn();
   const completedTask = {
     id: 'completed-video', name: '纪录片合集', kind: 'torrent' as const, status: 'completed' as const, progress: 100,
     completed_at: 1_788_998_400,
@@ -1054,7 +1042,7 @@ it('opens the directory when a completed task mixes video and other files', asyn
     tasks={[completedTask]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={onCommand}
+    onAction={onAction}
   />);
 
   expectStateDetails('纪录片合集', '2026-09-10 08:00');
@@ -1063,7 +1051,7 @@ it('opens the directory when a completed task mixes video and other files', asyn
   expect(screen.getByText('下载完成')).toBeVisible();
 
   await user.click(screen.getByRole('button', { name: '打开 纪录片合集 所在目录' }));
-  expect(onCommand).toHaveBeenCalledWith('completed-video', 'open_directory');
+  expect(onAction).toHaveBeenCalledWith({ command: 'open_directory', targets: [{ kind: 'task', taskId: 'completed-video' }] });
 });
 
 it.each([
@@ -1072,7 +1060,7 @@ it.each([
   ['image', '查看图片', 'open_file', ['cover.jpg', 'back.png']],
 ] as const)('offers the %s action only when all selected files share that media type', async (type, label, command, names) => {
   const user = userEvent.setup();
-  const onCommand = vi.fn();
+  const onAction = vi.fn();
   const task = {
     id: `completed-${type}-collection`, name: `${type} collection`, kind: 'torrent' as const,
     status: 'completed' as const, progress: 100,
@@ -1081,15 +1069,15 @@ it.each([
       { index: 3, path: 'D:/Downloads/unselected.txt', resource_relative_path: 'unselected.txt', length: 100, completed_length: 0, selected: false },
     ],
   };
-  render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onCommand={onCommand} />);
+  render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onAction={onAction} />);
 
   await user.click(screen.getByRole('button', { name: `${label} ${task.name}` }));
-  expect(onCommand).toHaveBeenCalledWith(task.id, command);
+  expect(onAction).toHaveBeenCalledWith({ command: command, targets: [{ kind: 'task', taskId: task.id }] });
 });
 
 it('opens the directory when completed selected files mix video and audio', async () => {
   const user = userEvent.setup();
-  const onCommand = vi.fn();
+  const onAction = vi.fn();
   const task = {
     id: 'completed-mixed-media', name: 'mixed media', kind: 'torrent' as const,
     status: 'completed' as const, progress: 100,
@@ -1098,10 +1086,10 @@ it('opens the directory when completed selected files mix video and audio', asyn
       { index: 2, path: 'D:/Downloads/soundtrack.mp3', resource_relative_path: 'soundtrack.mp3', length: 100, completed_length: 100, selected: true },
     ],
   };
-  render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onCommand={onCommand} />);
+  render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onAction={onAction} />);
 
   await user.click(screen.getByRole('button', { name: '打开 mixed media 所在目录' }));
-  expect(onCommand).toHaveBeenCalledWith(task.id, 'open_directory');
+  expect(onAction).toHaveBeenCalledWith({ command: 'open_directory', targets: [{ kind: 'task', taskId: task.id }] });
 });
 
 it.each([
@@ -1110,7 +1098,7 @@ it.each([
   ['audio', '播放音乐', 'play_videos', ['track.mp3', 'nested/bonus.flac']],
 ] as const)('classifies every descendant of a completed %s directory', async (type, label, command, names) => {
   const user = userEvent.setup();
-  const onCommand = vi.fn();
+  const onAction = vi.fn();
   const task = {
     id: `completed-${type}-directory`, name: `${type} directory`, kind: 'folder' as const,
     status: 'completed' as const, progress: 100,
@@ -1120,15 +1108,15 @@ it.each([
         children: [{ id: `${type}-second`, name: names[1].split('/').at(-1)!, kind: 'cloud' as const, status: 'completed' as const, progress: 100 }] },
     ],
   };
-  render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onCommand={onCommand} />);
+  render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onAction={onAction} />);
 
   await user.click(screen.getByRole('button', { name: `${label} ${task.name}` }));
-  expect(onCommand).toHaveBeenCalledWith(task.id, command);
+  expect(onAction).toHaveBeenCalledWith({ command: command, targets: [{ kind: 'task', taskId: task.id }] });
 });
 
 it('opens a completed directory when descendant files have different types', async () => {
   const user = userEvent.setup();
-  const onCommand = vi.fn();
+  const onAction = vi.fn();
   const task = {
     id: 'completed-mixed-directory', name: 'mixed directory', kind: 'folder' as const,
     status: 'completed' as const, progress: 100,
@@ -1138,15 +1126,15 @@ it('opens a completed directory when descendant files have different types', asy
         children: [{ id: 'mixed-song', name: 'track.mp3', kind: 'cloud' as const, status: 'completed' as const, progress: 100 }] },
     ],
   };
-  render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onCommand={onCommand} />);
+  render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onAction={onAction} />);
 
   await user.click(screen.getByRole('button', { name: '打开 mixed directory 所在目录' }));
-  expect(onCommand).toHaveBeenCalledWith(task.id, 'open_directory');
+  expect(onAction).toHaveBeenCalledWith({ command: 'open_directory', targets: [{ kind: 'task', taskId: task.id }] });
 });
 
 it('opens the download directory for a completed task without video files', async () => {
   const user = userEvent.setup();
-  const onCommand = vi.fn();
+  const onAction = vi.fn();
   render(<DownloadQueue
     tasks={[{
       id: 'completed-archive', name: 'archive.zip', kind: 'file', status: 'completed', progress: 100,
@@ -1155,17 +1143,17 @@ it('opens the download directory for a completed task without video files', asyn
     }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={onCommand}
+    onAction={onAction}
   />);
 
   expect(taskRow('archive.zip').querySelector('.task-total')).toHaveTextContent('1.5 MB');
   await user.click(screen.getByRole('button', { name: '打开 archive.zip 所在目录' }));
-  expect(onCommand).toHaveBeenCalledWith('completed-archive', 'open_directory');
+  expect(onAction).toHaveBeenCalledWith({ command: 'open_directory', targets: [{ kind: 'task', taskId: 'completed-archive' }] });
 });
 
 it('opens only completed images with the associated application and other files by directory', async () => {
   const user = userEvent.setup();
-  const onCommand = vi.fn();
+  const onAction = vi.fn();
   render(<DownloadQueue
     tasks={[
       {
@@ -1187,17 +1175,17 @@ it('opens only completed images with the associated application and other files 
     ]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={onCommand}
+    onAction={onAction}
   />);
 
   await user.click(screen.getByRole('button', { name: '打开 notes.txt 所在目录' }));
-  expect(onCommand).toHaveBeenLastCalledWith('completed-text', 'open_directory');
+  expect(onAction).toHaveBeenLastCalledWith({ command: 'open_directory', targets: [{ kind: 'task', taskId: 'completed-text' }] });
   await user.click(screen.getByRole('button', { name: '查看图片 cover.png' }));
-  expect(onCommand).toHaveBeenLastCalledWith('completed-image', 'open_file');
+  expect(onAction).toHaveBeenLastCalledWith({ command: 'open_file', targets: [{ kind: 'task', taskId: 'completed-image' }] });
   await user.click(screen.getByRole('button', { name: '打开 guide.pdf 所在目录' }));
-  expect(onCommand).toHaveBeenLastCalledWith('completed-pdf', 'open_directory');
+  expect(onAction).toHaveBeenLastCalledWith({ command: 'open_directory', targets: [{ kind: 'task', taskId: 'completed-pdf' }] });
   await user.click(screen.getByRole('button', { name: '打开 report.docx 所在目录' }));
-  expect(onCommand).toHaveBeenLastCalledWith('completed-office', 'open_directory');
+  expect(onAction).toHaveBeenLastCalledWith({ command: 'open_directory', targets: [{ kind: 'task', taskId: 'completed-office' }] });
 });
 
 it('classifies completed local filenames without treating hash or question-mark characters as URL syntax', () => {
@@ -1222,7 +1210,7 @@ it('classifies completed local filenames without treating hash or question-mark 
     ]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
   expect(screen.getByRole('button', { name: '打开 notes#1.txt 所在目录' })).toBeVisible();
@@ -1233,7 +1221,7 @@ it('classifies completed local filenames without treating hash or question-mark 
 
 it('offers cleanup retry only from the typed completed-task state', async () => {
   const user = userEvent.setup();
-  const onCommand = vi.fn();
+  const onAction = vi.fn();
   render(<DownloadQueue
     tasks={[
       {
@@ -1248,16 +1236,16 @@ it('offers cleanup retry only from the typed completed-task state', async () => 
     ]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={onCommand}
+    onAction={onAction}
   />);
 
   await user.click(screen.getByRole('button', { name: '重试网盘清理 pending.bin' }));
-  expect(onCommand).toHaveBeenLastCalledWith('cleanup-pending', 'retry_cleanup');
+  expect(onAction).toHaveBeenLastCalledWith({ command: 'retry_cleanup', targets: [{ kind: 'task', taskId: 'cleanup-pending' }] });
   expect(screen.queryByRole('button', { name: '重试网盘清理 done.bin' })).not.toBeInTheDocument();
 
   await user.click(screen.getByRole('button', { name: '更多操作 pending.bin' }));
   await user.click(screen.getByRole('menuitem', { name: '重试网盘清理' }));
-  expect(onCommand).toHaveBeenLastCalledWith('cleanup-pending', 'retry_cleanup');
+  expect(onAction).toHaveBeenLastCalledWith({ command: 'retry_cleanup', targets: [{ kind: 'task', taskId: 'cleanup-pending' }] });
 });
 
 it('keeps permanent deletion in the menu while the row exposes pause and more actions', async () => {
@@ -1266,7 +1254,7 @@ it('keeps permanent deletion in the menu while the row exposes pause and more ac
     tasks={[{ id: 'active-actions', name: 'game.zip', kind: 'file', status: 'downloading', progress: 25 }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
   expect(screen.getByRole('button', { name: '暂停 game.zip' })).toBeVisible();
@@ -1279,12 +1267,12 @@ it('keeps permanent deletion in the menu while the row exposes pause and more ac
 
 it('offers real state-aware commands when an active task is right-clicked', async () => {
   const user = userEvent.setup();
-  const onCommand = vi.fn();
+  const onAction = vi.fn();
   render(<DownloadQueue
     tasks={[{ id: 'active-1', name: 'game.zip', source: 'https://example.com/game.zip', kind: 'file', status: 'downloading', progress: 25 }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={onCommand}
+    onAction={onAction}
   />);
 
   fireEvent.contextMenu(screen.getByText('game.zip'), { clientX: 280, clientY: 180 });
@@ -1295,7 +1283,7 @@ it('offers real state-aware commands when an active task is right-clicked', asyn
   expect(screen.queryByRole('menuitem', { name: '重新下载' })).not.toBeInTheDocument();
 
   await user.click(screen.getByRole('menuitem', { name: '暂停' }));
-  expect(onCommand).toHaveBeenCalledWith('active-1', 'pause');
+  expect(onAction).toHaveBeenCalledWith({ command: 'pause', targets: [{ kind: 'task', taskId: 'active-1' }] });
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 });
 
@@ -1309,7 +1297,7 @@ it.each([
     tasks={[{ id: `${status}-normal`, name: `${label}-普通任务`, kind: 'file', status, progress: status === 'completed' || status === 'recycled' ? 100 : 0 }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
     privacyEnabled={false}
   />);
 
@@ -1321,7 +1309,7 @@ it.each([
     tasks={[{ id: `${status}-normal`, name: `${label}-普通任务`, kind: 'file', status, progress: status === 'completed' || status === 'recycled' ? 100 : 0 }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
     privacyEnabled
   />);
   fireEvent.contextMenu(container.querySelector(`[data-task-id="${status}-normal"] .task-row`)!);
@@ -1336,13 +1324,13 @@ it.each([
   ['回收站', 'recycled' as const],
 ])('shows the matching privacy move command for a private %s task only when privacy downloads are enabled', (label, status) => {
   const task = { id: `${status}-private`, name: `${label}-隐私任务`, kind: 'file' as const, status, progress: status === 'completed' || status === 'recycled' ? 100 : 0, is_private: true };
-  const { container, rerender } = render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} privacyEnabled={false} />);
+  const { container, rerender } = render(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onAction={() => {}} privacyEnabled={false} />);
 
   fireEvent.contextMenu(container.querySelector(`[data-task-id="${status}-private"] .task-row`)!);
   expect(screen.queryByRole('menuitem', { name: '移入隐私下载' })).not.toBeInTheDocument();
   expect(screen.queryByRole('menuitem', { name: '移入普通下载' })).not.toBeInTheDocument();
 
-  rerender(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} privacyEnabled />);
+  rerender(<DownloadQueue tasks={[task]} selectedTaskId={null} onSelect={() => {}} onAction={() => {}} privacyEnabled />);
   fireEvent.contextMenu(container.querySelector(`[data-task-id="${status}-private"] .task-row`)!);
   expect(screen.getByRole('menuitem', { name: '移入普通下载' })).toBeVisible();
   expect(screen.queryByRole('menuitem', { name: '移入隐私下载' })).not.toBeInTheDocument();
@@ -1357,35 +1345,34 @@ it('shows both privacy actions for a mixed multi-selection and forwards the requ
     ]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
-    onBatchCommand={onBatchCommand}
+    onAction={onBatchCommand}
     privacyEnabled
   />);
 
-  fireEvent.click(screen.getByText('普通任务'));
+  fireEvent.click(taskRow('普通任务'));
   fireEvent.click(screen.getByText('隐私任务'), { ctrlKey: true });
   fireEvent.contextMenu(screen.getByText('普通任务'));
   expect(screen.getByRole('menuitem', { name: '移入隐私下载' })).toBeVisible();
   expect(screen.getByRole('menuitem', { name: '移入普通下载' })).toBeVisible();
 
   fireEvent.click(screen.getByRole('menuitem', { name: '移入隐私下载' }));
-  expect(onBatchCommand).toHaveBeenCalledWith(['ordinary', 'private'], 'move_to_private');
+  expect(onBatchCommand).toHaveBeenCalledWith({ command: 'move_to_private', targets: [{ kind: 'task', taskId: 'ordinary' }] });
 });
 
 it('offers permanent deletion for an invalid link left unsubmitted in parsing state', async () => {
   const user = userEvent.setup();
-  const onCommand = vi.fn();
+  const onAction = vi.fn();
   render(<DownloadQueue
     tasks={[{ id: 'invalid-link', name: '非法下载链接', source: 'not-a-download-link', kind: 'file', status: 'parsing', progress: 0 }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={onCommand}
+    onAction={onAction}
   />);
 
   fireEvent.contextMenu(screen.getByText('非法下载链接'));
   await user.click(screen.getByRole('menuitem', { name: '删除任务' }));
 
-  expect(onCommand).toHaveBeenCalledWith('invalid-link', 'delete');
+  expect(onAction).toHaveBeenCalledWith({ command: 'delete', targets: [{ kind: 'task', taskId: 'invalid-link' }] });
 });
 
 it('keeps modifier-selected tasks together and exposes only batch-safe menu actions', async () => {
@@ -1398,11 +1385,10 @@ it('keeps modifier-selected tasks together and exposes only batch-safe menu acti
     ]}
     selectedTaskId={null}
     onSelect={onSelect}
-    onCommand={() => {}}
-    onBatchCommand={onBatchCommand}
+    onAction={onBatchCommand}
   />);
 
-  fireEvent.click(screen.getByText('first.zip'));
+  fireEvent.click(taskRow('first.zip'));
   fireEvent.click(screen.getByText('second.zip'), { ctrlKey: true });
 
   const firstRow = screen.getByText('first.zip').closest('.task-row');
@@ -1412,15 +1398,15 @@ it('keeps modifier-selected tasks together and exposes only batch-safe menu acti
 
   fireEvent.contextMenu(screen.getByText('first.zip'), { clientX: 280, clientY: 180 });
   expect(screen.getByRole('menu', { name: '已选择 2 个任务任务菜单' })).toBeVisible();
-  expect(screen.getByRole('menuitem', { name: '开始下载' })).toBeVisible();
-  expect(screen.getByRole('menuitem', { name: '暂停' })).toBeVisible();
-  expect(screen.getByRole('menuitem', { name: '删除' })).toBeVisible();
+  expect(screen.getByRole('menuitem', { name: '继续 1' })).toBeVisible();
+  expect(screen.getByRole('menuitem', { name: '暂停 1' })).toBeVisible();
+  expect(screen.getByRole('menuitem', { name: '删除任务' })).toBeVisible();
   expect(screen.getByRole('menuitem', { name: '复制下载链接' })).toBeVisible();
   expect(screen.queryByRole('menuitem', { name: '打开下载目录' })).not.toBeInTheDocument();
   expect(screen.queryByRole('menuitem', { name: '查看任务详情' })).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('menuitem', { name: '复制下载链接' }));
-  expect(onBatchCommand).toHaveBeenCalledWith(['running-1', 'paused-2'], 'copy_link');
+  expect(onBatchCommand).toHaveBeenCalledWith({ command: 'copy_link', targets: [{ kind: 'task', taskId: 'running-1' }, { kind: 'task', taskId: 'paused-2' }] });
 });
 
 it('reports the full Ctrl-click selection to its task-list parent', () => {
@@ -1434,10 +1420,10 @@ it('reports the full Ctrl-click selection to its task-list parent', () => {
     selectedTaskId={null}
     onSelect={() => {}}
     onSelectionChange={onSelectionChange}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
-  fireEvent.click(screen.getByText('first.zip'));
+  fireEvent.click(taskRow('first.zip'));
   fireEvent.click(screen.getByText('second.zip'), { ctrlKey: true });
 
   expect(onSelectionChange).toHaveBeenLastCalledWith(['select-1', 'select-2']);
@@ -1457,14 +1443,14 @@ it('keeps the original selection anchor when Shift follows a Ctrl multi-selectio
       selectedTaskIds={selectedTaskIds}
       onSelect={() => {}}
       onSelectionChange={(ids) => setSelectedTaskIds([...ids])}
-      onCommand={() => {}}
+      onAction={() => {}}
       onReorder={() => {}}
     />;
   }
 
   render(<ControlledQueue />);
 
-  fireEvent.click(screen.getByText('first.zip'));
+  fireEvent.click(taskRow('first.zip'));
   fireEvent.click(screen.getByText('second.zip'), { ctrlKey: true });
   expect(document.querySelectorAll('.task-row[aria-selected="true"]')).toHaveLength(2);
 
@@ -1486,21 +1472,21 @@ it('honors document-level modifier keys when a WebView click omits them', () => 
       selectedTaskIds={selectedTaskIds}
       onSelect={() => {}}
       onSelectionChange={(ids) => setSelectedTaskIds([...ids])}
-      onCommand={() => {}}
+      onAction={() => {}}
       onReorder={() => {}}
     />;
   }
 
   render(<ControlledQueue />);
-  fireEvent.click(screen.getByText('first.zip'));
+  fireEvent.click(taskRow('first.zip'));
 
   fireEvent.keyDown(document, { key: 'Control' });
-  fireEvent.click(screen.getByText('second.zip'));
+  fireEvent.click(taskRow('second.zip'));
   fireEvent.keyUp(document, { key: 'Control' });
   expect(document.querySelectorAll('.task-row[aria-selected="true"]')).toHaveLength(2);
 
   fireEvent.keyDown(document, { key: 'Shift' });
-  fireEvent.click(screen.getByText('third.zip'));
+  fireEvent.click(taskRow('third.zip'));
   fireEvent.keyUp(document, { key: 'Shift' });
   expect(document.querySelectorAll('.task-row[aria-selected="true"]')).toHaveLength(3);
 });
@@ -1527,7 +1513,7 @@ it('does not turn a Ctrl-click into a task drag', () => {
       selectedTaskIds={selectedTaskIds}
       onSelect={() => {}}
       onSelectionChange={(ids) => setSelectedTaskIds([...ids])}
-      onCommand={() => {}}
+      onAction={() => {}}
       onReorder={() => {}}
     />;
   }
@@ -1559,10 +1545,10 @@ it('selects a contiguous task range with Shift-click', () => {
     ]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
-  fireEvent.click(screen.getByText('one.zip'));
+  fireEvent.click(taskRow('one.zip'));
   fireEvent.click(screen.getByText('three.zip'), { shiftKey: true });
 
   expect(document.querySelectorAll('.task-row[aria-selected="true"]')).toHaveLength(3);
@@ -1573,7 +1559,7 @@ it('offers terminal-task deletion without showing invalid transfer commands', ()
     tasks={[{ id: 'done-1', name: 'finished.iso', source: 'https://example.com/finished.iso', kind: 'file', status: 'completed', progress: 100 }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
   fireEvent.contextMenu(screen.getByText('finished.iso'));
@@ -1589,7 +1575,7 @@ it('omits terminal status text from the more-menu header', () => {
     tasks={[{ id: 'done-menu-1', name: 'wallpaper 4.jpg', kind: 'file', status: 'completed', progress: 100 }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
   fireEvent.contextMenu(screen.getByText('wallpaper 4.jpg'));
@@ -1604,7 +1590,7 @@ it('dismisses the task menu with Escape', () => {
     tasks={[folderTask]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
   fireEvent.contextMenu(screen.getByText('Season 1'));
@@ -1618,7 +1604,7 @@ it('uses the same deletion action for a legacy recycled task', () => {
     tasks={[{ id: 'recycled-1', name: 'old.iso', kind: 'file', status: 'recycled', progress: 100 }]}
     selectedTaskId={null}
     onSelect={() => {}}
-    onCommand={() => {}}
+    onAction={() => {}}
   />);
 
   fireEvent.contextMenu(screen.getByText('old.iso'));
@@ -1627,39 +1613,98 @@ it('uses the same deletion action for a legacy recycled task', () => {
   expect(screen.queryByRole('menuitem', { name: '重新下载' })).not.toBeInTheDocument();
 });
 
+it('keeps a row more menu scoped to that row without changing an existing multi-selection', async () => {
+  const onAction = vi.fn();
+  const onSelectionChange = vi.fn();
+  const tasks = [
+    { id: 'one', name: 'one.zip', source: 'https://example.test/one', kind: 'file' as const, status: 'downloading' as const, progress: 10 },
+    { id: 'two', name: 'two.zip', source: 'https://example.test/two', kind: 'file' as const, status: 'paused' as const, progress: 20 },
+  ];
+  render(<DownloadQueue tasks={tasks} privacyEnabled={false} selectedTaskId="one" selectedTaskIds={['one', 'two']}
+    onSelect={vi.fn()} onSelectionChange={onSelectionChange} onAction={onAction} />);
+  await userEvent.click(screen.getByRole('button', { name: '更多操作 one.zip' }));
+  expect(screen.getByRole('menu', { name: 'one.zip任务菜单' })).toBeVisible();
+  await userEvent.click(screen.getByRole('menuitem', { name: '暂停' }));
+  expect(onAction).toHaveBeenCalledWith({ command: 'pause', targets: [{ kind: 'task', taskId: 'one' }] });
+  expect(onSelectionChange).not.toHaveBeenCalled();
+  expect(taskRow('one.zip')).toHaveAttribute('aria-selected', 'true');
+  expect(taskRow('two.zip')).toHaveAttribute('aria-selected', 'true');
+  fireEvent.contextMenu(taskRow('one.zip'));
+  expect(screen.getByRole('menu', { name: '已选择 2 个任务任务菜单' })).toBeVisible();
+});
+
+it('re-resolves open menus on live updates without stealing keyboard focus', async () => {
+  const onAction = vi.fn();
+  const base = { id: 'live', name: 'live.zip', source: 'https://example.test/live', kind: 'file' as const, status: 'downloading' as const, progress: 10 };
+  const props = { privacyEnabled: false, selectedTaskId: null, onSelect: vi.fn(), onAction };
+  const { rerender } = render(<DownloadQueue tasks={[base]} {...props} />);
+  await userEvent.click(screen.getByRole('button', { name: '更多操作 live.zip' }));
+  await userEvent.keyboard('{ArrowDown}');
+  expect(screen.getByRole('menuitem', { name: '打开下载目录' })).toHaveFocus();
+  rerender(<DownloadQueue tasks={[{ ...base, progress: 30 }]} {...props} />);
+  expect(screen.getByRole('menuitem', { name: '打开下载目录' })).toHaveFocus();
+  rerender(<DownloadQueue tasks={[{ ...base, status: 'paused' }]} {...props} />);
+  expect(screen.queryByRole('menuitem', { name: '暂停' })).not.toBeInTheDocument();
+  expect(screen.getByRole('menuitem', { name: '打开下载目录' })).toHaveFocus();
+  await userEvent.click(screen.getByRole('menuitem', { name: '继续' }));
+  expect(onAction).toHaveBeenCalledWith({ command: 'resume', targets: [{ kind: 'task', taskId: 'live' }] });
+});
+
+it('uses icon-only controls and a scoped menu for BT directories and leaves', async () => {
+  const onAction = vi.fn();
+  render(<DownloadQueue tasks={[{
+    id: 'bt-icons', name: 'BT tree', kind: 'torrent', status: 'downloading', progress: 20,
+    files: [
+      { index: 3, path: '/Downloads/sub/one.bin', resource_relative_path: 'sub/one.bin', length: 100, completed_length: 20, selected: true, intent: 'included' },
+      { index: 7, path: '/Downloads/sub/two.bin', resource_relative_path: 'sub/two.bin', length: 100, completed_length: 20, selected: false, intent: 'paused' },
+    ],
+  }]} privacyEnabled={false} selectedTaskId={null} onSelect={vi.fn()} onAction={onAction} />);
+  await userEvent.click(screen.getByRole('button', { name: '展开 BT tree' }));
+  await userEvent.click(screen.getByRole('button', { name: '展开 sub' }));
+  for (const name of ['BT tree', 'sub', 'one.bin', 'two.bin']) {
+    const buttons = taskRow(name).querySelectorAll('.task-actions button, .child-actions button');
+    expect(buttons).toHaveLength(2);
+    buttons.forEach(button => { expect(button.textContent).toBe(''); expect(button.querySelector('svg')).not.toBeNull(); });
+  }
+  fireEvent.contextMenu(taskRow('sub'));
+  expect(screen.getByRole('menuitem', { name: '暂停 1' })).toHaveAttribute('title', expect.stringContaining('1/2 个文件'));
+  await userEvent.click(screen.getByRole('menuitem', { name: '暂停 1' }));
+  expect(onAction).toHaveBeenCalledWith({ command: 'pause', targets: [{ kind: 'bt-files', taskId: 'bt-icons', indices: [3] }] });
+});
+
 it('opens details when the task name is clicked', async () => {
   const user = userEvent.setup();
   const onSelect = vi.fn();
-  const onCommand = vi.fn();
+  const onAction = vi.fn();
   render(<DownloadQueue
     tasks={[{ id: 'task-1', name: 'archive.zip', kind: 'file', status: 'queued', progress: 0 }]}
     selectedTaskId={null}
     onSelect={onSelect}
-    onCommand={onCommand}
+    onAction={onAction}
   />);
 
   await user.click(screen.getByText('archive.zip'));
-  expect(onSelect).toHaveBeenCalledWith('task-1');
-  expect(onCommand).toHaveBeenCalledWith('task-1', 'details');
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(onAction).toHaveBeenCalledWith({ command: 'details', targets: [{ kind: 'task', taskId: 'task-1' }] });
 });
 
 it('emits details only after its right-click menu item is selected', async () => {
   const user = userEvent.setup();
   const onSelect = vi.fn();
-  const onCommand = vi.fn();
+  const onAction = vi.fn();
   render(<DownloadQueue
     tasks={[{ id: 'task-1', name: 'archive.zip', kind: 'file', status: 'queued', progress: 0 }]}
     selectedTaskId={null}
     onSelect={onSelect}
-    onCommand={onCommand}
+    onAction={onAction}
   />);
 
   fireEvent.contextMenu(screen.getByText('archive.zip'));
   expect(onSelect).toHaveBeenCalledWith('task-1');
-  expect(onCommand).not.toHaveBeenCalled();
+  expect(onAction).not.toHaveBeenCalled();
   await user.click(screen.getByRole('menuitem', { name: '查看任务详情' }));
-  expect(onCommand).toHaveBeenCalledTimes(1);
-  expect(onCommand).toHaveBeenCalledWith('task-1', 'details');
+  expect(onAction).toHaveBeenCalledTimes(1);
+  expect(onAction).toHaveBeenCalledWith({ command: 'details', targets: [{ kind: 'task', taskId: 'task-1' }] });
 });
 
 it.each([
@@ -1667,21 +1712,21 @@ it.each([
   ['download.xunlei.accelerating', '迅雷网盘任务'],
 ])('localizes the Mac native channel status %s', (statusMessage, label) => {
   render(<DownloadQueue tasks={[{ id: 'native', name: 'file.bin', source: 'cloud://xunlei/file', kind: 'cloud', status: 'downloading', progress: 20, statusMessage }]}
-    selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
+    selectedTaskId={null} onSelect={() => {}} onAction={() => {}} />);
   expectStateDetails('file.bin', label);
   expect(screen.queryByText(statusMessage)).not.toBeInTheDocument();
 });
 
 it('marks a public MEGA link download that uses the account quota', () => {
   render(<DownloadQueue tasks={[{ id: 'mega', name: 'file.bin', source: 'cloud-share://mega/file/AbC12345/AbC12345', kind: 'cloud', status: 'downloading', progress: 20, statusMessage: 'download.mega.accountQuota' }]}
-    selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
+    selectedTaskId={null} onSelect={() => {}} onAction={() => {}} />);
   expectStateDetails('file.bin', '使用 MEGA 账号配额');
   expect(screen.queryByText('download.mega.accountQuota')).not.toBeInTheDocument();
 });
 
 it('keeps the Mac native channel fallback reason available after a quick download finishes', () => {
   const task = { id: 'file', name: 'file.bin', kind: 'cloud' as const, statusMessage: 'download.xunlei.incompatibleFallback' };
-  const props = { selectedTaskId: null, onSelect() {}, onCommand() {} };
+  const props = { selectedTaskId: null, onSelect() {}, onAction() {} };
   const reason = '本机迅雷引擎接口不兼容，已改用内置 aria2 下载。下载仍遵守任务的代理设置。';
   const { rerender } = render(<DownloadQueue {...props} tasks={[{ ...task, status: 'downloading', progress: 5 }]} />);
   expectStateDetails('file.bin', reason);
@@ -1696,7 +1741,7 @@ it('shows the Mac native channel failure for both the directory and its expanded
   render(<DownloadQueue tasks={[{
     id: 'dir', name: 'files', kind: 'folder', status: 'failed', progress: 5, error,
     children: [{ id: 'leaf', name: 'video.mp4', kind: 'cloud', status: 'failed', progress: 5, error }],
-  }]} privacyEnabled={false} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
+  }]} privacyEnabled={false} selectedTaskId={null} onSelect={() => {}} onAction={() => {}} />);
   expectStateDetails('files', message);
   await userEvent.click(screen.getByRole('button', { name: '展开 files' }));
   expectStateDetails('video.mp4', message);
@@ -1707,7 +1752,7 @@ it('shows a Mac native channel fallback on the affected file in an expanded dire
   render(<DownloadQueue tasks={[{
     id: 'dir', name: 'files', kind: 'folder', status: 'downloading', progress: 5,
     children: [{ id: 'leaf', name: 'video.mp4', kind: 'cloud', status: 'downloading', progress: 5, statusMessage }],
-  }]} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
+  }]} selectedTaskId={null} onSelect={() => {}} onAction={() => {}} />);
   await userEvent.click(screen.getByRole('button', { name: '展开 files' }));
   expect(screen.getByText(/已改用内置 aria2 下载/)).toBeVisible();
 });

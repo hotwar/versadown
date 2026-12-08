@@ -61,7 +61,11 @@
 .queue-table .state-downloading > .task-state { color: var(--vd-accent); }
 .queue-table .state-completed .progress-track > i { background: var(--vd-sage); }
 .queue-table .state-paused .progress-track > i { background: var(--vd-muted); }
-.queue-table :is(.task-quick-action,.completed-quick-action) { display: block; width: auto; max-width: 58px; min-width: 32px; padding: 0 4px; font-size: 11px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue-table :is(.task-quick-action,.completed-quick-action) { display: grid; width: 26px; min-width: 26px; height: 28px; padding: 0; }
+.queue-table :is(.task-actions,.child-actions) button:focus-visible { outline: 2px solid var(--vd-accent); outline-offset: -2px; }
+.queue-table :is(.task-actions,.child-actions) button:disabled { opacity: .45; }
+.queue-action-notice { display: grid; width: 26px; height: 28px; place-items: center; color: var(--vd-muted); }
+.task-menu-notice { max-width: 260px; margin: 4px 7px 7px; color: var(--vd-muted); font-size: 11px; line-height: 1.5; white-space: normal; }
 .queue-table :is(.children,.queue-tree-node,.queue-tree-children) { overflow: visible; border: 0; background: transparent; }
 .queue-table .child-name { gap: 8px; border-left: 1px solid var(--vd-line); }
 .queue-table .child-name > svg { flex: none; }

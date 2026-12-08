@@ -115,7 +115,7 @@ it.each([
     ],
   };
   const { container } = render(<>
-    <DownloadQueue tasks={[task]} privacyEnabled={false} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />
+    <DownloadQueue tasks={[task]} privacyEnabled={false} selectedTaskId={null} onSelect={() => {}} onAction={() => {}} />
     <TaskDetails task={task} />
   </>);
   const queue = within(container.querySelector<HTMLElement>('.download-queue')!);
