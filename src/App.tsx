@@ -42,7 +42,7 @@ import { applyMainWindowDpiSizing, installMainWindowFrame } from './lib/mainWind
 import { taskTransferBytes } from './lib/taskMetrics';
 import { settleTaskOperations } from './lib/taskBatch';
 import { t, useTranslation } from './i18n';
-import { BrandMark, Dialog, Icon, StatusRegion, TooltipProvider, useFeedback } from './ui';
+import { BrandMark, Dialog, GlassActionButton, Icon, StatusRegion, TooltipProvider, useFeedback } from './ui';
 import { version } from '../src-tauri/tauri.conf.json';
 import { TaskSearchDialog } from './components/TaskSearchDialog';
 import { GettingStarted, guideDismissedKey } from './components/GettingStarted';
@@ -1803,7 +1803,7 @@ export function App() {
           <div className="workspace-feedback" ref={setHeaderFeedbackHost} data-window-no-drag>{workspaceFeedback}</div>
           <div ref={searchDropTarget} className="workspace-top-actions" data-window-no-drag>
             <button type="button" className="vd-secondary open-search" aria-label={t('ui.workspace.search')} data-tooltip={t('ui.workspace.search') + ' · ⌘/Ctrl+K'} aria-keyshortcuts="Meta+K Control+K" aria-haspopup="dialog" onClick={() => setHeaderPanel('search')}><Icon name="search" /></button>
-            <button type="button" className="vd-cta open-new" data-tooltip={t('ui.workspace.new') + ' · ⌘/Ctrl+N'} aria-keyshortcuts="Meta+N Control+N" aria-haspopup="dialog" onClick={() => { setNewDownloadOpen(true); }}><Icon name="plus" size={14} />{t('ui.workspace.new')}</button>
+            <GlassActionButton type="button" className="open-new" data-tooltip={t('ui.workspace.new') + ' · ⌘/Ctrl+N'} aria-keyshortcuts="Meta+N Control+N" aria-haspopup="dialog" onClick={() => { setNewDownloadOpen(true); }}><Icon name="plus" size={14} />{t('ui.workspace.new')}</GlassActionButton>
           </div>
           <div className="window-controls" aria-label={t('window.controls')}>
             <button aria-label={t('window.minimize')} title={t('window.minimize')} onClick={() => void runWindowAction('minimize')}><WindowIcon kind="minimize" /></button>

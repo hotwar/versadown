@@ -36,6 +36,12 @@
   --vd-primary-hover: linear-gradient(160deg, #e4f0f9, #c4dced);
   --vd-primary-text: #203d57;
   --vd-primary-shadow: inset 0 1px 1px var(--vd-shine), inset 0 -1px 1px rgb(75 111 146 / .20), 0 4px 9px rgb(70 103 135 / .16);
+  /* Both download actions share the existing per-theme glass palette. */
+  --vd-cta-fill: var(--vd-primary-fill);
+  --vd-cta-hover-fill: var(--vd-primary-hover);
+  --vd-cta-label: var(--vd-primary-text);
+  --vd-cta-elevation: var(--vd-primary-shadow);
+  --vd-cta-edge: var(--vd-glass-edge);
   --vd-mask-surface: rgb(45 61 75 / .14);
   --vd-dialog-surface: rgb(239 245 249 / .96);
   --vd-search-surface: linear-gradient(180deg, rgb(195 207 216 / .76), rgb(233 240 245 / .90));
@@ -106,6 +112,18 @@
   --vd-private-highlight: #3b3030;
   --vd-private-hover: #483738;
   --vd-private-line: #5c4543;
+  /* Warm pearl glass separates the start action from dark green and graphite surfaces. */
+  --vd-cta: #e5dcc7;
+  --vd-cta-hover: #efe7d7;
+  --vd-cta-pressed: #d5cbb4;
+  --vd-cta-ink: #302d24;
+  --vd-cta-ring: #c8bea5;
+  --vd-cta-shadow: rgb(0 0 0 / .22);
+  --vd-cta-edge: rgb(255 247 226 / .64);
+  --vd-cta-fill: linear-gradient(145deg, rgb(255 252 240 / .52), rgb(255 255 255 / .04) 62%), radial-gradient(ellipse at 78% 115%, rgb(240 222 175 / .62), transparent 74%), #e5dcc7;
+  --vd-cta-hover-fill: linear-gradient(145deg, rgb(255 253 243 / .64), rgb(255 255 255 / .08) 62%), radial-gradient(ellipse at 78% 115%, rgb(248 232 190 / .70), transparent 74%), #efe7d7;
+  --vd-cta-label: #302d24;
+  --vd-cta-elevation: inset 0 1px 1px rgb(255 252 238 / .82), inset 0 -2px 6px rgb(206 184 126 / .24), 0 3px 6px rgb(0 0 0 / .24);
 }
 
 :root[data-theme="black"] {
@@ -114,11 +132,6 @@
   --vd-paper: #202429;
   --vd-dialog-surface: rgb(26 30 35 / .98);
   --vd-search-surface: linear-gradient(180deg, #131619, #292e34);
-  --vd-cta: #e0e9f0;
-  --vd-cta-hover: #f3f7fa;
-  --vd-cta-pressed: #c5d4df;
-  --vd-cta-ink: #17242e;
-  --vd-cta-ring: #c5d4df;
   --vd-cta-shadow: rgb(0 0 0 / .28);
 }
 
@@ -133,11 +146,6 @@
   --vd-muted: #c4cbd2;
   --vd-dialog-surface: rgb(61 67 74 / .98);
   --vd-search-surface: linear-gradient(180deg, #2c3137, #4e555e);
-  --vd-cta: #dae5ed;
-  --vd-cta-hover: #f0f5f8;
-  --vd-cta-pressed: #bed0de;
-  --vd-cta-ink: #17242e;
-  --vd-cta-ring: #dae5ed;
   --vd-cta-shadow: rgb(0 0 0 / .24);
 }
 
@@ -295,11 +303,6 @@
   --vd-dialog-surface: rgb(26 49 36 / .98);
   --vd-search-surface: linear-gradient(180deg, #102f1f, #345440);
   --vd-search-light: rgb(189 240 208 / .30);
-  --vd-cta: #a4e4bd;
-  --vd-cta-hover: #c2f2d4;
-  --vd-cta-pressed: #83cea0;
-  --vd-cta-ink: #123720;
-  --vd-cta-ring: #a4e4bd;
   --vd-cta-shadow: rgb(0 0 0 / .28);
 }
 
@@ -328,11 +331,6 @@
   --vd-dialog-surface: rgb(19 38 32 / .98);
   --vd-search-surface: linear-gradient(180deg, #0a1d17, #253f33);
   --vd-search-light: rgb(187 222 205 / .23);
-  --vd-cta: #b4d9c6;
-  --vd-cta-hover: #d4eadf;
-  --vd-cta-pressed: #96c3ad;
-  --vd-cta-ink: #183729;
-  --vd-cta-ring: #b4d9c6;
   --vd-cta-shadow: rgb(0 0 0 / .28);
 }
 

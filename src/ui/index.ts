@@ -1,6 +1,7 @@
 export { Dialog, useDialogFocus } from './Dialog';
 export { Icon, type IconName } from './Icon';
 export { BrandMark } from './BrandMark';
+export { GlassActionButton } from './GlassActionButton';
 export { PathField, type PathFieldProps } from './PathField';
 export { InputPicker, type InputPickerProps } from './InputPicker';
 export { SelectField, type SelectFieldProps } from './SelectField';

@@ -254,7 +254,7 @@ it('opens task details from either its name or context-menu command', async () =
   await user.type(screen.getByRole('textbox', { name: '下载内容' }), 'https://example.com/archive.zip');
   const newTaskDialog = screen.getByRole('dialog', { name: '新建下载' });
   await screen.findByText('archive.zip');
-  await user.click(within(newTaskDialog).getByRole('button', { name: '创建下载' }));
+  await user.click(within(newTaskDialog).getByRole('button', { name: '立即开始' }));
   expect(await screen.findByRole('button', { name: 'archive.zip', exact: true })).toBeVisible();
   expect(screen.queryByRole('dialog', { name: '任务详情' })).not.toBeInTheDocument();
 
