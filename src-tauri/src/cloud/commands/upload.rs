@@ -529,10 +529,11 @@ fn upload_directory_tree(
     provider: CloudProvider,
     parent_id: &str,
     plan: DirectoryUploadPlan,
+    expected_account_id: Option<&str>,
     control: &crate::cloud::UploadControl,
 ) -> Result<Vec<CloudFile>, QuarkError> {
     control.wait_ready_blocking()?;
-    let destination = state.with_upload_session(provider, http, |store| {
+    let destination = state.with_upload_session(provider, http, expected_account_id, |store| {
         ProviderRegistry::global()
             .driver(provider, store, http)
             .list_directory(parent_id)
@@ -540,7 +541,7 @@ fn upload_directory_tree(
     ensure_upload_root_available(&destination, &plan.root_name)?;
     let create_directory = |parent_id: &str, name: &str| {
         state
-            .with_upload_session(provider, http, |store| {
+            .with_upload_session(provider, http, expected_account_id, |store| {
                 ProviderRegistry::global()
                     .driver(provider, store, http)
                     .create_directory(parent_id, name)
@@ -560,13 +561,13 @@ fn upload_directory_tree(
         create_directory,
         |remote_parent, source| {
             upload_file_with_progress(control, source, || {
-                state.upload_file(provider, http, remote_parent, source)
+                state.upload_file_for_account(provider, http, remote_parent, source, expected_account_id)
             })
         },
         |root_id| {
             control.check()?;
             let ids = vec![root_id.to_owned()];
-            state.with_upload_session(provider, http, |store| {
+            state.with_upload_session(provider, http, expected_account_id, |store| {
                 ProviderRegistry::global()
                     .driver(provider, store, http)
                     .trash(&ids)
@@ -622,9 +623,11 @@ fn execute_directory_upload_plan(
         // The final write may already exist. Keep the directory so the user
         // can reconcile its contents before choosing to retry or remove it.
         Err(error @ QuarkError::BaiduUploadAuthorizationRequired(BaiduUploadAuthStage::Commit)) => Err(error),
+        Err(error @ QuarkError::AccountMismatch) => Err(error),
         Err(error) => match trash_root(&root_id) {
             Ok(()) => Err(error),
             Err(error) if crate::cloud::is_upload_cancelled(&error) => Ok(results),
+            Err(error @ QuarkError::AccountMismatch) => Err(error),
             Err(_) => Err(QuarkError::Provider(
                 "目录上传失败，且无法自动回收本次新建的远端目录；请刷新后手动处理".into(),
             )),
@@ -646,20 +649,9 @@ fn upload_selected_path(
             inner: transport,
             control: control.clone(),
         };
-        if let Some(expected) = expected_account_id {
-            let PreparedUpload::File(path) = prepared else { return Err(QuarkError::SourceFileMissing); };
-            if expected.is_empty() || provider != CloudProvider::Baidu { return Err(QuarkError::AccountMismatch); }
-            return upload_file_with_progress(&control, &path, || {
-                state.with_upload_session(provider, &http, |store| {
-                    let client = baidu::BaiduClient::new(load_provider_session(provider, store)?, &http);
-                    if client.account()?.id != expected { return Err(QuarkError::AccountMismatch); }
-                    client.upload_file(parent_id, &path, &http)
-                })
-            }).map(|file| vec![file]);
-        }
         match prepared {
             PreparedUpload::Directory(plan) => {
-                upload_directory_tree(state, &http, provider, parent_id, plan, &control).map_err(|error| {
+                upload_directory_tree(state, &http, provider, parent_id, plan, expected_account_id, &control).map_err(|error| {
                     // A directory may already contain successful writes. Only single files can continue after authorization.
                     if matches!(error, QuarkError::BaiduUploadWebSessionRequired) {
                         QuarkError::BaiduUploadPrecreateRejected { status: 200, errno: Some(-6) }
@@ -667,7 +659,7 @@ fn upload_selected_path(
                 })
             }
             PreparedUpload::File(path) => Ok(vec![upload_file_with_progress(&control, &path, || {
-                state.upload_file(provider, &http, parent_id, &path)
+                state.upload_file_for_account(provider, &http, parent_id, &path, expected_account_id)
             })?]),
         }
     })
@@ -729,7 +721,10 @@ fn summarize_upload_batches(
                     input_index,
                     item_name,
                     code: upload_error_code(&error),
-                    message: error.to_string(),
+                    message: match error {
+                        QuarkError::AccountMismatch => "当前网盘账号与所选上传位置的账号不一致，请切回原账号并刷新目标目录后重试".into(),
+                        _ => error.to_string(),
+                    },
                 });
             }
         }
@@ -962,6 +957,21 @@ pub async fn cloud_upload_directory(
     Ok(outcome)
 }
 
+fn validate_upload_account(
+    expected: &str,
+    recorded: Option<&str>,
+    resolve_account: impl FnOnce() -> Result<CloudAccount, QuarkError>,
+) -> Result<(), QuarkError> {
+    if expected.trim().is_empty() {
+        return Err(QuarkError::AccountMismatch);
+    }
+    let matches = match recorded {
+        Some(account_id) => account_id == expected,
+        None => resolve_account()?.id == expected,
+    };
+    matches.then_some(()).ok_or(QuarkError::AccountMismatch)
+}
+
 impl CloudState {
     /// Own the mutation session once, then bind the driver to its snapshot.
     pub fn upload_file(
@@ -971,7 +981,24 @@ impl CloudState {
         parent: &str,
         path: &Path,
     ) -> Result<CloudFile, QuarkError> {
-        self.with_upload_session(provider, http, |store| {
+        self.upload_file_for_account(provider, http, parent, path, None)
+    }
+
+    fn upload_file_for_account(
+        &self,
+        provider: CloudProvider,
+        http: &(impl CloudHttpTransport + CloudUploadTransport),
+        parent: &str,
+        path: &Path,
+        expected_account_id: Option<&str>,
+    ) -> Result<CloudFile, QuarkError> {
+        self.with_upload_session(provider, http, expected_account_id, |store| {
+            if let Some(expected) = expected_account_id.filter(|_| provider == CloudProvider::Baidu) {
+                // Baidu's upload authorization retry also verifies the live web profile.
+                let client = baidu::BaiduClient::new(load_provider_session(provider, store)?, http);
+                validate_upload_account(expected, None, || client.account())?;
+                return client.upload_file(parent, path, http);
+            }
             ProviderRegistry::global().driver(provider, store, http).upload(http, parent, path)
         })
     }
@@ -980,13 +1007,23 @@ impl CloudState {
         &self,
         provider: CloudProvider,
         http: &impl CloudHttpTransport,
+        expected_account_id: Option<&str>,
         mut work: impl FnMut(&crate::cloud::driver::StoreRef<'_>) -> Result<T, CloudError>,
     ) -> Result<T, CloudError> {
-        self.auth_supervisor.run_checked(
+        self.auth_supervisor.run_with_snapshot(
             &self.store,
             provider,
             SessionWorkKind::Mutation,
-            |snapshot| work(&crate::cloud::driver::StoreRef(snapshot)),
+            |credentials, snapshot| {
+                let store = crate::cloud::driver::StoreRef(credentials);
+                if let Some(expected) = expected_account_id {
+                    // Compare against the owner of the exact credentials used for this write.
+                    validate_upload_account(expected, snapshot.and_then(|session| session.account_id()), || {
+                        ProviderRegistry::global().driver(provider, &store, http).account()
+                    })?;
+                }
+                work(&store)
+            },
             |genuine| {
                 if let Some(app) = self.application.get() {
                     return recover_authorization(app, self, provider, http, genuine);
@@ -1568,6 +1605,39 @@ mod directory_tests {
         assert_eq!(outcome.failures[0].input_index, 1);
         assert_eq!(outcome.failures[0].item_name, "b.txt");
         assert_eq!(outcome.failures[0].code, "network_error");
+    }
+
+    #[test]
+    fn upload_account_binding_accepts_the_current_account_and_blocks_a_switch() {
+        let store = MemoryCredentialStore::default();
+        let supervisor = auth_supervisor::AuthSupervisor::default();
+        for provider in [CloudProvider::Xunlei, CloudProvider::Quark, CloudProvider::Baidu] {
+            let ready = |id: &str| {
+                store.save(provider.key(), id.as_bytes()).unwrap();
+                supervisor.ready(&store, provider, Some(id.into()), Some(CloudAuthMethod::Web), None).unwrap();
+            };
+            let upload = || supervisor.run_with_snapshot(
+                &store, provider, SessionWorkKind::Mutation,
+                |credentials, snapshot| {
+                    validate_upload_account("original", snapshot.and_then(|session| session.account_id()), || {
+                        panic!("a recorded owner requires no extra provider request")
+                    })?;
+                    assert_eq!(credentials.load(provider.key())?.as_deref(), Some(b"original".as_slice()));
+                    Ok(())
+                },
+                |_| panic!("an account mismatch is not a recoverable session error"),
+                || Ok(()),
+            );
+            ready("original");
+            assert!(upload().is_ok(), "{provider:?} rejected the current account");
+            ready("different");
+            let error = upload().unwrap_err();
+            assert!(matches!(error, QuarkError::AccountMismatch));
+            let outcome = summarize_upload_batches(vec![(0, "upload.txt".into(), Err(error))]);
+            assert_eq!(outcome.failures[0].code, "account_mismatch");
+            assert!(outcome.failures[0].message.contains("上传位置"));
+            assert!(!outcome.failures[0].message.contains("下载任务"));
+        }
     }
 }
 

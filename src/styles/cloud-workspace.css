@@ -91,6 +91,7 @@
 .cloud-file-manager .cloud-file-name > i { display: grid; place-items: center; flex: none; width: 24px; height: 26px; margin: 0; border: 0; border-radius: 4px; background: var(--vd-side); color: var(--vd-muted); }
 .cloud-file-manager .cloud-file-name > i.folder { background: var(--vd-active); color: var(--vd-accent); }
 .cloud-file-manager .cloud-file-name > i > svg { width: 17px; height: 17px; }
+.cloud-file-manager :is(.cloud-file-name, .cloud-empty) .vd-icon, .cloud-destination-list .vd-icon { fill: none; stroke-width: 2; }
 .cloud-file-manager .cloud-file-name > :is(b, button) { min-width: 0; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cloud-file-title { padding: 0; background: transparent; border: 0; text-align: start; color: inherit; }
 .cloud-file-title:is(:hover, :focus-visible) { color: var(--vd-accent); text-decoration: underline; text-underline-offset: 3px; }

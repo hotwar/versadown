@@ -226,6 +226,10 @@ function uploadAuthorizationError(error: unknown, fallback: string) {
     ? t('cloud.authorization.accountMismatch') : errorMessage(error, fallback);
 }
 
+function uploadFailureMessage(failure: CloudUploadOutcome['failures'][number]) {
+  return failure.code === 'account_mismatch' ? t('cloud.upload.accountMismatch') : errorMessage(failure, failure.message);
+}
+
 function isTerminalWebAuthorizationError(error: unknown) {
   return typeof error === 'object' && error !== null && 'code' in error && ['provider_error', 'invalid_response', 'credentials_expired'].includes(String((error as { code?: unknown }).code));
 }
@@ -351,13 +355,10 @@ function sortedCloudFiles(items: readonly CloudFile[], sort: CloudSort | null) {
 type CloudFileIconKind = CloudFile['kind'] | 'recycle-bin' | 'my-shares';
 
 function CloudFileIcon({ kind }: { kind: CloudFileIconKind }) {
+  if (kind === 'folder' || kind === 'file') return <Icon name={kind === 'folder' ? 'folderClosed' : 'file'} />;
   return <svg aria-hidden="true" viewBox="0 0 24 24">{kind === 'recycle-bin'
-    ? <><path d="M5 7h14M9 7V4h6v3M8 10v8M12 10v8M16 10v8M6.5 7l.8 14h9.4l.8-14" /></>
-    : kind === 'my-shares'
-    ? <><circle cx="18" cy="5" r="2.2" /><circle cx="6" cy="12" r="2.2" /><circle cx="18" cy="19" r="2.2" /><path d="m8 11 7.8-4.7M8 13l7.8 4.7" /></>
-    : kind === 'folder'
-    ? <><path d="M3.5 7.5h6l1.8 2h10.2v8.8a2.2 2.2 0 0 1-2.2 2.2H5.7a2.2 2.2 0 0 1-2.2-2.2z" /><path d="M3.5 7.5V5.7a2.2 2.2 0 0 1 2.2-2.2h4.1l1.8 2h6.7a2.2 2.2 0 0 1 2.2 2.2v1.8" /></>
-    : <><path d="M6 2.8h7l5 5v13.4H6z" /><path d="M13 2.8v5h5M9 13h6M9 16.5h6" /></>}</svg>;
+    ? <path d="M5 7h14M9 7V4h6v3M8 10v8M12 10v8M16 10v8M6.5 7l.8 14h9.4l.8-14" />
+    : <><circle cx="18" cy="5" r="2.2" /><circle cx="6" cy="12" r="2.2" /><circle cx="18" cy="19" r="2.2" /><path d="m8 11 7.8-4.7M8 13l7.8 4.7" /></>}</svg>;
 }
 
 type CloudActionIconType = CloudMenuAction | 'details' | 'back' | 'clear' | 'pause' | 'resume' | 'cancel';
@@ -1347,10 +1348,10 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
           setOperation(null);
           return;
         }
-        const listedFailures = result.failures.slice(0, 3).map(failure => `${failure.itemName}：${errorMessage(failure, failure.message)}`).join('；');
+        const listedFailures = result.failures.slice(0, 3).map(failure => `${failure.itemName}：${uploadFailureMessage(failure)}`).join('；');
         const remainingFailures = result.failures.length > 3 ? t('cloud.upload.remainingFailures', { count: result.failures.length - 3 }) : '';
         const report: NonNullable<OperationState> = result.cancelled
-          ? { kind: 'cancelled', message: t('cloud.upload.cancelledWithResults', { count: result.uploaded.length, failures: result.failures.some(failure => failure.code !== 'upload_cancelled') ? result.failures.filter(failure => failure.code !== 'upload_cancelled').map(failure => `${failure.itemName}: ${errorMessage(failure, failure.message)}`).slice(0, 3).join('; ') : '' }) }
+          ? { kind: 'cancelled', message: t('cloud.upload.cancelledWithResults', { count: result.uploaded.length, failures: result.failures.filter(failure => failure.code !== 'upload_cancelled').slice(0, 3).map(failure => `${failure.itemName}: ${uploadFailureMessage(failure)}`).join('; ') }) }
           : result.failures.length
           ? { kind: 'error', message: t('cloud.upload.results', { name: operationLabel, succeeded: result.uploaded.length, failed: result.failures.length, failures: listedFailures, remaining: remainingFailures }) }
           : { kind: 'success', message: t('cloud.upload.itemsCompleted', { count: result.uploaded.length }) };

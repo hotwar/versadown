@@ -17,6 +17,39 @@ function driveRow(name: string) {
   return row;
 }
 
+it('renders Lucide file and closed-folder icons in the drive list and thumbnails', async () => {
+  const user = userEvent.setup();
+  render(<CloudManager provider="xunlei" client={createCloudFake()} initialAccount={{ id: 'x-1', provider: 'xunlei', displayName: 'alice', authMethod: 'web' }} restoreOnMount={false} />);
+  await screen.findByText('报告.pdf');
+  const icon = (name: string) => driveRow(name).querySelector('.cloud-file-name svg');
+  for (const view of ['列表', '缩略图']) {
+    await user.click(screen.getByRole('button', { name: view, exact: true }));
+    expect(icon('归档')).toHaveAttribute('viewBox', '0 0 24 24');
+    expect(icon('归档')?.querySelectorAll('path')[1]).toHaveAttribute('d', 'M2 10h20');
+    expect(icon('报告.pdf')).toHaveAttribute('stroke-width', '2');
+    expect(icon('报告.pdf')?.querySelectorAll('path')[1]).toHaveAttribute('d', 'M14 2v5a1 1 0 0 0 1 1h5');
+  }
+});
+
+it('shows a destination-account message for a Xunlei upload that encounters an account change', async () => {
+  const user = userEvent.setup();
+  const client = createCloudFake({
+    pickCloudUploadFiles: vi.fn().mockResolvedValue(['C:/photo.jpeg']),
+    uploadCloudFiles: vi.fn().mockResolvedValue({
+      uploaded: [],
+      failures: [{ inputIndex: 0, itemName: 'photo.jpeg', code: 'account_mismatch', message: '当前登录的网盘账号与下载任务所属账号不一致，请切换账号或取消该任务' }],
+    }),
+  });
+  render(<CloudManager provider="xunlei" client={client} initialAccount={{ id: 'x-1', provider: 'xunlei', displayName: 'alice', authMethod: 'web' }} restoreOnMount={false} />);
+  await screen.findByText('报告.pdf');
+  await user.click(screen.getByRole('button', { name: '归档', exact: true }));
+  await screen.findByText('说明.txt');
+  await user.click(screen.getByRole('button', { name: '上传文件', exact: true }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('photo.jpeg：当前网盘账号与所选上传位置的账号不一致');
+  expect(screen.getByRole('alert')).not.toHaveTextContent('下载任务');
+  expect(client.uploadCloudFiles).toHaveBeenCalledWith('xunlei', 'folder-1', ['C:/photo.jpeg'], expect.any(Function), 'x-1');
+});
+
 it('refreshes a cached directory when its account is renewed externally', async () => {
   const client = createCloudFake();
   client.listCloudDirectory.mockRejectedValueOnce({ code: 'network_error', message: '会话连接已断开' });

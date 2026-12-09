@@ -681,6 +681,7 @@ const messages = {
   'cloud.downloadSelectionPrompt': '{count} selected items can be added to the queue as regular or private downloads.',
   'cloud.operation.working': '{name} in progress…',
   'cloud.upload.remainingFailures': '; {count} more items',
+  'cloud.upload.accountMismatch': 'The current cloud account differs from the account for this upload destination. Switch back to the original account and refresh the destination before retrying.',
   'cloud.upload.cancelledWithResults': 'Upload cancelled. {count} uploaded results were kept. {failures}',
   'cloud.upload.results': '{name} complete: {succeeded} succeeded, {failed} failed: {failures}{remaining}',
   'cloud.upload.itemsCompleted': '{count} items uploaded',

@@ -681,6 +681,7 @@ const messages = {
   'cloud.downloadSelectionPrompt': '所选 {count} 个项目可作为普通任务或隐私任务加入下载队列。',
   'cloud.operation.working': '{name}进行中…',
   'cloud.upload.remainingFailures': '；另 {count} 项',
+  'cloud.upload.accountMismatch': '当前网盘账号与所选上传位置的账号不一致，请切回原账号并刷新目标目录后重试。',
   'cloud.upload.cancelledWithResults': '上传已取消，已保留 {count} 项上传结果。{failures}',
   'cloud.upload.results': '{name}完成：成功 {succeeded} 项，失败 {failed} 项：{failures}{remaining}',
   'cloud.upload.itemsCompleted': '已上传 {count} 项',
