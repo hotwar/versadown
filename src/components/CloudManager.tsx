@@ -11,7 +11,7 @@ import { failedShareItemIds, normalizeShareCancelOutcome } from '../lib/cloudSha
 import { cloudProviderLabel } from '../i18n/cloudProviderLabel';
 import { shareFailureMessage } from '../i18n/shareFailureMessage';
 import { MegaLoginForm } from './MegaLoginForm';
-import { Dialog, Icon, PageFeedback, StatusRegion, useDialogFocus } from '../ui';
+import { Dialog, Icon, type IconName, PageFeedback, StatusRegion, useDialogFocus } from '../ui';
 import type { ProviderCapabilities } from '../lib/cloudTypes';
 
 export type { CloudAccount, CloudAuthorization, CloudAuthorizationCapabilities, CloudCredentials, CloudDirectory, CloudDirectoryDownloadOutcome, CloudFile, CloudProvider } from '../lib/cloudTypes';
@@ -353,41 +353,23 @@ function sortedCloudFiles(items: readonly CloudFile[], sort: CloudSort | null) {
 }
 
 type CloudFileIconKind = CloudFile['kind'] | 'recycle-bin' | 'my-shares';
+const cloudFileIcons = { folder: 'folder', file: 'file', 'recycle-bin': 'trash', 'my-shares': 'share' } as const;
 
 function CloudFileIcon({ kind }: { kind: CloudFileIconKind }) {
-  if (kind === 'folder' || kind === 'file') return <Icon name={kind === 'folder' ? 'folderClosed' : 'file'} />;
-  return <svg aria-hidden="true" viewBox="0 0 24 24">{kind === 'recycle-bin'
-    ? <path d="M5 7h14M9 7V4h6v3M8 10v8M12 10v8M16 10v8M6.5 7l.8 14h9.4l.8-14" />
-    : <><circle cx="18" cy="5" r="2.2" /><circle cx="6" cy="12" r="2.2" /><circle cx="18" cy="19" r="2.2" /><path d="m8 11 7.8-4.7M8 13l7.8 4.7" /></>}</svg>;
+  return <Icon name={cloudFileIcons[kind]} />;
 }
 
-type CloudActionIconType = CloudMenuAction | 'details' | 'back' | 'clear' | 'pause' | 'resume' | 'cancel';
+type CloudActionIconType = CloudMenuAction | 'pause' | 'resume' | 'cancel';
+const cloudActionIcons = {
+  open: 'folderOpen', restore: 'restore', download: 'download', rename: 'pencil',
+  move: 'folderOutput', copy: 'copy', share: 'share', copyShareLink: 'link',
+  cancelShare: 'error', updateSharePassCode: 'lock', delete: 'trash',
+  create: 'folderPlus', upload: 'upload', uploadDirectory: 'folderUp', refresh: 'refresh',
+  pause: 'pause', resume: 'play', cancel: 'error',
+} as const satisfies Record<CloudActionIconType, IconName>;
 
 function CloudActionIcon({ action }: { action: CloudActionIconType }) {
-  const paths: Record<CloudActionIconType, React.ReactNode> = {
-    open: <><path d="M3.5 7.5h6l1.8 2h9.2v8.8a2.2 2.2 0 0 1-2.2 2.2H5.7a2.2 2.2 0 0 1-2.2-2.2z" /><path d="m12 13 2.5 2.5L18 12" /></>,
-    restore: <><path d="M19 8a7.5 7.5 0 1 0 1 7" /><path d="m19 3 0 5-5 0" /></>,
-    download: <><path d="M12 3v12m0 0 4-4m-4 4-4-4" /><path d="M5 20h14" /></>,
-    rename: <><path d="m4 17-.7 3.7L7 20l10.8-10.8-3-3z" /><path d="m13.8 7.2 3 3" /></>,
-    move: <><path d="M3.5 7.5h6l1.8 2h9.2v8.8a2.2 2.2 0 0 1-2.2 2.2H5.7a2.2 2.2 0 0 1-2.2-2.2z" /><path d="m10 14 2-2 2 2m-2-2v5" /></>,
-    copy: <><rect x="8" y="8" width="11" height="11" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></>,
-    share: <><circle cx="18" cy="5" r="2.2" /><circle cx="6" cy="12" r="2.2" /><circle cx="18" cy="19" r="2.2" /><path d="m8 11 7.8-4.7M8 13l7.8 4.7" /></>,
-    copyShareLink: <><path d="M10.2 13.8a4 4 0 0 0 5.7.1l2.1-2.1a4 4 0 0 0-5.7-5.7l-1.2 1.2" /><path d="M13.8 10.2a4 4 0 0 0-5.7-.1L6 12.2a4 4 0 0 0 5.7 5.7l1.2-1.2" /></>,
-    cancelShare: <><circle cx="12" cy="12" r="8.5" /><path d="m8.5 8.5 7 7m0-7-7 7" /></>,
-    updateSharePassCode: <><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" /></>,
-    details: <><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5h.01" /></>,
-    delete: <><path d="M5 7h14M9 7V4h6v3M8 10v8M12 10v8M16 10v8M6.5 7l.8 14h9.4l.8-14" /></>,
-    create: <><path d="M3.5 7.5h6l1.8 2h9.2v8.8a2.2 2.2 0 0 1-2.2 2.2H5.7a2.2 2.2 0 0 1-2.2-2.2z" /><path d="M12 12v6M9 15h6" /></>,
-    upload: <><path d="M12 16V4m0 0-4 4m4-4 4 4" /><path d="M5 20h14" /></>,
-    uploadDirectory: <><path d="M3 7V5h7l2 2h9v13H3V7Z" /><path d="M12 17v-6m-3 3 3-3 3 3" /></>,
-    refresh: <><path d="M19 8a7.5 7.5 0 1 0 1 7" /><path d="M19 3v5h-5" /></>,
-    back: <path d="m14.5 5-7 7 7 7" />,
-    clear: <><path d="m7 7 10 10" /><path d="m17 7-10 10" /></>,
-    pause: <><path d="M8 5v14" /><path d="M16 5v14" /></>,
-    resume: <path d="m9 6 9 6-9 6z" />,
-    cancel: <><circle cx="12" cy="12" r="8" /><path d="m9 9 6 6M15 9l-6 6" /></>
-  };
-  return <svg aria-hidden="true" viewBox="0 0 24 24">{paths[action]}</svg>;
+  return <Icon name={cloudActionIcons[action]} size={15} />;
 }
 
 function CloudFileQuickActions({ capabilities, readOnly, disabled, fileName, onDownload, onShare }: {
@@ -403,7 +385,7 @@ function CloudFileQuickActions({ capabilities, readOnly, disabled, fileName, onD
     { action: 'share', label: 'cloud.action.share', fileLabel: 'ui.cloud.shareForFile', run: onShare },
   ] as const;
   return actions.filter(({ action }) => cloudActionAvailable(action, capabilities, false, readOnly)).map(({ action, label, fileLabel, run }) => (
-    <button key={action} type="button" className={fileName === undefined ? undefined : 'vd-icon-button cloud-file-quick-action'}
+    <button key={action} type="button" className={fileName === undefined ? undefined : 'vd-icon-button'}
       aria-label={fileName === undefined ? undefined : t(fileLabel, { name: fileName })}
       data-tooltip={fileName === undefined ? undefined : t(label)} disabled={disabled}
       onClick={event => { event.stopPropagation(); run(); }}>
@@ -692,14 +674,14 @@ function CloudDestinationPicker({ action, provider, descriptor, client, excluded
   const folders = directory?.items.filter((item) => item.kind === 'folder' && !excludedIds.includes(item.id) && item.id !== recycleBinId) ?? [];
   return createPortal(<div className="cloud-confirm-backdrop">
     <section ref={dialogRef} className="cloud-destination-picker" role="dialog" aria-modal="true" aria-label={t('cloud.destination.title', { action: actionLabel })}>
-      <header><div><h3>{t('cloud.destination.title', { action: actionLabel })}</h3><small>{t('cloud.currentDirectory', { name: current.name })}</small></div><button ref={closeRef} aria-label={t('cloud.destination.close', { action: actionLabel })} onClick={onClose}>×</button></header>
+      <header><div><h3>{t('cloud.destination.title', { action: actionLabel })}</h3><small>{t('cloud.currentDirectory', { name: current.name })}</small></div><button ref={closeRef} aria-label={t('cloud.destination.close', { action: actionLabel })} onClick={onClose}><Icon name="close" size={16} /></button></header>
       <div className="cloud-destination-path">
-        {parent && <button className="cloud-icon-button" aria-label={t('cloud.destination.backTo', { name: parent.name })} disabled={state === 'loading'} onClick={() => void load(parent.id, breadcrumbs.slice(0, -1))}><CloudActionIcon action="back" /></button>}
-        <nav role="navigation" aria-label={t('cloud.destination.folder')} >{breadcrumbs.map((crumb, index) => <span key={`${crumb.id}-${index}`}><button disabled={state === 'loading' || index === breadcrumbs.length - 1} onClick={() => void load(crumb.id, breadcrumbs.slice(0, index + 1))}>{crumb.name}</button>{index < breadcrumbs.length - 1 && <i>›</i>}</span>)}</nav>
+        {parent && <button className="cloud-icon-button" aria-label={t('cloud.destination.backTo', { name: parent.name })} disabled={state === 'loading'} onClick={() => void load(parent.id, breadcrumbs.slice(0, -1))}><Icon name="chevronLeft" size={15} /></button>}
+        <nav role="navigation" aria-label={t('cloud.destination.folder')} >{breadcrumbs.map((crumb, index) => <span key={`${crumb.id}-${index}`}><button disabled={state === 'loading' || index === breadcrumbs.length - 1} onClick={() => void load(crumb.id, breadcrumbs.slice(0, index + 1))}>{crumb.name}</button>{index < breadcrumbs.length - 1 && <Icon name="chevronRight" size={12} />}</span>)}</nav>
       </div>
       <StatusRegion scope="dialog" message={state === 'error' ? message : state === 'loading' ? t('cloud.loadingDirectory') : undefined} kind={state === 'error' ? 'error' : 'working'} action={state === 'error' ? { label: t('common.retryAction'), onClick: () => void load(current.id, breadcrumbs) } : undefined}/>
       <div className="cloud-destination-list">
-        {state === 'ready' && (folders.length ? folders.map((folder) => <button key={folder.id} aria-label={t('cloud.openNamed', { name: folder.name })} onClick={() => void load(folder.id, [...breadcrumbs, { id: folder.id, name: folder.name }])}><span><CloudFileIcon kind="folder" /></span><b>{folder.name}</b><i>›</i></button>) : <p>{t('cloud.noSubfolders')}</p>)}
+        {state === 'ready' && (folders.length ? folders.map((folder) => <button key={folder.id} aria-label={t('cloud.openNamed', { name: folder.name })} onClick={() => void load(folder.id, [...breadcrumbs, { id: folder.id, name: folder.name }])}><span><CloudFileIcon kind="folder" /></span><b>{folder.name}</b><Icon name="chevronRight" size={12} /></button>) : <p>{t('cloud.noSubfolders')}</p>)}
       </div>
       <footer><button className="secondary" onClick={onClose}>{t('dialog.cancel')}</button><button className="primary" disabled={state !== 'ready'} onClick={() => onChoose(current.id)}>{t('cloud.destination.chooseHere', { action: actionLabel })}</button></footer>
     </section>
@@ -1752,7 +1734,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
     const showAuthorizationFeedback = authorizationStatus !== initialAuthorizationStatus;
     const showAuthorizationError = expired || authorizationStatus === expiredAuthorizationStatus;
     return <section className={`cloud-manager cloud-authorization cloud-provider-${provider}${authorizationCardDrag?.dragging ? ' cloud-provider-dragging' : ''}${authorizationCardDrag?.dropTarget ? ' cloud-provider-drop-target' : ''}`} data-cloud-provider={authorizationCardDrag ? provider : undefined} aria-label={t('cloud.accountAuthorization', { name: label })}>
-      <header className="cloud-heading cloud-authorization-drag-handle" onPointerDown={authorizationCardDrag?.onPointerDown}><h2>{t('cloud.providerDrive', { name: label })}</h2><button type="button" onPointerDown={(event) => event.stopPropagation()} className="cloud-provider-info-button" aria-label={providerInfoOpen ? t('cloud.closeProviderInfo', { name: label }) : t('cloud.viewProviderInfo', { name: label })} aria-expanded={providerInfoOpen} onClick={() => setProviderInfoOpen((open) => !open)}>{providerInfoOpen ? '×' : <CloudActionIcon action="details" />}</button></header>
+      <header className="cloud-heading cloud-authorization-drag-handle" onPointerDown={authorizationCardDrag?.onPointerDown}><h2>{t('cloud.providerDrive', { name: label })}</h2><button type="button" onPointerDown={(event) => event.stopPropagation()} className="cloud-provider-info-button" aria-label={providerInfoOpen ? t('cloud.closeProviderInfo', { name: label }) : t('cloud.viewProviderInfo', { name: label })} aria-expanded={providerInfoOpen} onClick={() => setProviderInfoOpen((open) => !open)}><Icon name={providerInfoOpen ? 'close' : 'info'} size={15} /></button></header>
       {providerInfoOpen ? <CloudProviderInfo provider={provider} label={label} officialUrl={descriptor.authorizationUrl} /> : <>{provider === 'mega' && client.loginMega ? <MegaLoginForm onLogin={(credentials) => addAccount(() => client.loginMega!(credentials))} /> : <form className="cloud-login-form" onSubmit={submitPasswordLogin}>
         {supportsPasswordLogin && <>
           <input aria-label={t('cloud.username')} placeholder={t('cloud.username')} autoComplete="username" value={username} onChange={(event) => { passwordFieldsEdited.current = true; passwordInputVersion.current += 1; setUsername(event.target.value); }} />
@@ -1808,7 +1790,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
       ? formatCloudCapacity(accountCapacity.value.capacity)
       : accountCapacity?.loading || !accountCapacity ? t('cloud.capacityLoading') : t('cloud.capacityUnavailable');
     return <section className={`cloud-manager cloud-authorization cloud-connected-account cloud-provider-${provider}${authorizationCardDrag?.dragging ? ' cloud-provider-dragging' : ''}${authorizationCardDrag?.dropTarget ? ' cloud-provider-drop-target' : ''}`} data-cloud-provider={authorizationCardDrag ? provider : undefined} aria-label={t('cloud.accountAuthorization', { name: label })}>
-      <header className="cloud-heading cloud-authorization-drag-handle" onPointerDown={authorizationCardDrag?.onPointerDown}><h2>{t('cloud.providerDrive', { name: label })} <span className="cloud-account-name">· {profile?.nickname ?? activeAccount?.displayName}</span></h2><button type="button" onPointerDown={(event) => event.stopPropagation()} className="cloud-provider-info-button" aria-label={providerInfoOpen ? t('cloud.closeProviderInfo', { name: label }) : t('cloud.viewProviderInfo', { name: label })} aria-expanded={providerInfoOpen} onClick={() => setProviderInfoOpen((open) => !open)}>{providerInfoOpen ? '×' : <CloudActionIcon action="details" />}</button></header>
+      <header className="cloud-heading cloud-authorization-drag-handle" onPointerDown={authorizationCardDrag?.onPointerDown}><h2>{t('cloud.providerDrive', { name: label })} <span className="cloud-account-name">· {profile?.nickname ?? activeAccount?.displayName}</span></h2><button type="button" onPointerDown={(event) => event.stopPropagation()} className="cloud-provider-info-button" aria-label={providerInfoOpen ? t('cloud.closeProviderInfo', { name: label }) : t('cloud.viewProviderInfo', { name: label })} aria-expanded={providerInfoOpen} onClick={() => setProviderInfoOpen((open) => !open)}><Icon name={providerInfoOpen ? 'close' : 'info'} size={15} /></button></header>
       {!providerInfoOpen && <p className="cloud-account-capacity" aria-live="polite">{capacityText}{accountCapacity?.value && accountCapacity.refreshFailed && <span> · {t('cloud.capacityRefreshFailed')}</span>}</p>}
       {!providerInfoOpen && member && member.kind !== 'none' && <p className="cloud-account-capacity" aria-live="polite">
         {t(`cloud.xunlei.membership.${member.kind}`, { level: member.level ?? '' })}
@@ -1893,7 +1875,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
     {operationStatus()}
     <div className="cloud-filebar">
       <div className="cloud-pathbar">
-        <div className="cloud-breadcrumbs" role="navigation" aria-label={t('cloud.currentDirectory', { name: breadcrumbs.at(-1)?.name ?? '' })}>{breadcrumbs.map((crumb, index) => <span key={`${crumb.id}-${index}`}><button title={crumb.name} aria-current={index === breadcrumbs.length - 1 ? 'page' : undefined} disabled={index === breadcrumbs.length - 1 || operationBusy} onClick={() => navigateToDirectory(crumb.id, breadcrumbs.slice(0, index + 1))}>{crumb.name}</button>{index < breadcrumbs.length - 1 && <i aria-hidden="true">›</i>}</span>)}</div>
+        <div className="cloud-breadcrumbs" role="navigation" aria-label={t('cloud.currentDirectory', { name: breadcrumbs.at(-1)?.name ?? '' })}>{breadcrumbs.map((crumb, index) => <span key={`${crumb.id}-${index}`}><button title={crumb.name} aria-current={index === breadcrumbs.length - 1 ? 'page' : undefined} disabled={index === breadcrumbs.length - 1 || operationBusy} onClick={() => navigateToDirectory(crumb.id, breadcrumbs.slice(0, index + 1))}>{crumb.name}</button>{index < breadcrumbs.length - 1 && <Icon name="chevronRight" size={12} />}</span>)}</div>
       </div>
     <div className="vd-cloud-selection" hidden={!selected.length} role="toolbar" aria-label={t('cloud.selectedFileActions', { count: selected.length })}>
       {selected.length > 0 && <><span>{t('cloud.itemsSelected', { count: selected.length })}</span><div className="cloud-selection-actions">
@@ -1943,7 +1925,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
         {(['name', 'size', 'modifiedAt'] as const).map(column => <span key={column}>
           <button className="cloud-sort-button" type="button" aria-label={t(column === 'name' ? 'cloud.sortByName' : column === 'size' ? 'cloud.sortBySize' : 'cloud.sortByModifiedAt')} aria-description={sortDescription(column)} aria-pressed={sort?.column === column}
             onClick={() => changeSort(column)}>{t(column === 'name' ? 'download.sort.name' : column === 'size' ? 'download.sort.size' : 'ui.cloud.dateTime')}
-            {sort?.column === column && <span aria-hidden="true">{sort.direction === 'ascending' ? '↑' : '↓'}</span>}
+            {sort?.column === column && <Icon name={sort.direction === 'ascending' ? 'arrowUp' : 'arrowDown'} size={12} />}
           </button>
         </span>)}
       </div>

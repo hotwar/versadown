@@ -1030,7 +1030,8 @@ it.each([
   expect(within(info).getByRole('link', { name: `${label}官方网站` })).toHaveAttribute('href', authorizationUrl);
   expect(within(info).getByRole('link', { name: '插件制作者 aigutta' })).toHaveAttribute('href', 'https://versadown.aigutta.com');
   const close = within(card).getByRole('button', { name: `关闭${label}信息` });
-  expect(close).toHaveTextContent('×');
+  expect(close).toHaveAttribute('aria-expanded', 'true');
+  expect(close.querySelector('svg.vd-icon')).toHaveAttribute('aria-hidden', 'true');
   await user.click(close);
   expect(within(card).queryByRole('region', { name: `${label}信息` })).not.toBeInTheDocument();
   expect(within(card).getByRole('button', { name: `查看${label}信息` })).toBeVisible();
@@ -1681,7 +1682,8 @@ it('copies selected files through a browsable destination picker', async () => {
   const picker = screen.getByRole('dialog', { name: '选择复制位置' });
   expect(picker).toBeVisible();
   await user.click(screen.getByRole('button', { name: '打开 归档' }));
-  expect(screen.getByRole('navigation', { name: '目标目录' })).toHaveTextContent('根目录›归档');
+  const breadcrumbs = within(screen.getByRole('navigation', { name: '目标目录' }));
+  expect(breadcrumbs.getAllByRole('button').map(button => button.textContent)).toEqual(['根目录', '归档']);
   await user.click(screen.getByRole('button', { name: '返回根目录' }));
   await user.click(screen.getByRole('button', { name: '复制到此处' }));
 
@@ -1711,7 +1713,8 @@ it('retries the destination directory that actually failed to load', async () =>
   await user.click(screen.getByRole('menuitem', { name: '复制到' }));
   await user.click(screen.getByRole('button', { name: '打开 归档' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('目录暂时不可用');
-  expect(screen.getByRole('navigation', { name: '目标目录' })).toHaveTextContent('根目录›归档');
+  const breadcrumbs = within(screen.getByRole('navigation', { name: '目标目录' }));
+  expect(breadcrumbs.getAllByRole('button').map(button => button.textContent)).toEqual(['根目录', '归档']);
 
   await user.click(screen.getByRole('button', { name: '重试' }));
   expect(await screen.findByText('此目录没有子文件夹')).toBeVisible();

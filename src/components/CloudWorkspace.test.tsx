@@ -9,7 +9,7 @@ import type { ProviderDescriptor } from '../lib/cloudTypes';
 function CloudWorkspace(props: Omit<CloudWorkspaceProps, 'activePage' | 'onPageChange' | 'onProvidersChange'>) {
   const [page, setPage] = useState<CloudWorkspacePage>('management');
   const [providers, setProviders] = useState<readonly ProviderDescriptor[]>([]);
-  return <><nav aria-label="主导航"><CloudNavigation providers={providers} activePage={page} onSelect={setPage} icon={null} /></nav>
+  return <><nav aria-label="主导航"><CloudNavigation providers={providers} activePage={page} onSelect={setPage} /></nav>
     <WorkspaceContent {...props} activePage={page} onPageChange={setPage} onProvidersChange={setProviders} /></>;
 }
 import { cloudCatalog } from '../test/cloudCatalog';

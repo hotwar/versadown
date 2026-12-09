@@ -184,7 +184,7 @@ function TaskSortControl({ tab, value, onChange, privacyFilter, onPrivacyFilterC
   }, [open]);
   return <div className="task-sort-control" ref={rootRef}>
     <button type="button" className="task-sort-trigger" aria-label={t('download.sort.tasks')} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
-      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M10 6h9M10 12h6M10 18h3" /><path d="M5 5v14m-3-3 3 3 3-3" /></svg>
+      <Icon name="sort" size={16} />
     </button>
     {open && <div className="task-sort-menu" role="menu" aria-label={t('download.sort.menu')}>
       {availableSortGroups.map((group) => <section key={group.labelKey}><p>{t(group.labelKey)}</p><div>{group.options.map((option) => <button type="button" key={option.mode} role="menuitemradio" aria-checked={value === option.mode} aria-label={t(option.ariaKey)} className={value === option.mode ? 'selected' : ''} onClick={() => { onChange(option.mode); setOpen(false); }}>{t(option.labelKey)}</button>)}</div></section>)}
@@ -291,42 +291,6 @@ async function browseVideoCookieFile(currentFile: string): Promise<string | null
     ]
   });
   return typeof selected === 'string' ? selected : null;
-}
-
-function WindowIcon({ kind }: { kind: 'minimize' | 'maximize' | 'close' }) {
-  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-    {kind === 'minimize' && <path d="M5 12h14" />}
-    {kind === 'maximize' && <rect x="5" y="5" width="14" height="14" rx="1" />}
-    {kind === 'close' && <><path d="m6.5 6.5 11 11" /><path d="m17.5 6.5-11 11" /></>}
-  </svg>;
-}
-
-function SidebarToggleIcon({ collapsed }: { collapsed: boolean }) {
-  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-    <rect x="4" y="4.5" width="16" height="15" rx="2" />
-    <path d="M9 4.5v15" />
-    {collapsed ? <path d="m12.5 9.5 3 2.5-3 2.5" /> : <path d="m15.5 9.5-3 2.5 3 2.5" />}
-  </svg>;
-}
-
-function NavigationIcon({ kind }: { kind: 'tasks' | 'cloud' | 'about' }) {
-  const svgProps = {
-    'aria-hidden': true,
-    viewBox: '0 0 24 24',
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeWidth: 2.15,
-    strokeLinecap: 'round' as const,
-    strokeLinejoin: 'round' as const,
-  };
-
-  if (kind === 'tasks') {
-    return <svg {...svgProps}><path d="M12 3.5v10.25" /><path d="m8.25 10.5 3.75 3.75 3.75-3.75" /><path d="M5 16.5h14v3H5z" /></svg>;
-  }
-  if (kind === 'cloud') {
-    return <svg {...svgProps}><path d="M7.1 18.5h9.55a3.35 3.35 0 0 0 .48-6.66A5.7 5.7 0 0 0 6.42 10.2 4.2 4.2 0 0 0 7.1 18.5Z" /><path d="M8.5 20h7" /></svg>;
-  }
-  return <svg {...svgProps}><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5M12 7.5v.25" /></svg>;
 }
 
 export function App() {
@@ -1795,13 +1759,13 @@ export function App() {
         </div>
         <nav id="primary-navigation" aria-label={t('navigation.primary')}>
           <button className={view === 'downloads' ? 'nav-active' : ''} aria-current={view === 'downloads' ? 'page' : undefined} onClick={() => setView('downloads')}><Icon name="list" /><span>{t('ui.workspace.tasks')}</span></button>
-          <CloudNavigation providers={authorizedCloudProviders} activePage={view === 'cloud' ? cloudPage : null} icon={<NavigationIcon kind="cloud" />} onSelect={page => { setCloudPage(page); setView('cloud'); }} />
+          <CloudNavigation providers={authorizedCloudProviders} activePage={view === 'cloud' ? cloudPage : null} onSelect={page => { setCloudPage(page); setView('cloud'); }} />
           <div className="nav-group"><div className={`nav-parent${view === 'settings' ? ' nav-active' : ''}`}>
             <button onClick={() => { setView('settings'); setSettingsExpanded(true); }}><Icon name="settings" /><span>{t('navigation.settings')}</span></button>
             <button className="nav-disclosure" aria-label={t(settingsExpanded ? 'ui.workspace.collapse' : 'ui.workspace.expand', { name: t('navigation.settings') })} aria-expanded={settingsExpanded} aria-controls="settings-navigation" onClick={() => setSettingsExpanded(value => !value)} />
           </div><div id="settings-navigation" className="nav-branch" hidden={!settingsExpanded}>{categories.map(category => <button key={category} aria-current={view === 'settings' && category === settingsCategory ? 'page' : undefined} onClick={() => { setSettingsCategory(category); setView('settings'); }}>{t(`ui.workspace.${category}`)}</button>)}</div></div>
         </nav>
-        <button type="button" className="nav-about" aria-current={view === 'about' ? 'page' : undefined} onClick={() => setView('about')}><NavigationIcon kind="about" />{t('navigation.about')}{appUpdate ? <span title={t('navigation.newVersion')}>{t('navigation.updateBadge')}</span> : <span aria-hidden="true">v{version}</span>}</button>
+        <button type="button" className="nav-about" aria-current={view === 'about' ? 'page' : undefined} onClick={() => setView('about')}><Icon name="info" />{t('navigation.about')}{appUpdate ? <span title={t('navigation.newVersion')}>{t('navigation.updateBadge')}</span> : <span aria-hidden="true">v{version}</span>}</button>
       </aside>
       <div className="workspace-main">
         <header className="workspace-header" data-native-window-drag={nativeWindowDrag || undefined}>
@@ -1813,9 +1777,9 @@ export function App() {
             <button type="button" className="vd-secondary open-search" aria-label={t('ui.workspace.search')} data-tooltip={t('ui.workspace.search') + ' · ⌘/Ctrl+K'} aria-keyshortcuts="Meta+K Control+K" aria-haspopup="dialog" onClick={() => setHeaderPanel('search')}><Icon name="search" /></button>
           </div>
           <div className="window-controls" aria-label={t('window.controls')}>
-            <button aria-label={t('window.minimize')} title={t('window.minimize')} onClick={() => void runWindowAction('minimize')}><WindowIcon kind="minimize" /></button>
-            <button aria-label={t('window.maximizeRestore')} title={t('window.maximizeRestore')} onClick={() => void runWindowAction('maximize')}><WindowIcon kind="maximize" /></button>
-            <button className="window-close" aria-label={t('dialog.close')} title={t('dialog.close')} onClick={() => void runWindowAction('hide')}><WindowIcon kind="close" /></button>
+            <button aria-label={t('window.minimize')} title={t('window.minimize')} onClick={() => void runWindowAction('minimize')}><Icon name="minus" size={14} /></button>
+            <button aria-label={t('window.maximizeRestore')} title={t('window.maximizeRestore')} onClick={() => void runWindowAction('maximize')}><Icon name="maximize" size={14} /></button>
+            <button className="window-close" aria-label={t('dialog.close')} title={t('dialog.close')} onClick={() => void runWindowAction('hide')}><Icon name="close" size={14} /></button>
           </div>
           {guideVisible && !newDownloadOpen && headerPanel !== 'search' && <GettingStarted onDismiss={dismissGuide} />}
         </header>

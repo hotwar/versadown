@@ -100,7 +100,7 @@
 .vd-cta:disabled::before { display: none; }
 .vd-cta:disabled::after { opacity: .2; }
 :is(.vd-primary, .vd-secondary):disabled { border-color: var(--vd-line); background: var(--vd-side); color: var(--vd-muted); box-shadow: none; cursor: default; }
-.vd-icon { display: block; flex: none; }
+.vd-icon { display: block; flex: none; aspect-ratio: 1; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .vd-icon-button { display: inline-grid; place-items: center; flex: none; width: 34px; height: 34px; padding: 0; border: 0; border-radius: var(--vd-radius); background: transparent; color: var(--vd-muted); }
 .vd-icon-button:hover:enabled { background: var(--vd-control-hover); color: var(--vd-text); }
 .vd-icon-button:disabled { opacity: .45; cursor: default; }

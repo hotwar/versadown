@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from '../i18n';
+import { Icon } from '../ui';
 import { formatBytes } from '../lib/downloadEvents';
 import type { VideoPreview } from '../lib/types';
 import { videoChoiceLabel, videoResolutionLabel } from '../lib/webVideo';
@@ -31,7 +32,7 @@ export function VideoFormatCard({ video, selected, formatIds, onSelectVideo, onS
       <div className="video-poster" aria-hidden="true">
         {video.thumbnail && failedImage !== video.thumbnail
           ? <img alt="" src={video.thumbnail} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailedImage(video.thumbnail!)} />
-          : <span className="video-poster-play">▶</span>}
+          : <span className="video-poster-play"><Icon name="play" size={20} /></span>}
         {video.duration != null && video.duration > 0 && <small>{durationLabel(video.duration)}</small>}
       </div>
       <div className="video-heading">
@@ -39,7 +40,7 @@ export function VideoFormatCard({ video, selected, formatIds, onSelectVideo, onS
         <strong title={video.title}>{video.title}</strong>
         {onSelectVideo && <label className="video-select"><input type="checkbox" checked={selected} disabled={disabled} onChange={onSelectVideo} aria-label={t('batch.selectNamed', { name: video.title })} />{t('video.selectVideo')}</label>}
       </div>
-      {onRemove && <button type="button" className="video-remove" disabled={disabled} aria-label={t('batch.removeNamed', {name: video.title})} onClick={onRemove}>×</button>}
+      {onRemove && <button type="button" className="video-remove" disabled={disabled} aria-label={t('batch.removeNamed', {name: video.title})} onClick={onRemove}><Icon name="close" size={15} /></button>}
     </header>
     <fieldset className="video-formats" disabled={disabled}>
       <legend>{t('video.resolution')}</legend>

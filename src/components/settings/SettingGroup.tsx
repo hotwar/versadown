@@ -1,11 +1,12 @@
 import { createContext, useContext, useId, useState, type ButtonHTMLAttributes, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react';
 import { useTranslation } from '../../i18n';
+import { Icon } from '../../ui';
 
 export function SettingGroup({ title, disclosure, children }: { title: string; disclosure?: boolean; children: ReactNode }) {
   const id = useId();
   const [hasOpened, setHasOpened] = useState(false);
   return disclosure
-    ? <details className="vd-setting-group vd-setting-disclosure" onToggle={event => { if (event.currentTarget.open) setHasOpened(true); }}><summary>{title}</summary>{hasOpened && children}</details>
+    ? <details className="vd-setting-group vd-setting-disclosure" onToggle={event => { if (event.currentTarget.open) setHasOpened(true); }}><summary>{title}<Icon name="chevronDown" size={13} /></summary>{hasOpened && children}</details>
     : <section className="vd-setting-group" aria-labelledby={id}><h3 id={id}>{title}</h3>{children}</section>;
 }
 

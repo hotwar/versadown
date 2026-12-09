@@ -14,8 +14,8 @@
 .vd-settings .vd-setting-disclosure[open] { padding-bottom:12px; }
 .vd-settings .vd-setting-group > summary { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:42px; cursor:pointer; list-style:none; font-size:13px; line-height:20px; font-weight:570; }
 .vd-settings .vd-setting-group > summary::-webkit-details-marker { display:none; }
-.vd-settings .vd-setting-group > summary::after { content:''; flex:0 0 7px; height:7px; margin-inline-end:5px; border-right:1.5px solid var(--vd-muted); border-bottom:1.5px solid var(--vd-muted); transform:rotate(45deg); }
-.vd-settings .vd-setting-group[open] > summary::after { transform:rotate(225deg); }
+.vd-settings .vd-setting-group > summary > .vd-icon { margin-inline-end:2px; color:var(--vd-muted); }
+.vd-settings .vd-setting-group[open] > summary > .vd-icon { transform:rotate(180deg); }
 .vd-settings .vd-setting-group > summary:hover { color:var(--vd-accent); }
 .vd-settings .vd-setting-group > summary:focus-visible { outline:2px solid var(--vd-accent); outline-offset:2px; }
 .vd-settings .vd-setting-row { display:grid; grid-template-columns:min(112px,34%) minmax(0,1fr); align-items:center; gap:5px 14px; min-height:41px; }
@@ -55,12 +55,11 @@
 .vd-settings .vd-theme-swatches button { position:relative; display:grid; place-items:center; width:28px; height:30px; min-width:28px; padding:0; border:1px solid transparent; border-radius:7px; background:transparent; color:var(--vd-text); box-shadow:none; }
 .vd-settings .vd-theme-swatches button > span { width:18px; height:18px; border-radius:50%; border:1px solid #0002; background:var(--swatch); box-shadow:inset 0 1px 2px #fff7,0 1px 2px #0002; }
 .vd-settings .vd-theme-swatches button[aria-checked=true] { border-color:var(--vd-line); background:var(--vd-active); }
-.vd-settings .vd-theme-swatches button > i { position:absolute; font-style:normal; font-size:10px; line-height:1; color:var(--vd-text); }
+.vd-settings .vd-theme-swatches button > .vd-icon { position:absolute; color:var(--vd-text); }
 .vd-settings .vd-palette-name { display:block; margin:4px 0 0 3px; color:var(--vd-muted); font-size:12px; }
 .vd-settings .vd-secret-control { display:flex; position:relative; }
 .vd-settings .vd-secret-control input { padding-right:38px; }
 .vd-settings .vd-secret-control button { position:absolute; inset:1px 1px 1px auto; width:32px; display:grid; place-items:center; border:0; border-radius:8px; background:transparent; color:var(--vd-muted); padding:0; }
-.vd-settings .vd-secret-control svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.75; }
 /* Agent uses the same inline checkbox and action treatment as other groups. */
 .vd-settings .agent-access, .vd-settings .agent-connect { min-width:0; max-width:100%; background:transparent; border:0; border-radius:0; padding:0; box-shadow:none; }
 .vd-settings .agent-access > h3 { display:none; }

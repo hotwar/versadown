@@ -44,6 +44,25 @@ async function assertSquare(locator) {
   assert.equal(await locator.evaluate(element => getComputedStyle(element).borderRadius), '0px');
 }
 
+async function assertLucideIcons(page) {
+  const icons = await page.locator('svg:not(.vd-brand-mark):visible').evaluateAll(elements => elements.map(element => {
+    const style = getComputedStyle(element);
+    return {
+      control: element.closest('[aria-label]')?.getAttribute('aria-label'),
+      standard: element.classList.contains('vd-icon') && element.getAttribute('viewBox') === '0 0 24 24',
+      width: style.width,
+      height: style.height,
+      fill: style.fill,
+      strokeWidth: style.strokeWidth,
+      cap: style.strokeLinecap,
+      join: style.strokeLinejoin,
+    };
+  }));
+  assert.ok(icons.length > 0, 'the current view renders functional icons');
+  assert.deepEqual(icons.filter(icon => !icon.standard || icon.width !== icon.height || icon.fill !== 'none' ||
+    icon.strokeWidth !== '2px' || icon.cap !== 'round' || icon.join !== 'round'), []);
+}
+
 const headerAppearance = header => header.evaluate(element => [...element.children].map(cell => {
   const style = getComputedStyle(cell.querySelector('button') ?? cell);
   const padding = getComputedStyle(cell).paddingInlineStart;
@@ -59,6 +78,7 @@ async function verify(page, url, { theme, width }) {
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(url + '/visual-tests/workspace-v009.html');
   await row(page, 'visual-bt').waitFor();
+  await assertLucideIcons(page);
   assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
   assert.deepEqual(await page.getByRole('columnheader').allTextContents(), ['名称', '大小', '状态']);
   assert.deepEqual(await selection(page), []);
@@ -180,6 +200,7 @@ async function verify(page, url, { theme, width }) {
   assert.equal(await quick.locator('svg').count(), 1);
   await bt.locator('.task-more-button').click();
   await page.getByRole('menu').getByRole('menuitem', { name: /详情/ }).waitFor();
+  await assertLucideIcons(page);
   await page.keyboard.press('Escape');
   await bt.locator('.kind-icon').click();
   await row(page, 'visual-paused').locator('.kind-icon').click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] });
@@ -204,6 +225,7 @@ async function verify(page, url, { theme, width }) {
   await bt.getByRole('button', { name: 'studio-deliverables', exact: true }).click();
   const detail = page.getByRole('dialog', { name: '任务详情' });
   await detail.waitFor();
+  await assertLucideIcons(page);
   const closeDetail = detail.getByRole('button', { name: '关闭任务详情' });
   const closeHelp = page.getByRole('tooltip').filter({ hasText: '关闭任务详情' });
   assert.equal(await detail.evaluate(element => document.activeElement === element), true);
@@ -235,6 +257,7 @@ async function verify(page, url, { theme, width }) {
   const selectAll = composer.getByRole('checkbox', { name: '全选可下载项' });
   const ordinary = composer.getByRole('checkbox', { name: '选择 https://example.test/ordinary.zip' });
   await ordinary.waitFor();
+  await assertLucideIcons(page);
   const location = composer.getByRole('textbox', { name: '保存位置' });
   await composer.getByRole('combobox', { name: '下载位置选项' }).click();
   const composerFolders = page.getByRole('listbox', { name: '下载位置选项' });
@@ -274,6 +297,7 @@ async function verify(page, url, { theme, width }) {
   await page.getByRole('button', { name: '我的网盘', exact: true }).click();
   const accounts = page.getByRole('table', { name: /网盘账号/ });
   await accounts.waitFor();
+  await assertLucideIcons(page);
   assert.deepEqual(await accounts.getByRole('columnheader').allTextContents(), ['服务商', '大小', '账号信息']);
   assert.deepEqual(await geometry(accounts.locator('.vd-cloud-account-columns')), queueLayout[2]);
   assert.deepEqual(await headerAppearance(accounts.locator('.vd-cloud-account-columns')), queueHeaderAppearance);
@@ -301,6 +325,7 @@ async function verify(page, url, { theme, width }) {
   await account.getByRole('button', { name: /打开.*夸克/ }).click();
   const folder = page.locator('[data-cloud-file-row]').filter({ has: page.getByRole('button', { name: '设计资料', exact: true }) });
   await folder.waitFor();
+  await assertLucideIcons(page);
   const driveLayout = () => Promise.all([
     geometry(page.locator('.vd-cloud-drive-tabs')), geometry(page.locator('.cloud-filebar')),
     geometry(page.locator('.cloud-columns')), geometry(page.locator('[data-cloud-file-row]').first()),
@@ -343,6 +368,7 @@ async function verify(page, url, { theme, width }) {
   await page.getByRole('navigation', { name: '当前目录：设计资料' }).getByRole('button', { name: '根目录' }).click();
   await folder.locator('.cloud-file-name > i').click();
   await page.getByRole('button', { name: '缩略图' }).click();
+  await assertLucideIcons(page);
   const file = page.locator('[data-cloud-file-row]').filter({ hasText: '产品说明.pdf' });
   const gridLayout = await geometry(page.locator('.cloud-list--grid'));
   await file.locator('.cloud-file-name > i').click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] });
@@ -363,6 +389,7 @@ async function verify(page, url, { theme, width }) {
   assert.equal((await callArgs(page, 'update_settings')).at(-1).settings.downloadDirectory, '/fixture/documents');
   await page.getByRole('button', { name: '网络', exact: true }).click();
   await page.getByRole('radiogroup', { name: /代理|连接/ }).waitFor();
+  await assertLucideIcons(page);
   const settings = await geometry(page.locator('.settings-panel'));
   assert.ok(settings.x + settings.width <= width);
   assert.deepEqual(errors, []);
@@ -394,6 +421,13 @@ let browser;
       throw error;
     } finally { await context.close(); }
   }
+  const pickerPage = await browser.newPage({ viewport: { width: 960, height: 640 } });
+  try {
+    await pickerPage.goto(url + '/visual-tests/local-upload-picker.html');
+    await pickerPage.getByText('使用说明.pdf', { exact: true }).waitFor({ timeout: 8000 });
+    await assertLucideIcons(pickerPage);
+    console.log('PASS local upload picker · shared icon proportions and stroke');
+  } finally { await pickerPage.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
   await browser?.close();
   await server?.close();

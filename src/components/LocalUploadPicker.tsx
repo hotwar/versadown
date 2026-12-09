@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { formatUploadTime, normalizeUploadSelection, uploadPathKey, uploadPathSegments, type LocalUploadEntry, type LocalUploadListing } from '../lib/localUpload';
 import { formatBytes } from '../lib/downloadEvents';
 import { t, useTranslation } from '../i18n';
+import { Icon } from '../ui';
 
 interface LocalUploadPickerProps {
   listEntries(path?: string): Promise<LocalUploadListing>;
@@ -34,12 +35,6 @@ function sortUploadEntries(entries: readonly LocalUploadEntry[], sort: UploadSor
     if (sort.direction === 'descending') compared *= -1;
     return compared || uploadNameCollator.compare(left.entry.name, right.entry.name) || left.index - right.index;
   }).map(({ entry }) => entry);
-}
-
-function EntryIcon({ directory }: { directory: boolean }) {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {directory ? <path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm0 2h18" /> : <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Zm0 0v6h6" />}
-  </svg>;
 }
 
 export function LocalUploadPicker({ listEntries, onConfirm, onCancel }: LocalUploadPickerProps) {
@@ -129,7 +124,7 @@ export function LocalUploadPicker({ listEntries, onConfirm, onCancel }: LocalUpl
     const direction = sort?.column === column ? sort.direction : 'none';
     return <span role="columnheader" aria-sort={direction}>
       <button type="button" className="local-upload-sort-button" aria-label={translate('upload.sortBy', { label: translate(label) })} onClick={() => changeSort(column)}>
-        {translate(label)}<span aria-hidden="true">{direction === 'none' ? '↕' : direction === 'ascending' ? '↑' : '↓'}</span>
+        {translate(label)}<Icon name={direction === 'none' ? 'arrowUpDown' : direction === 'ascending' ? 'arrowUp' : 'arrowDown'} size={12} />
       </button>
     </span>;
   }
@@ -138,14 +133,14 @@ export function LocalUploadPicker({ listEntries, onConfirm, onCancel }: LocalUpl
     event.stopPropagation();
     if (event.key === 'Escape') { event.preventDefault(); onCancel(); }
   }}>
-    <header><h2>{translate('upload.selectContent')}</h2><button type="button" className="popup-close" aria-label={translate('upload.closeSelection')} onClick={onCancel}>×</button></header>
+    <header><h2>{translate('upload.selectContent')}</h2><button type="button" className="popup-close" aria-label={translate('upload.closeSelection')} onClick={onCancel}><Icon name="close" size={16} /></button></header>
     <form className="local-upload-path" onSubmit={event => { event.preventDefault(); if (pathInput.trim()) void load(pathInput.trim()); }}>
       {editingPath ? <input ref={pathRef} aria-label={translate('upload.localPath')} value={pathInput} onChange={event => setPathInput(event.target.value)} placeholder={translate('upload.enterLocalPath')} onBlur={() => { if (!loading) setEditingPath(false); }} onKeyDown={event => {
         if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setEditingPath(false); requestAnimationFrame(() => breadcrumbRef.current?.focus()); }
       }} /> : <nav ref={breadcrumbRef} tabIndex={0} className="local-upload-breadcrumbs" aria-label={translate('upload.localPath')} onDoubleClick={editPath} onKeyDown={event => {
         if (event.key === 'F2' || (event.key === 'Enter' && event.target === event.currentTarget)) { event.preventDefault(); editPath(); }
       }}>
-        {uploadPathSegments(listing?.path ?? '').map((segment, index) => <span key={segment.path}>{index > 0 && <i aria-hidden="true">›</i>}<button type="button" aria-label={translate('upload.goTo', { path: segment.path })} title={segment.path} onClick={event => {
+        {uploadPathSegments(listing?.path ?? '').map((segment, index) => <span key={segment.path}>{index > 0 && <Icon name="chevronRight" size={12} />}<button type="button" aria-label={translate('upload.goTo', { path: segment.path })} title={segment.path} onClick={event => {
           cancelPathClick();
           if (event.detail === 0) { void load(segment.path); return; }
           // Defer pointer navigation so a double click can edit the original path.
@@ -164,7 +159,7 @@ export function LocalUploadPicker({ listEntries, onConfirm, onCancel }: LocalUpl
             setSelected(current => checked ? addEntries(current, entries) : current.filter(item => !keys.has(uploadPathKey(item.path))));
           }} />{sortHeader('name', 'download.sort.name')}{sortHeader('size', 'download.sort.size')}{sortHeader('modifiedAt', 'download.sort.time')}</div>
           <div className="local-upload-file-list">
-            {listing?.parentPath && <div className="local-upload-entry local-upload-parent"><span /><button type="button" className="local-upload-entry-name" title={translate('upload.parentFolder')} onClick={() => { void load(listing.parentPath!); }}><EntryIcon directory /><span>..</span></button><span /><span /></div>}
+            {listing?.parentPath && <div className="local-upload-entry local-upload-parent"><span /><button type="button" className="local-upload-entry-name" title={translate('upload.parentFolder')} onClick={() => { void load(listing.parentPath!); }}><Icon name="folderUp" size={18} /><span>..</span></button><span /><span /></div>}
             {entries.length === 0 && <p className="local-upload-empty">{translate('upload.folderEmpty')}</p>}
             {entries.slice(0, visibleCount).map(entry => <div className={`local-upload-entry${selectionKeys.has(uploadPathKey(entry.path)) ? ' selected' : ''}`} key={entry.path}>
               <input type="checkbox" aria-label={translate('upload.selectNamed', { name: entry.name })} checked={selectionKeys.has(uploadPathKey(entry.path))} onChange={() => toggle(entry)} />
@@ -179,7 +174,7 @@ export function LocalUploadPicker({ listEntries, onConfirm, onCancel }: LocalUpl
                 void load(entry.path);
               }} onKeyDown={event => {
                 if (event.key === 'Enter' && entry.kind === 'directory') { event.preventDefault(); void load(entry.path); }
-              }}><EntryIcon directory={entry.kind === 'directory'} /><span>{entry.name}</span></button>
+              }}><Icon name={entry.kind === 'directory' ? 'folder' : 'file'} size={18} /><span>{entry.name}</span></button>
               <small>{entry.kind === 'directory' || entry.size == null ? '—' : formatBytes(entry.size)}</small>
               <small>{formatUploadTime(entry.modifiedAt)}</small>
             </div>)}

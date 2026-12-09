@@ -644,7 +644,6 @@ it('renders expanded resources as a compact tree table with aligned type and siz
     />);
 
     expect(await screen.findByRole('button', { name: '收起相册' })).toBeVisible();
-    expect(screen.getByText('JPG')).toBeVisible();
     expect(screen.getByText('photo.jpg')).toBeVisible();
     expect(screen.queryByText('相册/photo.jpg')).not.toBeInTheDocument();
     expect(screen.getByText('已选 1 / 1 个文件，共 219.9 KB')).toBeVisible();
@@ -653,6 +652,7 @@ it('renders expanded resources as a compact tree table with aligned type and siz
     expect(row).not.toBeNull();
     expect(row).toHaveClass('batch-resource-row');
     expect(within(row!).getByText('jpg')).toHaveClass('resource-extension');
+    expect(row!.querySelector('.parse-file-icon > svg.vd-icon')).toHaveAttribute('viewBox', '0 0 24 24');
     expect(getComputedStyle(row!).display).toBe('grid');
     expect(getComputedStyle(row!).gridTemplateColumns.split(' ').length).toBe(5);
     expect(parseFloat(getComputedStyle(row!).minHeight)).toBeLessThanOrEqual(36);

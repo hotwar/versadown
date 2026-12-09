@@ -26,12 +26,12 @@ export interface ResolvedRowActions { primary?: ResolvedTaskAction; menu: Resolv
 
 const definitions: Record<DownloadActionCommand, [TranslationKey, IconName]> = {
   pause: ['download.action.pause', 'pause'], resume: ['download.action.resume', 'play'],
-  cancel: ['download.action.cancel', 'close'], retry: ['download.action.retry', 'refresh'],
+  cancel: ['download.action.cancel', 'error'], retry: ['download.action.retry', 'refresh'],
   retry_direct: ['download.action.retryDirect', 'refresh'], retry_proxy: ['download.action.retryProxy', 'refresh'],
   reauthorize: ['download.action.reauthorize', 'refresh'], reopen_share: ['download.action.reopenShare', 'refresh'],
-  retry_cleanup: ['download.action.retryCleanup', 'refresh'], open_directory: ['download.action.openDirectory', 'folder'],
+  retry_cleanup: ['download.action.retryCleanup', 'refresh'], open_directory: ['download.action.openDirectory', 'folderOpen'],
   open_file: ['download.openDefaultApp', 'file'], play_videos: ['download.action.play', 'play'],
-  copy_link: ['download.action.copyLink', 'copy'], details: ['download.action.details', 'info'],
+  copy_link: ['download.action.copyLink', 'link'], details: ['download.action.details', 'info'],
   delete: ['download.action.deleteTask', 'trash'], move_to_private: ['download.action.moveToPrivate', 'eyeOff'],
   move_to_normal: ['download.action.moveToNormal', 'eye'], exclude_files: ['download.excludeFile', 'close'],
 };
