@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmResource, ParseDownloadResult, ScanDownloadProgress, ScanDownloadResult, VideoFormat, VideoPreview } from '../lib/types';
-import { videoConfirmation } from '../lib/webVideo';
+import { videoConfirmation, preferredVideoFormatIds } from '../lib/webVideo';
 import { t } from '../i18n';
 import { cloudProviderLabel } from '../i18n/cloudProviderLabel';
 
@@ -47,7 +47,7 @@ export interface DraftSubmissionFailure {
 type WorkItem = { id: string; generation: number; accessCodeRetry?: boolean; superseded?: string; videos?: VideoPreview[] };
 
 function sizeKey(format: VideoFormat): string {
-  return `${format.width}x${format.height}`;
+  return `${format.videoId ?? format.videoIndex ?? ''}:${format.width}x${format.height}`;
 }
 
 // Extractor format IDs can change when a preview expires. Keep completed
@@ -60,7 +60,7 @@ function refreshVideoSelection(result: ParseDownloadResult, previous: DownloadDr
   if (!formats.length) throw new Error(t('video.error.formatGone'));
   const oldIds = new Set(old?.resources.filter(r => r.selected).map(r => r.id));
   const oldSizes = old?.video && new Set(old.video.formats.filter(f => oldIds.has(f.id)).map(sizeKey));
-  const selected = new Set(formats.filter((f, index) => oldSizes ? oldSizes.has(sizeKey(f)) : index === 0).map(f => f.id));
+  const selected = oldSizes ? new Set(formats.filter(f => oldSizes.has(sizeKey(f))).map(f => f.id)) : preferredVideoFormatIds(formats);
   const available = new Set(formats.map(f => f.id));
   const resources = next.resources.filter(r => available.has(r.id)).map(r => ({ ...r, selected: selected.has(r.id) }));
   return { confirmation: { ...next, video: { ...next.video, formats }, resources } };
@@ -131,7 +131,8 @@ function withResources(item: DownloadDraftItem, resources: ConfirmResource[], se
 function toggledItem(item: DownloadDraftItem): DownloadDraftItem {
   const resources = item.result?.confirmation?.resources ?? [];
   if (item.result?.confirmation?.video) {
-    const choices = resources.some(r => r.selected) ? resources : resources.map((r, i) => ({ ...r, selected: i === 0 }));
+    const preferred = preferredVideoFormatIds(item.result.confirmation.video.formats);
+    const choices = resources.some(r => r.selected) ? resources : resources.map(r => ({ ...r, selected: preferred.has(r.id) }));
     return withResources(item, choices, !item.selected);
   }
   if (!resources.length) return { ...item, selected: !item.selected };

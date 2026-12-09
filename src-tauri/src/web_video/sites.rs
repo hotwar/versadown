@@ -33,7 +33,14 @@ impl PlaybackPage {
 }
 
 type SiteMatcher = fn(&Url) -> Option<Url>;
-const FAST_PATHS: &[(&str, SiteMatcher)] = &[("YouTube", youtube), ("Bilibili", bilibili)];
+const FAST_PATHS: &[(&str, SiteMatcher)] = &[
+    ("YouTube", youtube), ("Bilibili", bilibili), ("WeChat", wechat),
+];
+
+fn wechat(url: &Url) -> Option<Url> {
+    (super::wechat::is_article_url(url) || super::wechat::is_media_url(url))
+        .then(|| url.clone())
+}
 
 pub(crate) fn playback_url(url: &Url) -> Option<PlaybackPage> {
     if !matches!(url.scheme(), "https" | "http")

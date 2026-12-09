@@ -2,6 +2,87 @@ use super::*;
 use std::time::Duration;
 
 #[tokio::test]
+async fn wechat_direct_preview_does_not_load_external_tools_or_cookie_files() {
+    let store = Arc::new(TaskStore::open_in_memory().unwrap());
+    let downloads = VideoDownloads::new(store, 1, |_| {});
+    let page = playback_url(
+        &"https://mpvideo.qpic.cn/test.mp4?auth_key=signature"
+            .parse()
+            .unwrap(),
+    )
+    .unwrap();
+    let preview = downloads
+        .prepare(
+            page,
+            &VideoOptions {
+                cookie_file: Some(PathBuf::from("/missing/wechat-does-not-need-cookies.txt")),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(preview.site, "WeChat");
+    assert_eq!(preview.formats.len(), 1);
+    assert_eq!(preview.formats[0].ext, "mp4");
+}
+
+#[tokio::test]
+#[ignore = "requires VD_WECHAT_ARTICLE_URL and network access"]
+async fn live_wechat_task_queue() {
+    let source = std::env::var("VD_WECHAT_ARTICLE_URL").expect("provide one WeChat article URL");
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(TaskStore::open_in_memory().unwrap());
+    let downloads = VideoDownloads::new(store.clone(), 1, |_| {});
+    let page = routing::resolve(&source, true).await.unwrap().unwrap();
+    let preview = downloads
+        .prepare(page, &VideoOptions::default())
+        .await
+        .unwrap()
+        .remove(0);
+    let best = &preview.formats[0];
+    let task = downloads
+        .submit(
+            preview.preview_id,
+            &best.id,
+            directory.path(),
+            false,
+            None,
+            TaskNetwork::Follow,
+            VideoOptions {
+                cookie_file: Some(PathBuf::from("/missing/wechat-does-not-need-cookies.txt")),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(120), async {
+        loop {
+            let record = store.find(task.id).unwrap();
+            if matches!(record.status, TaskStatus::Completed | TaskStatus::Failed) {
+                break record;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    downloads.shutdown().await;
+    let record = result.expect("native WeChat queue timed out");
+    assert_eq!(record.status, TaskStatus::Completed, "{:?}", record.error);
+    assert_eq!(record.progress, 100);
+    let output = store.reserved_output_path(task.id).unwrap().unwrap();
+    assert_eq!(
+        std::fs::metadata(&output).unwrap().len(),
+        record.completed_length
+    );
+    assert!(!transfer::staging(&output, task.id).exists());
+    println!(
+        "WeChat queue completed: {} bytes, {}x{}",
+        record.completed_length, best.width, best.height
+    );
+}
+
+#[tokio::test]
 #[ignore = "requires prepared bundled tools, VERSADOWN_VIDEO_TEST_URL and public network"]
 async fn bundled_tools_download_a_public_page_with_audio() {
     use sha2::{Digest, Sha256};
@@ -439,6 +520,9 @@ fn confirmation_uses_only_the_source_and_formats_from_that_preview() {
         ext: "mp4".into(),
         bytes: None,
         estimated: false,
+        video_index: None,
+        video_count: None,
+        video_id: None,
     };
     let video = VideoPreview {
         media_id: "clip-1".into(),

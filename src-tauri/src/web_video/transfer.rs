@@ -26,6 +26,7 @@ pub(super) struct Progress {
     bytes: HashMap<String, u64>,
     pub downloaded: u64,
     pub speed: u64,
+    pub total: Option<u64>,
 }
 
 impl Progress {

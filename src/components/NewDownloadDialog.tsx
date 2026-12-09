@@ -1,5 +1,6 @@
 import { FormEvent, ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { isTauriRuntime, listPersistedTasks } from '../lib/api';
+import { isTauriRuntime, listPersistedTasks, openWechatArticle } from '../lib/api';
+import { isWechatArticle } from '../lib/webVideo';
 import { formatBytes } from '../lib/downloadEvents';
 import { CloudShareProvider, ConfirmResource, ParseDownloadResult, ScanDownloadProgress, ScanDownloadResult, TaskNetwork, VideoPreview } from '../lib/types';
 import { ResourceFileRow } from './ResourceFileRow';
@@ -8,7 +9,7 @@ import { canExpandDownloadDraft, isDraftReady, DownloadDraftItem, DraftSubmissio
 import { MagnetMetadataHint } from './MagnetMetadataHint';
 import { t, useTranslation } from '../i18n';
 import { cloudProviderLabel } from '../i18n/cloudProviderLabel';
-import { GlassActionButton, Icon, PathField, StatusRegion, useDialogFocus } from '../ui';
+import { Icon, PathField, StatusRegion, useDialogFocus } from '../ui';
 import type { BrowserShareSignal } from '../lib/browserShare';
 
 export type NewDownloadDialogPlacement = 'launcher' | 'modal' | 'header';
@@ -569,6 +570,7 @@ function BatchNewDownloadDialog({
         <section className="batch-download-list" aria-label={t('download.pendingTasks')}>
       {batch.items.map(item => {
         const title = batchItemTitle(item);
+        const wechatArticle = isWechatArticle(item.input);
         const resources = batchItemResources(item);
         const video = item.result?.confirmation?.video;
         if (video && item.status === 'ready') return <VideoFormatCard key={item.id} video={video} selected={item.selected} formatIds={resources.filter(r => r.selected).map(r => r.id)}
@@ -579,7 +581,7 @@ function BatchNewDownloadDialog({
           && (item.result.confirmation.fileListPending ?? resources.length === 0));
         const waitingForBitTorrentFileList = fileListPending && resources.length === 0;
         const loadingStatus = item.status === 'parsing'
-          ? t('download.parsingTask')
+          ? t(wechatArticle ? 'video.wechatParsing' : 'download.parsingTask')
           : !existingTask && waitingForBitTorrentFileList
             ? t('download.retrievingInfo')
             : undefined;
@@ -594,7 +596,7 @@ function BatchNewDownloadDialog({
             <BatchSelectionCheckbox ariaLabel={t('batch.selectNamed', { name: item.input })} checked={isDraftReady(item) && item.selected && !partiallySelected} indeterminate={isDraftReady(item) && partiallySelected} disabled={existingTask || busy || !isDraftReady(item)} onChange={() => batch.toggleItem(item.id)} />
             {canExpand ? <button type="button" className="batch-expand" aria-label={t(item.expanded ? 'batch.collapseNamed' : 'batch.expandNamed', { name: title })} aria-expanded={item.expanded} onClick={() => batch.toggleExpanded(item.id)}><svg className={item.expanded ? 'expanded' : ''} aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg></button> : <span className="batch-expand-placeholder" />}
             <span className={`batch-root-icon${item.result?.confirmation?.isBitTorrent ? ' torrent' : ''}`} aria-hidden="true">{item.result?.confirmation?.isBitTorrent ? 'BT' : resources.length > 1 ? '▱' : '↓'}</span>
-            <div className="batch-download-name"><strong data-tooltip={title}>{title}</strong><small>{loadingStatus ? <BatchLoadingStatus>{loadingStatus}</BatchLoadingStatus> : itemStatus}</small></div>
+            <div className="batch-download-name">{wechatArticle && <span className="video-site">{t('video.wechatArticle')}</span>}<strong data-tooltip={title}>{title}</strong><small>{loadingStatus ? <BatchLoadingStatus>{loadingStatus}</BatchLoadingStatus> : itemStatus}</small></div>
             {resources.length > 0 && <small className="batch-root-size">{formatBytes(resourceBytes)}</small>}
             {item.status === 'authorization_required' && onAuthorize && <button type="button" className="batch-retry-button" disabled={busy || !!authorizing} onClick={() => void authorize(item.result!.shareAuthorizationRequired!.provider)}>{authorizing === item.result?.shareAuthorizationRequired?.provider ? t('composer.authorizing') : t('composer.authorize')}</button>}
             {item.status === 'failed' && <button type="button" className="batch-retry-button" disabled={busy} onClick={() => batch.retry(item.id)}>{t('common.retryAction')}</button>}
@@ -604,7 +606,11 @@ function BatchNewDownloadDialog({
         return <article key={item.id} className={`batch-download-item ${item.status}${item.expanded && canExpand ? ' expanded' : ''}`}>
           {item.expanded && canExpand ? <BatchResourceList resources={resources} disabled={existingTask || busy} rootName={title} rootRow={rootRow} onToggle={resourceId => batch.toggleResource(item.id, resourceId)} /> : rootRow}
           {((item.status === 'parsing' && item.kind === 'magnet') || waitingForBitTorrentFileList) && <MagnetMetadataHint key={item.generation} />}
-          {item.canProbeVideo && item.status !== 'parsing' && <div className="batch-video-probe">
+          {wechatArticle && item.status === 'failed' && <div className="wechat-recovery">
+            <p>{t('video.wechatBrowserHint')}</p>
+            <button type="button" disabled={busy} onClick={() => void openWechatArticle(item.input).catch(reason => setSubmitError(reason instanceof Error ? reason.message : String(reason)))}>{t('video.openArticle')}</button>
+          </div>}
+          {!wechatArticle && item.canProbeVideo && item.status !== 'parsing' && <div className="batch-video-probe">
             <button type="button" disabled={busy} onClick={() => batch.retry(item.id, !item.probeVideo)}>
               {t(item.probeVideo ? 'video.useDirect' : 'video.probe')}
             </button>
@@ -624,7 +630,7 @@ function BatchNewDownloadDialog({
       {privacyEnabled && <label className="composer-privacy" data-tooltip={t('composer.privacyHint')}><input type="checkbox" checked={privateDownload} disabled={submitting} onChange={event => setPrivateDownload(event.target.checked)} /><Icon name="eyeOff" size={15} />{t('composer.privacy')}</label>}
       <div className="composer-submit-bar">
         <StatusRegion scope="dialog" message={submitError ?? (scanning ? t('composer.scanning') : selectedCount ? t('composer.ready', { count: selectedCount }) : t('composer.idle'))} kind={submitError ? 'error' : scanning ? 'working' : 'info'} />
-        <div className="composer-actions"><button type="button" disabled={submitting} onClick={requestClose}>{t('dialog.cancel')}</button><GlassActionButton type="button" disabled={!canSubmit || submitting} onClick={() => void submit()}>{submitting ? t('download.submitting') : t('composer.create')}{!submitting && selectedCount > 0 && <span className="composer-submit-count" aria-hidden="true">{selectedCount}</span>}</GlassActionButton></div>
+        <div className="composer-actions"><button type="button" disabled={submitting} onClick={requestClose}>{t('dialog.cancel')}</button><button type="button" className="primary" disabled={!canSubmit || submitting} onClick={() => void submit()}>{submitting ? t('download.submitting') : t('composer.create')}{!submitting && selectedCount > 0 && <span className="composer-submit-count" aria-hidden="true">{selectedCount}</span>}</button></div>
       </div>
     </footer>
   </aside>;
@@ -819,14 +825,17 @@ function LegacyNewDownloadDialog({ open, placement = 'launcher', onParse, onScan
         <div className={`new-download-actions${accessCodePrompt ? ' cloud-toolbar' : ''}`}>
           {placement === 'launcher' && <button type="button" onClick={openTaskList} disabled={isSubmitting}>{t('download.openTaskList')}</button>}
           {batch && <span role="status">{t('download.processingBatch', { current: batch.index + 1, total: batch.entries.length })}</span>}
-          {batchEntry?.valid && <span>{t('download.validLinkConfirmation')}</span>}
-          {batchEntry?.valid && batchEntry.canProbeVideo && <button type="button" disabled={isSubmitting} onClick={() => {
+          {isWechatArticle(batchEntry?.input ?? input.trim())
+            ? <span role="status">{t(isSubmitting ? 'video.wechatReading' : 'video.wechatArticle')}</span>
+            : batchEntry?.valid && <span>{t('download.validLinkConfirmation')}</span>}
+          {batchEntry?.valid && batchEntry.canProbeVideo && !isWechatArticle(batchEntry.input) && <button type="button" disabled={isSubmitting} onClick={() => {
             setIsSubmitting(true);
             setError(null);
             void parseCandidate(batchEntry.input, batch!, false);
           }}>{t('video.useDirect')}</button>}
           {batchEntry && !batchEntry.valid && <span role="alert" className="parse-failure">{batchEntry.message}</span>}
           {error && <span role="alert" className="parse-failure">{error}</span>}
+          {error && isWechatArticle(batchEntry?.input ?? input.trim()) && <button type="button" disabled={isSubmitting} onClick={() => void openWechatArticle(batchEntry?.input ?? input.trim()).catch(reason => setError(reason instanceof Error ? reason.message : String(reason)))}>{t('video.openArticle')}</button>}
           {accessCodePrompt ? <div className="new-download-tab-access-code">
             <span id="share-access-code-prompt" role="status">{accessCodePrompt}</span>
             <input ref={accessCodeRef} id="share-access-code" aria-label={t('download.accessCode')} aria-describedby="share-access-code-prompt" type="password" autoComplete="off" value={accessCode} disabled={isSubmitting} onChange={(event) => setAccessCode(event.target.value)} />

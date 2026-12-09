@@ -6,6 +6,8 @@ mod previews;
 pub(crate) mod routing;
 mod sites;
 mod transfer;
+mod wechat;
+mod wechat_transfer;
 
 use crate::commands::{self, AppState};
 use crate::network_proxy::TaskNetwork;
@@ -119,6 +121,7 @@ impl VideoDownloads {
                 (*bytes <= 160).then_some(c)
             })
             .collect();
+        let video_number = video_number(&format);
         let quality = match (format.width, format.height) {
             (0, 0) => String::new(),
             (0, height) => format!(" [{height}p]"),
@@ -126,7 +129,7 @@ impl VideoDownloads {
             (width, height) => format!(" [{width}x{height}]"),
         };
         let name = crate::cloud::commands::safe_filename(&format!(
-            "{}{quality}.{}",
+            "{}{video_number}{quality}.{}",
             title.trim(),
             format.ext
         ));
@@ -205,17 +208,25 @@ impl VideoDownloads {
             .store
             .video_selector(task.id)
             .map_err(|e| e.to_string())?;
-        let engine = self.store.video_engine(task.id).map_err(|_| "video.error.state")?;
         let output = self
             .store
             .reserved_output_path(task.id)
             .map_err(|e| e.to_string())?
             .ok_or("video.error.output")?;
-        let cookies = cookies::CookieFile::load(options.cookie_file.as_deref())?;
-        let (mut cmd, applied_proxy) = transfer::transfer_command(&options.proxy, options.rate)?;
-        if let Some(cookies) = &cookies {
-            cookies.apply(&mut cmd);
-        }
+        let native_wechat = url::Url::parse(&task.source)
+            .ok()
+            .is_some_and(|url| wechat::is_article_url(&url) || wechat::is_media_url(&url));
+        let (external, cookies) = if native_wechat {
+            (None, None)
+        } else {
+            let engine = self.store.video_engine(task.id).map_err(|_| "video.error.state")?;
+            let cookies = cookies::CookieFile::load(options.cookie_file.as_deref())?;
+            let (mut command, proxy) = transfer::transfer_command(&options.proxy, options.rate)?;
+            if let Some(cookies) = &cookies {
+                cookies.apply(&mut command);
+            }
+            (Some((engine, command, proxy)), cookies)
+        };
         task.status = TaskStatus::Queued;
         task.error = None;
         task.download_speed = 0;
@@ -253,25 +264,46 @@ impl VideoDownloads {
             };
             publish(&task);
             let page = task.source.clone();
-            let result = transfer::download(
-                cmd,
-                &page,
-                &selector,
-                media_id.as_deref(),
-                engine,
-                task.id,
-                &output,
-                stopped,
-                |p| {
-                    task.completed_length = p.downloaded;
-                    task.download_speed = p.speed;
-                    if let Some(total) = task.total_length.filter(|n| *n > 0) {
-                        task.progress = (p.downloaded.saturating_mul(100) / total).min(99) as u8;
-                    }
-                    publish(&task);
-                },
-            )
-            .await;
+            let task_id = task.id;
+            let report = |p: &transfer::Progress| {
+                task.completed_length = p.downloaded;
+                task.download_speed = p.speed;
+                if let Some(total) = p.total {
+                    task.total_length = Some(total);
+                }
+                if let Some(total) = task.total_length.filter(|n| *n > 0) {
+                    task.progress = (p.downloaded.saturating_mul(100) / total).min(99) as u8;
+                }
+                publish(&task);
+            };
+            let result = if let Some((engine, command, applied_proxy)) = external {
+                transfer::download(
+                    command,
+                    &page,
+                    &selector,
+                    media_id.as_deref(),
+                    engine,
+                    task_id,
+                    &output,
+                    stopped,
+                    report,
+                )
+                .await
+                .map_err(|message| applied_proxy.diagnose(&message, &page))
+            } else {
+                wechat_transfer::download_attempt(
+                    &page,
+                    &selector,
+                    media_id.as_deref(),
+                    &options.proxy,
+                    options.rate,
+                    &transfer::staging(&output, task_id),
+                    &output,
+                    &mut stopped,
+                    report,
+                )
+                .await
+            };
             match result {
                 Ok(None) => (),
                 Ok(Some(bytes)) => {
@@ -287,7 +319,7 @@ impl VideoDownloads {
                 }
                 Err(message) => {
                     task.status = TaskStatus::Failed;
-                    task.error = Some(applied_proxy.diagnose(&message, &page));
+                    task.error = Some(message);
                     task.download_speed = 0;
                     publish(&task);
                 }
@@ -383,6 +415,13 @@ pub(crate) async fn prepare_agent_video(
     Ok(agent_video_formats(previews))
 }
 
+fn video_number(format: &extractor::VideoFormat) -> String {
+    match (format.video_index, format.video_count) {
+        (Some(index), Some(count)) if count > 1 => format!(" [{index}-{count}]"),
+        _ => String::new(),
+    }
+}
+
 fn agent_video_formats(previews: Vec<VideoPreview>) -> Vec<AgentPreparedVideo> {
     previews.into_iter().flat_map(|preview| {
         let title: String = preview.title.chars().scan(0, |bytes, c| {
@@ -390,6 +429,7 @@ fn agent_video_formats(previews: Vec<VideoPreview>) -> Vec<AgentPreparedVideo> {
             (*bytes <= 160).then_some(c)
         }).collect();
         preview.formats.into_iter().map(move |format| {
+            let video_number = video_number(&format);
             let quality = match (format.width, format.height) {
                 (0, 0) => String::new(),
                 (0, height) => format!(" [{height}p]"),
@@ -400,7 +440,7 @@ fn agent_video_formats(previews: Vec<VideoPreview>) -> Vec<AgentPreparedVideo> {
                 page: preview.page_url.clone(),
                 selector: format.id,
                 media_id: preview.media_id.clone(),
-                name: crate::cloud::commands::safe_filename(&format!("{}{quality}.{}", title.trim(), format.ext)),
+                name: crate::cloud::commands::safe_filename(&format!("{}{video_number}{quality}.{}", title.trim(), format.ext)),
                 size_bytes: format.bytes,
                 detail: format!("{}x{} {}{}", format.width, format.height, format.ext,
                     if format.estimated { " estimated_size" } else { "" }),
@@ -415,7 +455,7 @@ mod agent_tests {
     #[test]
     fn agent_resource_video_metadata_preserves_the_exact_format_without_creating_tasks() {
         let preview=VideoPreview{preview_id:Uuid::new_v4(),media_id:"media-1".into(),page_url:"https://example.test/watch".into(),site:"fixture".into(),title:"Example / clip".into(),thumbnail:Some("https://signed.example/secret".into()),duration:Some(60.0),
-            formats:vec![extractor::VideoFormat{id:"137+140".into(),width:1920,height:1080,ext:"mp4".into(),bytes:Some(99),estimated:false}]};
+            formats:vec![extractor::VideoFormat{id:"137+140".into(),width:1920,height:1080,ext:"mp4".into(),bytes:Some(99),estimated:false,video_index:None,video_count:None,video_id:None}]};
         let second = VideoPreview {
             media_id: "media-2".into(),
             page_url: "https://example.test/watch/second".into(),

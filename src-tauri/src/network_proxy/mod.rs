@@ -40,6 +40,18 @@ impl fmt::Debug for ProxyRoute {
 }
 
 impl ProxyRoute {
+    /// Apply the same per-task route to native asynchronous HTTP transfers.
+    pub(crate) fn apply_reqwest(&self, builder: reqwest::ClientBuilder) -> Result<reqwest::ClientBuilder, String> {
+        Ok(match self {
+            Self::Direct => builder.no_proxy(),
+            Self::Manual(url) => builder.proxy(
+                reqwest::Proxy::all(url).map_err(|_| "video.error.proxy")?
+                    .no_proxy(reqwest::NoProxy::from_env()),
+            ),
+            Self::System => builder,
+        })
+    }
+
     pub fn manual(&self) -> Option<&str> {
         match self {
             Self::Manual(url) => Some(url),

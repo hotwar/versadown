@@ -61,6 +61,42 @@ it('localizes cookie validation and access errors from native video commands', a
   await expect(parseDownload('https://example.test/video', undefined, true, true)).rejects.toThrow('网站需要有效的访问 Cookie');
 });
 
+it('bounds WeChat inspection and releases previews that arrive after timeout', async () => {
+  const { parseDownload } = await import('./api');
+  let finish!: (value: unknown) => void;
+  native.invoke.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  native.invoke.mockResolvedValueOnce(undefined);
+  vi.useFakeTimers();
+  try {
+    const result = parseDownload('https://mp.weixin.qq.com/s/article', undefined, true, true).catch(error => error);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await result).toEqual(new Error('文章响应超时，请重试，或在浏览器打开文章确认能否播放。'));
+    finish({ kind: 'web_video', videos: [{ previewId: 'late-article' }] });
+    await Promise.resolve();
+    expect(native.invoke).toHaveBeenLastCalledWith('discard_video_preview', { previewId: 'late-article' });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('localizes native WeChat failures and clears the inspection deadline', async () => {
+  const { parseDownload } = await import('./api');
+  native.invoke.mockRejectedValueOnce('video.error.wechatVerification');
+  vi.useFakeTimers();
+  try {
+    await expect(parseDownload('https://mp.weixin.qq.com/s/article', undefined, true, true)).rejects.toThrow('微信要求浏览器验证');
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('rejects non-article URLs in the browser recovery action', async () => {
+  const { openWechatArticle } = await import('./api');
+  await expect(openWechatArticle('https://mp.weixin.qq.com.evil.test/s/article')).rejects.toThrow();
+  expect(native.invoke).not.toHaveBeenCalled();
+});
+
 it('classifies ED2K, FTP, HLS and DASH in the browser fallback', async () => {
   const { parseLocally } = await import('./api');
 

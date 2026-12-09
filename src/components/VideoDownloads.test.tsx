@@ -1,10 +1,71 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import { NewDownloadDialog } from './NewDownloadDialog';
 import { selectedResourceIds, type DownloadDraftItem } from './useDownloadDraftBatch';
 import { videoConfirmation } from '../lib/webVideo';
 import type { VideoPreview } from '../lib/types';
+
+it('shows WeChat recognition and browser recovery in the header entry too', async () => {
+  const input = 'https://mp.weixin.qq.com/s/article';
+  let fail!: (reason: unknown) => void;
+  const user = userEvent.setup();
+  render(<NewDownloadDialog open placement="header" initialInput={input}
+    onParse={() => new Promise((_resolve, reject) => { fail = reject; })} onClose={() => {}} />);
+  expect(screen.getByText('微信公众号视频')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '开始解析下载' }));
+  expect(screen.getByText('正在读取文章视频…')).toBeVisible();
+  await act(async () => { fail(new Error('文章响应超时')); });
+  expect(screen.getByRole('button', { name: '在浏览器打开文章' })).toBeEnabled();
+});
+
+it('identifies a WeChat article while loading and offers recovery without downloading HTML', async () => {
+  const input = 'https://mp.weixin.qq.com/s/example';
+  let fail!: (reason: unknown) => void;
+  const prepare = vi.fn().mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+  const user = userEvent.setup();
+  render(<NewDownloadDialog open placement="modal" initialInput={input}
+    onScan={async () => [{ input, valid: true, kind: 'web_video', canProbeVideo: true }]}
+    onParse={prepare} onSubmitBatch={vi.fn()} onClose={() => {}} />);
+  expect(await screen.findByText('微信公众号视频')).toBeVisible();
+  expect(screen.getByText('正在读取文章视频 · 可随时移除此项')).toBeVisible();
+  expect(screen.getByRole('button', { name: `移除 ${input}` })).toBeEnabled();
+  await act(async () => { fail(new Error('文章响应超时，请重试')); });
+  expect(screen.getByText('文章响应超时，请重试')).toBeVisible();
+  expect(screen.getByRole('button', { name: '在浏览器打开文章' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: '改为普通下载' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '立即开始' })).toBeDisabled();
+  prepare.mockRejectedValueOnce(new Error('微信要求浏览器验证'));
+  await user.click(screen.getByRole('button', { name: '重试' }));
+  expect(await screen.findByText('微信要求浏览器验证')).toBeVisible();
+  expect(prepare).toHaveBeenCalledTimes(2);
+});
+
+it('keeps same-resolution videos independent through partial submission and refresh', async () => {
+  const input = 'https://mp.weixin.qq.com/s/article';
+  let generation = 0;
+  const prepare = async () => {
+    const version = ++generation;
+    return { confirmation: videoConfirmation({ previewId: `article-${version}`, mediaId: 'article', pageUrl: input, title: '两段视频', site: 'WeChat', thumbnail: null, duration: null,
+      formats: ['one', 'two'].map((videoId, index) => ({ id: `${videoId}-${version}`, videoId, videoIndex: index + 1, videoCount: 2,
+        width: 540, height: 960, ext: 'mp4', bytes: null, estimated: false })) }) };
+  };
+  const submit = vi.fn(async (items: DownloadDraftItem[]) => [{ id: items[0].id, resourceIds: [`two-${generation}`], message: '下载选项已过期' }]);
+  const user = userEvent.setup();
+  render(<NewDownloadDialog open placement="modal" initialInput={input} onScan={async () => [{ input, valid: true, kind: 'web_video' }]}
+    onParse={prepare} onSubmitBatch={submit} onClose={() => {}} />);
+  const card = within(await screen.findByRole('article', { name: '两段视频' }));
+  expect(card.getByRole('checkbox', { name: '视频 1 / 2 · 540 × 960' })).toBeChecked();
+  expect(card.getByRole('checkbox', { name: '视频 2 / 2 · 540 × 960' })).toBeChecked();
+  await user.click(screen.getByRole('button', { name: '立即开始' }));
+  expect(card.queryByRole('checkbox', { name: '视频 1 / 2 · 540 × 960' })).toBeNull();
+  await user.click(card.getByRole('button', { name: '重新解析' }));
+  const refreshed = within(await screen.findByRole('article', { name: '两段视频' }));
+  expect(refreshed.queryByRole('checkbox', { name: '视频 1 / 2 · 540 × 960' })).toBeNull();
+  expect(refreshed.getByRole('checkbox', { name: '视频 2 / 2 · 540 × 960' })).toBeChecked();
+  await user.click(screen.getByRole('button', { name: '立即开始' }));
+  expect(selectedResourceIds(submit.mock.calls[1][0][0])).toEqual(['two-2']);
+});
 
 it('shows every video from one post and submits each selected preview independently', async () => {
   const pageUrl = 'https://x.com/Ekimko/status/2111347724071088497';
