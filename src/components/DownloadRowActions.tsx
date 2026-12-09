@@ -12,7 +12,7 @@ export function DownloadRowActions({ actions, name, disabled = false, onAction, 
   const primary = actions.primary;
   const ariaLabel = primary?.command === 'open_directory'
     ? t('download.quick.directory.aria', { name }) : `${primary?.label ?? ''} ${name}`;
-  return <span className="task-actions">
+  return <span className="task-actions vd-workspace-row-actions">
     {primary && <button type="button" className="task-quick-action" disabled={disabled || !primary.enabled}
       aria-label={ariaLabel} title={primary.tooltip} onClick={event => { event.stopPropagation(); onAction(primary.request); }}>
       <Icon name={primary.icon} size={15} />

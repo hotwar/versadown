@@ -1,7 +1,7 @@
 .queue-table {
-  --queue-columns: 20% 23% minmax(0, 1fr);
   width: 100%;
   min-width: 0;
+  overflow: visible;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -9,7 +9,7 @@
 }
 .queue-table :is(.queue-heading, .task-row) {
   display: grid;
-  grid-template: minmax(0, 1fr) / var(--queue-columns);
+  grid-template: minmax(0, 1fr) / var(--vd-workspace-table-columns);
   align-items: center;
   gap: 0;
   margin: 0;
@@ -18,21 +18,15 @@
   border: 0;
   border-bottom: 1px solid var(--vd-list-line);
   border-radius: 0;
-  background: transparent;
-  font-size: 11px;
-  font-weight: 400;
 }
-.queue-table .queue-heading { position: sticky; top: 0; z-index: 1; height: 36px; background: var(--vd-paper); color: var(--vd-muted); }
-.queue-table :is(.task-row, .queue-heading) > * { grid-area: auto; min-width: 0; margin: 0; padding-inline: 10px; }
-.queue-table :is(.task-size-cell, .queue-heading > :nth-child(2)) { padding-inline-start: 0; }
-.queue-heading button { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; }
-.queue-heading button:hover { color: var(--vd-accent); }
+.queue-table .task-row > * { grid-area: auto; min-width: 0; margin: 0; padding-inline: 10px; }
+.queue-table .task-row > .task-size-cell { padding-inline-start: 0; }
 .queue-table .task-group { margin: 0; border: 0; background: transparent; border-radius: 0; }
-.queue-table .task-row { position: relative; height: 58px; min-height: 58px; cursor: default; }
-.queue-table .task-row:hover { background: color-mix(in srgb, var(--vd-accent) 9%, transparent); }
+.queue-table .task-row { position: relative; height: var(--vd-workspace-table-row-height); min-height: var(--vd-workspace-table-row-height); background: transparent; font-size: 11px; font-weight: 400; cursor: default; transition: none; }
+.queue-table .task-row:hover { background: var(--vd-row-hover); }
 .queue-table .task-row[data-private] { background: var(--vd-private-highlight); border-color: var(--vd-private-line); }
-.queue-table .task-row[data-private]:hover { background: var(--vd-private-hover); }
-.queue-table .task-row.selected { border-radius: 0; background: var(--vd-active); box-shadow: none; }
+.queue-table .task-row[data-private]:not(.selected):hover { background: var(--vd-private-hover); }
+.queue-table .task-row.selected { border-radius: 0; border-bottom-color: var(--vd-row-divider); background: var(--vd-row-selection); box-shadow: none; }
 .queue-table .task-row[data-private].selected { box-shadow: inset 3px 0 var(--vd-warning); }
 .task-drag-layer { display: contents; }
 .queue-table.task-drag-preview { background: var(--vd-paper); }
@@ -56,13 +50,11 @@
 .queue-table .task-actions { position: absolute; inset: 0 10px 0 0; width: auto; display: flex; align-items: center; justify-content: flex-start; gap: 4px; opacity: 0; pointer-events: none; }
 .task-row:is(:hover, :focus-within) .task-actions { opacity: 1; pointer-events: auto; }
 .task-row:is(:hover, :focus-within):has(.task-actions button) .task-size-value { visibility: hidden; }
-.queue-table .task-actions button { display: grid; place-items: center; width: 28px; min-width: 28px; height: 28px; padding: 0; border: 0; border-radius: 4px; background: transparent; box-shadow: none; color: var(--vd-muted); }
-.queue-table .task-actions button:hover:enabled { background: var(--vd-active); color: var(--vd-accent); }
-.queue-table .task-actions button:disabled { opacity: .45; }
-.queue-table .selected :is(.task-size-value, .task-state, .progress-number, .task-actions button, .task-status-extra) { color: var(--vd-text); }
+.queue-table .selected :is(.task-size-value, .task-state, .progress-number, .task-status-extra) { color: var(--vd-text); }
 .queue-table .selected .progress-track { background: color-mix(in srgb, var(--vd-text) 25%, transparent); }
 .queue-table .selected .progress-track > i { background: var(--vd-text); }
 .task-progress-v019 { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; line-height: 16px; }
+.task-progress-v019:not(.inline) { grid-template-rows: 16px 7px 17px; }
 .task-progress-v019.inline { grid-template-columns: auto minmax(0, 1fr) auto; color: var(--vd-muted); margin-top: 3px; font-size: 13px; }
 .task-progress-v019 .task-state { grid-area: 1 / 1; min-width: 0; color: var(--vd-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-progress-v019 .progress-number { grid-area: 1 / 2; color: var(--vd-muted); font-variant-numeric: tabular-nums; text-align: end; }
@@ -77,7 +69,7 @@
 .task-progress-v019.state-completed .progress-track > i { background: var(--vd-sage); }
 .task-progress-v019.state-downloading .task-state { color: var(--vd-accent); }
 .task-progress-v019.state-paused .progress-track > i { background: var(--vd-muted); }
-.task-progress-v019 .task-status-extra { grid-column: 1 / -1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 14px; margin-top: 3px; color: var(--vd-muted); }
+.task-progress-v019 .task-status-extra { grid-area: 3 / 1 / auto / -1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 14px; margin-top: 3px; color: var(--vd-muted); }
 .task-progress-v019 .progress-track.indeterminate > i { width: 35% !important; animation: queue-indeterminate 1.5s linear infinite; }
 .queue-table .queue-empty { min-height: 240px; display: grid; place-items: center; margin: 0; color: var(--vd-muted); font-size: 12px; }
 .task-context-menu { z-index: 70; border: 1px solid var(--vd-line); border-radius: 8px; background: var(--vd-paper); color: var(--vd-text); box-shadow: 0 8px 24px rgb(20 35 48 / .14); padding: 5px; }

@@ -499,7 +499,7 @@ export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, s
     : tasks;
   return (
     <section className="download-queue queue-table" role="table" aria-label={translate('download.queue')} onDragStart={event => event.preventDefault()} onContextMenu={(event) => { if (event.target === event.currentTarget) event.preventDefault(); }}>
-      <div className="queue-heading" role="row">
+      <div className="queue-heading vd-workspace-table-header" role="row">
         {([['name', 'download.sort.name'], ['size', 'download.sort.size'], ['state', 'ui.workspace.state']] as const).map(([field, label]) => (
           <span key={field} role="columnheader" aria-sort={sortMode?.startsWith(field + '-') ? sortMode.endsWith('asc') ? 'ascending' : 'descending' : 'none'}>
             <button type="button" onClick={() => onColumnSort?.(field)}>{translate(label)}</button>

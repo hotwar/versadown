@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { BaseDirectory } from '@tauri-apps/api/path';
 
 const native = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: native.invoke, Channel: class { onmessage = (_message: unknown) => {}; } }));
@@ -6,13 +7,30 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: native.invoke, Channel: class {
 beforeEach(() => {
   Object.defineProperty(window, '__TAURI_INTERNALS__', {
     configurable: true,
-    value: {}
+    value: { invoke: native.invoke }
   });
   vi.clearAllMocks();
 });
 
 afterEach(() => {
   Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
+});
+
+it('uses the native directory resolver and retains locations when another directory is unavailable', async () => {
+  const { listStandardDownloadDirectories } = await import('./api');
+  native.invoke.mockResolvedValueOnce('D:\\Downloads')
+    .mockRejectedValueOnce(new Error('Documents unavailable'))
+    .mockResolvedValueOnce('C:\\Users\\test\\Desktop');
+
+  await expect(listStandardDownloadDirectories()).resolves.toEqual([
+    { kind: 'downloads', path: 'D:\\Downloads' },
+    { kind: 'desktop', path: 'C:\\Users\\test\\Desktop' },
+  ]);
+  expect(native.invoke.mock.calls.map(([command, args]) => [command, args])).toEqual([
+    ['plugin:path|resolve_directory', { directory: BaseDirectory.Download }],
+    ['plugin:path|resolve_directory', { directory: BaseDirectory.Document }],
+    ['plugin:path|resolve_directory', { directory: BaseDirectory.Desktop }],
+  ]);
 });
 
 it('translates resource recovery errors without exposing unknown backend details', async () => {

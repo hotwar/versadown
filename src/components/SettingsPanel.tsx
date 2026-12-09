@@ -7,7 +7,7 @@ import { getThemeMode, setThemeMode, subscribeTheme, themeOptions, ThemeMode } f
 import { localeMetadata, useTranslation } from '../i18n';
 import { XunleiEngineDetection } from './XunleiEngineDetection';
 import { AgentAccessSettings } from './AgentAccessSettings';
-import { SelectField, PathField, InputPicker, PageFeedback, RadioOption, Tooltip, useFeedback } from '../ui';
+import { SelectField, PathField, InputPicker, PageFeedback, RadioOption, Tooltip, useFeedback, type FieldOption } from '../ui';
 import { SettingGroup, SettingsForm, SettingsField, SettingsSaveButton } from './settings/SettingGroup';
 import { useSettingsDraft, type SaveSettings, type SettingsGroupId, type SettingsPatch } from './settings/useSettingsDraft';
 
@@ -20,6 +20,7 @@ interface SettingsPanelProps {
   category?: SettingsCategory;
   onCategoryChange?(category: SettingsCategory): void;
   hideNavigation?: boolean;
+  directoryOptions?: readonly FieldOption[];
   browseDirectory?(currentDirectory: string): Promise<string | null>;
   browseVideoCookieFile?(currentFile: string): Promise<string | null>;
   saveAiSettings?(settings: AiSettingsInput): Promise<AiSettings>;
@@ -37,7 +38,7 @@ function Eye({ visible }: { visible: boolean }) {
   return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12s3-7 9-7 9 7 9 7-3 7-9 7-9-7-9-7Z" /><circle cx="12" cy="12" r="3" />{visible && <path d="m3 3 18 18" />}</svg>;
 }
 
-export function SettingsPanel({ initial, onChange, category, onCategoryChange, hideNavigation, browseDirectory, browseVideoCookieFile, saveAiSettings, loadAiModels, onNotice, feedbackHost, configurePrivacyDownload, configureAgentAccess }: SettingsPanelProps) {
+export function SettingsPanel({ initial, onChange, category, onCategoryChange, hideNavigation, directoryOptions, browseDirectory, browseVideoCookieFile, saveAiSettings, loadAiModels, onNotice, feedbackHost, configurePrivacyDownload, configureAgentAccess }: SettingsPanelProps) {
   const { t, localePreference, setLocalePreference } = useTranslation();
   const { draft, edit, save, saving, isDirty } = useSettingsDraft(initial, onChange);
   const [localCategory, setLocalCategory] = useState<SettingsCategory>('general');
@@ -208,7 +209,11 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
       </div>
       <div hidden={active !== 'transfer'}>
         <SettingGroup title={t('ui.settings.location')}>
-          <PathField label={t('settings.directory.label')} value={draft.useLastDownloadDirectory ? effectiveDownloadDirectory(draft) : draft.downloadDirectory} disabled={draft.useLastDownloadDirectory || saving === 'directory'} onChange={value => { setDirectoryError(undefined); edit('directory', { downloadDirectory: value }); }} onCommit={value => { if (isDirty('directory')) void commitDirectory(value); }} error={directoryError} onBrowse={browseDirectory ? chooseDirectory : undefined} options={[{ label: t('ui.settings.defaultDirectory'), value: initial.downloadDirectory }, ...(initial.lastDownloadDirectory ? [{ label: t('ui.settings.lastDirectory'), value: initial.lastDownloadDirectory }] : [])]} />
+          <PathField label={t('settings.directory.label')} value={draft.useLastDownloadDirectory ? effectiveDownloadDirectory(draft) : draft.downloadDirectory}
+            disabled={draft.useLastDownloadDirectory || saving === 'directory'}
+            onChange={value => { setDirectoryError(undefined); edit('directory', { downloadDirectory: value }); }}
+            onCommit={value => { if (isDirty('directory')) void commitDirectory(value); }}
+            error={directoryError} onBrowse={browseDirectory ? chooseDirectory : undefined} options={directoryOptions} />
           <label className="vd-setting-toggle"><input type="checkbox" checked={draft.useLastDownloadDirectory ?? false} onChange={event => void saveGroup('directory', { useLastDownloadDirectory: event.target.checked })} />{t('ui.settings.useLast')}</label>
           <p className="vd-setting-hint">{t(draft.useLastDownloadDirectory ? 'ui.settings.lastHint' : 'ui.settings.fixedHint')}</p>
         </SettingGroup>

@@ -6,6 +6,7 @@ export const foundationEn = {
   'ui.close': 'Close', 'ui.details': 'View details', 'ui.feedbackDetails': 'Details',
   'ui.copyDetails': 'Copy details', 'ui.copyingDetails': 'Copying…', 'ui.detailsCopied': 'Details copied', 'ui.copyDetailsFailed': 'Unable to copy. Try again.',
   'ui.dismiss': 'Dismiss message', 'ui.chooseDirectory': 'Choose folder', 'ui.directoryOptions': 'Folder options',
+  'ui.directory.downloads': 'Downloads', 'ui.directory.documents': 'Documents', 'ui.directory.desktop': 'Desktop',
 } as const;
 
 export const foundationZhCN: Record<keyof typeof foundationEn, string> = {
@@ -16,4 +17,5 @@ export const foundationZhCN: Record<keyof typeof foundationEn, string> = {
   'ui.close': '关闭', 'ui.details': '查看详情', 'ui.feedbackDetails': '详细信息',
   'ui.copyDetails': '复制说明', 'ui.copyingDetails': '正在复制…', 'ui.detailsCopied': '说明已复制', 'ui.copyDetailsFailed': '复制失败，请重试。',
   'ui.dismiss': '收起提示', 'ui.chooseDirectory': '选择目录', 'ui.directoryOptions': '下载位置选项',
+  'ui.directory.downloads': '下载', 'ui.directory.documents': '文档', 'ui.directory.desktop': '桌面',
 };

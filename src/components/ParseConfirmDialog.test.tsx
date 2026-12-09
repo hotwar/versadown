@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ParseConfirmDialog } from './ParseConfirmDialog';
 import { cloudCatalog } from '../test/cloudCatalog';
+import { t } from '../i18n';
 
 const cloudApi = vi.hoisted(() => ({ getCloudProviderCatalog: vi.fn() }));
 vi.mock('../lib/cloudApi', () => cloudApi);
@@ -43,8 +44,8 @@ it('offers a private download action only while privacy download is enabled', as
   const onConfirm = vi.fn();
   render(<ParseConfirmDialog result={result} privacyEnabled onConfirm={onConfirm} onSelectionChange={() => {}} onClose={() => {}} />);
 
-  expect(screen.getByRole('checkbox', { name: '隐藏这些任务' })).toBeVisible();
-  await user.click(screen.getByRole('checkbox', { name: '隐藏这些任务' }));
+  expect(screen.getByRole('checkbox', { name: t('composer.privacy') })).toBeVisible();
+  await user.click(screen.getByRole('checkbox', { name: t('composer.privacy') }));
   await user.click(screen.getByRole('button', { name: /立即下载 2/ }));
   expect(onConfirm).toHaveBeenCalledWith(['a', 'b'], undefined, true);
 });
@@ -60,16 +61,26 @@ it('allows a direct single-file confirmation without parsed file metadata', asyn
     onClose={() => {}}
   />);
 
-  await user.click(screen.getByRole('checkbox', { name: '隐藏这些任务' }));
+  await user.click(screen.getByRole('checkbox', { name: t('composer.privacy') }));
   await user.click(screen.getByRole('button', { name: /立即下载 1/ }));
 
   expect(onConfirm).toHaveBeenCalledWith([], undefined, true);
 });
 
-it('offers an editable destination using the shared path field', () => {
-  render(<ParseConfirmDialog result={result} downloadDirectory="/Downloads" onConfirm={() => {}} onSelectionChange={() => {}} onClose={() => {}} />);
-  expect(screen.getByRole('textbox', { name: '下载到' })).toHaveValue('/Downloads');
-  expect(screen.getByRole('textbox', { name: '下载到' }).closest('.vd-path-field')).not.toBeNull();
+it('offers an editable destination and commits a folder selected from the shared list', async () => {
+  const user = userEvent.setup();
+  const onConfirm = vi.fn();
+  render(<ParseConfirmDialog result={result} downloadDirectory="/Downloads"
+    directoryOptions={[{ value: '/Documents', label: t('ui.directory.documents') }]}
+    onConfirm={onConfirm} onSelectionChange={() => {}} onClose={() => {}} />);
+  const destination = screen.getByRole('textbox', { name: t('composer.destination') });
+  expect(destination).toHaveValue('/Downloads');
+  expect(destination.closest('.vd-path-field')).not.toBeNull();
+  await user.click(screen.getByRole('combobox', { name: t('ui.directoryOptions') }));
+  await user.click(screen.getByRole('option', { name: t('ui.directory.documents') }));
+  expect(destination).toHaveValue('/Documents');
+  await user.click(screen.getByRole('button', { name: /立即下载 2/ }));
+  expect(onConfirm).toHaveBeenCalledWith(expect.any(Array), '/Documents');
 });
 
 it('offers a compact file-selection toolbar with select-all controls', async () => {
@@ -145,7 +156,7 @@ it('uses the resolved torrent title and relative paths, formats byte sizes, and 
 
   await user.click(screen.getByRole('button', { name: '选择目录' }));
   expect(browseDirectory).toHaveBeenCalledWith('D:\\');
-  expect(screen.getByRole('textbox', { name: '下载到' })).toHaveValue('E:\\Media');
+  expect(screen.getByRole('textbox', { name: t('composer.destination') })).toHaveValue('E:\\Media');
   await user.click(screen.getByRole('button', { name: /立即下载 2/ }));
   expect(onConfirm).toHaveBeenCalledWith(['a', 'b'], 'E:\\Media');
 });
@@ -187,7 +198,7 @@ it('submits once and keeps fields fixed while allowing the window to close', asy
   await userEvent.dblClick(screen.getByRole('button', { name: /立即下载 2/ }));
   expect(onConfirm).toHaveBeenCalledTimes(1);
   expect(screen.getByRole('checkbox', { name: '选择 part-01.zip' })).toBeDisabled();
-  expect(screen.getByRole('textbox', { name: '下载到' })).toBeDisabled();
+  expect(screen.getByRole('textbox', { name: t('composer.destination') })).toBeDisabled();
   expect(screen.getByRole('button', { name: '关闭确认窗口' })).toBeEnabled();
   await userEvent.keyboard('{Escape}');
   expect(onClose).toHaveBeenCalledOnce();

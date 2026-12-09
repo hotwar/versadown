@@ -34,6 +34,7 @@ vi.mock('./lib/api', () => ({
   checkForAppUpdate: state.updateCheck, openExternalUrl: state.openExternalUrl,
   defaultSettings: { downloadDirectory: 'C:\\Downloads', launcherVisibility: 'always', ai: { enabled: false, baseUrl: '', model: '', apiKeyConfigured: false }, proxy: { enabled: false, protocol: 'http', host: '', port: 7890, username: '', password: '' }, magnetMetadata: { enabled: true, baseUrl: 'http://peer.aigutta.com:8080' }, aria2: { rpcPort: 6800, rpcToken: '', maxConcurrentDownloads: 5, maxConnectionsPerServer: 4, btSeedRatio: 1.5, debugLogging: false } },
   getSettings: state.getSettings, configurePrivacyDownload: state.configurePrivacy,
+  listStandardDownloadDirectories: vi.fn().mockResolvedValue([]),
   updateSettings: state.updateSettings, updateAiSettings: state.updateAiSettings, listAiModels: state.listAiModels, openTaskDirectory: state.openDirectory,
   moveTaskToRecycle: state.moveToRecycle, purgeRecycledTasks: state.purgeTasks, deleteTasks: state.deleteTasks, setTaskPrivacy: state.setTaskPrivacy, resolveDuplicateDownload: state.resolveDuplicate
 }));

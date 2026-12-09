@@ -1,5 +1,22 @@
 import type { SVGProps } from 'react';
 
+/**
+ * @license Lucide Settings icon (ISC)
+ * https://github.com/lucide-icons/lucide/blob/main/icons/settings.svg
+ * Copyright (c) 2026 Lucide Icons and Contributors
+ *
+ * Permission to use, copy, modify, and/or distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
 const paths = {
   key: <><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8 2 2-2 2 2 2-2 2-2-2-4 4"/></>,
   logout: <><path d="M10 4H4v16h6M9 12h12m-4-4 4 4-4 4"/></>,
@@ -8,7 +25,10 @@ const paths = {
   grid: <><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>,
   list: <><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></>,
   cloud: <path d="M20 16a4 4 0 0 0-1-7.87 6 6 0 0 0-11.6-1.2A4.5 4.5 0 1 0 6.5 16Z"/>,
-  settings: <><path d="m9 3-.5 2-1.7 1-2-.6-2 3.5L4.3 10v2l-1.5 1.1 2 3.5 2-.6 1.7 1 .5 2h4l.5-2 1.7-1 2 .6 2-3.5-1.5-1.1v-2l1.5-1.1-2-3.5-2 .6-1.7-1-.5-2Z"/><circle cx="11" cy="11" r="3"/></>,
+  settings: <>
+    <path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/>
+    <circle cx="12" cy="12" r="3"/>
+  </>,
   search: <><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></>,
   plus: <path d="M12 5v14M5 12h14"/>, minus: <path d="M5 12h14"/>,
   close: <path d="m6 6 12 12M18 6 6 18"/>, check: <path d="m5 12 4 4L19 6"/>,
@@ -35,5 +55,5 @@ const paths = {
 
 export type IconName = keyof typeof paths;
 export function Icon({ name, size = 17, className = '', ...props }: SVGProps<SVGSVGElement> & { name: IconName; size?: number }) {
-  return <svg {...props} className={`vd-icon ${name === 'loading' ? 'vd-icon-spinning' : ''} ${className}`} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{paths[name]}</svg>;
+  return <svg {...props} className={`vd-icon ${name === 'loading' ? 'vd-icon-spinning' : ''} ${className}`} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={name === 'settings' ? 2 : 1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{paths[name]}</svg>;
 }

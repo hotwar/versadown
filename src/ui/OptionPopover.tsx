@@ -9,7 +9,10 @@ export function useOptionPopover({ options, value, onChange, disabled }: {
   options: readonly FieldOption[]; value: string; onChange(value: string): void; disabled?: boolean;
 }) {
   const id = useId(), triggerRef = useRef<HTMLButtonElement>(null), menuRef = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false), [activeIndex, setActiveIndex] = useState(-1);
+  const [open, setOpen] = useState(false);
+  const [activeValue, setActiveValue] = useState<string>();
+  const activeIndex = options.findIndex(option => option.value === activeValue && !option.disabled);
+  const setActiveIndex = (index: number) => setActiveValue(options[index]?.value);
   const enabled = options.map((option, index) => option.disabled ? -1 : index).filter(index => index >= 0);
   function show(last = false) {
     if (disabled || !enabled.length) return;
@@ -33,7 +36,7 @@ export function useOptionPopover({ options, value, onChange, disabled }: {
     if (!open) { show(event.key === 'ArrowUp' || event.key === 'End'); return; }
     if (event.key === 'Enter' || event.key === ' ') { choose(activeIndex); return; }
     const current = enabled.indexOf(activeIndex);
-    const next = event.key === 'Home' ? enabled[0] : event.key === 'End' ? enabled.at(-1) :
+    const next = event.key === 'Home' ? enabled[0] : event.key === 'End' || (current < 0 && event.key === 'ArrowUp') ? enabled.at(-1) :
       enabled[(current + (event.key === 'ArrowDown' ? 1 : -1) + enabled.length) % enabled.length];
     if (next !== undefined) setActiveIndex(next);
   }

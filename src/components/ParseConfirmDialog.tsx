@@ -4,12 +4,13 @@ import { VideoFormatCard } from './VideoFormatCard';
 import { MagnetMetadataHint } from './MagnetMetadataHint';
 import { ResourceFileRow, resourceFileCategory } from './ResourceFileRow';
 import { t, useTranslation } from '../i18n';
-import { GlassActionButton, Icon, PathField, StatusRegion, useDialogFocus } from '../ui';
+import { GlassActionButton, Icon, PathField, StatusRegion, useDialogFocus, type FieldOption } from '../ui';
 
 interface ParseConfirmDialogProps {
   result: ParseResult;
   placement?: 'modal' | 'header';
   downloadDirectory?: string;
+  directoryOptions?: readonly FieldOption[];
   browseDirectory?(currentDirectory: string): Promise<string | null>;
   privacyEnabled?: boolean;
   onConfirm(selectedIds: string[], destinationDirectory?: string, privateDownload?: boolean): void | Promise<void>;
@@ -54,7 +55,7 @@ function SelectAllCheckbox({ checked, indeterminate, disabled, onChange }: { che
   return <input ref={input} type="checkbox" aria-label={t('batch.selectAllFiles')} checked={checked} disabled={disabled} onChange={onChange} />;
 }
 
-export function ParseConfirmDialog({ result, placement = 'modal', downloadDirectory, browseDirectory, privacyEnabled = false, onConfirm, onSelectionChange, onClose }: ParseConfirmDialogProps) {
+export function ParseConfirmDialog({ result, placement = 'modal', downloadDirectory, directoryOptions, browseDirectory, privacyEnabled = false, onConfirm, onSelectionChange, onClose }: ParseConfirmDialogProps) {
   const { t } = useTranslation();
   const resources = result.resources;
   const dialogRef = useRef<HTMLElement>(null);
@@ -123,7 +124,8 @@ export function ParseConfirmDialog({ result, placement = 'modal', downloadDirect
     {hasProcessing && <button className="disclosure" onClick={() => setShowProcessing(!showProcessing)}>{showProcessing ? t('common.collapse') : t('common.view')} {t('download.postProcessingAndPassword')} {showProcessing ? '⌃' : '⌄'}</button>}
     {hasProcessing && showProcessing && <div className="processing-summary"><ul>{processing.map((step) => <li key={step}>{step}</li>)}</ul>{hasPassword && <p>{t('download.archivePassword')}：<code>{showPassword ? result.discoveredPassword : '••••••••'}</code><button onClick={() => setShowPassword(!showPassword)}>{showPassword ? t('common.hide') : t('common.show')}</button></p>}</div>}
     <footer className="confirm-download-footer">
-      <PathField disabled={submitting} label={t('composer.destination')} value={destination} onChange={value => { setDestinationOverride(value); setFeedbackError(undefined); }} onBrowse={browseDirectory ? () => void chooseDestination() : undefined} />
+      <PathField disabled={submitting} label={t('composer.destination')} value={destination} options={directoryOptions}
+        onChange={value => { setDestinationOverride(value); setFeedbackError(undefined); }} onBrowse={browseDirectory ? () => void chooseDestination() : undefined} />
       {privacyEnabled && <label className="confirm-privacy" data-tooltip={t('composer.privacyHint')}><input type="checkbox" disabled={submitting} checked={privateDownload} onChange={event => setPrivateDownload(event.target.checked)} /><Icon name="eyeOff" size={15} />{t('composer.privacy')}</label>}
       <div className="confirm-submit-bar"><StatusRegion scope="dialog" kind={feedbackError ? 'error' : submitting || waitingForMetadata ? 'working' : 'info'} message={feedbackError ?? (submitting ? t('download.submitting') : canConfirm ? t('composer.confirmReady', { count: selectedCount }) : waitingForMetadata ? t('download.retrievingFileInfo') : t('composer.selectFiles'))} />
         <div className="confirm-submit-actions"><button onClick={requestClose}>{t('common.back')}</button><GlassActionButton disabled={!canConfirm || submitting} onClick={() => void confirm()}>{submitting ? t('download.submitting') : t('download.downloadNow')} <span>{selectedCount}</span></GlassActionButton></div>

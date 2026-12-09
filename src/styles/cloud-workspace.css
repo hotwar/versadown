@@ -2,14 +2,14 @@
 .cloud-workspace { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; padding: 0; background: transparent; }
 .cloud-management-panel { display: flex; flex-direction: column; min-height: 0; flex: 1; padding: 0; gap: 0; }
 .cloud-management-panel > .vd-status-region { margin: 0; }
-.vd-cloud-account-title { display: flex; align-items: center; min-height: 64px; padding-inline-end: 136px; border-bottom: 1px solid var(--vd-line); }
+.vd-cloud-account-title { display: flex; flex: none; align-items: center; height: var(--vd-workspace-category-height); margin-block-end: var(--vd-workspace-toolbar-height); padding-inline-end: 136px; border-bottom: 1px solid var(--vd-line); }
 .vd-cloud-account-title h2 { margin: 0; font-size: 13px; font-weight: 500; }
-.vd-cloud-account-table { min-height: 0; overflow: auto; scrollbar-gutter: stable; }
+.vd-cloud-account-table { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
 .cloud-provider-auths { display: block; padding: 0; margin: 0; }
-.vd-cloud-account-row { display: grid; grid-template-columns: 20% 23% minmax(0,1fr); align-items: center; min-height: 68px; padding: 0; border: 0; border-bottom: 1px solid var(--vd-list-line); border-radius: 0; background: transparent; box-shadow: none; font-size: 12px; }
+.vd-cloud-account-row, .vd-cloud-account-columns { display: grid; grid-template-columns: var(--vd-workspace-table-columns); align-items: center; padding: 0; border: 0; border-bottom: 1px solid var(--vd-list-line); border-radius: 0; }
+.vd-cloud-account-row { min-height: var(--vd-workspace-table-row-height); background: transparent; box-shadow: none; font-size: 12px; }
 .vd-cloud-account-row > * { min-width: 0; }
-.vd-cloud-account-columns { position: sticky; top: 0; z-index: 1; min-height: 36px; background: var(--vd-paper); color: var(--vd-muted); }
-.vd-cloud-account-columns > :is(:first-child, :last-child), .vd-cloud-account-info { padding-inline: 10px; }
+.vd-cloud-account-info { padding-inline: 10px; }
 .cloud-provider-auths .vd-cloud-account-row:hover { background: var(--vd-list-hover); }
 .vd-cloud-provider-name { display: flex; align-items: center; gap: 5px; padding-inline: 3px 9px; }
 .vd-cloud-provider-name .vd-icon { flex: none; color: var(--vd-muted); }
@@ -36,15 +36,27 @@
 .cloud-provider-drag-preview { background: var(--vd-paper); opacity: .94; transform: rotate(1.5deg) scale(1.01); box-shadow: 0 18px 38px rgb(0 0 0 / .24); }
 .cloud-file-workspace:not([hidden]) { display: flex; min-height: 0; height: 100%; flex: 1; }
 .cloud-file-workspace[hidden] { display: none; }
-.cloud-file-manager { display: flex; flex: 1; flex-direction: column; gap: 0; width: 100%; min-width: 0; min-height: 0; margin: 0; padding: 0 0 16px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-.vd-cloud-drive-tabs { display: flex; flex: none; align-items: stretch; gap: 22px; height: 64px; padding-inline-end: 136px; border-bottom: 1px solid var(--vd-line); }
+.cloud-file-manager { display: flex; flex: 1; flex-direction: column; gap: 0; width: 100%; min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.vd-cloud-drive-tabs { display: flex; flex: none; align-items: stretch; gap: 22px; height: var(--vd-workspace-category-height); padding-inline-end: 136px; border-bottom: 1px solid var(--vd-line); }
 .vd-cloud-drive-tabs > button { padding: 8px 0; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--vd-muted); font-size: 13px; }
 .vd-cloud-drive-tabs > button[aria-pressed="true"] { border-bottom-color: var(--vd-accent); color: var(--vd-accent); font-weight: 550; }
 .vd-cloud-feedback-line { display: flex; flex: none; align-items: center; gap: 8px; height: 36px; min-height: 36px; min-width: 0; }
 .vd-cloud-feedback-line > .vd-status-region { flex: 1; margin: 0; min-width: 0; }
 .vd-cloud-feedback-line .cloud-authorization-continuation { flex: none; min-height: 28px; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
-.cloud-filebar { display: flex; flex: none; align-items: center; gap: 7px; min-height: 49px; margin: 0; padding: 7px 0; border: 0; border-bottom: 1px solid var(--vd-line); background: transparent; }
-.cloud-pathbar { min-width: 0; flex: 1; }
+.cloud-filebar {
+  display: grid;
+  flex: none;
+  grid-template-columns: clamp(7rem, 15%, 12rem) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 7px;
+  height: var(--vd-workspace-toolbar-height);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--vd-line);
+  background: transparent;
+}
+.cloud-filebar .cloud-pathbar { grid-column: 1; min-width: 0; }
 .cloud-breadcrumbs { display: flex; align-items: center; min-width: 0; gap: 6px; overflow: hidden; padding: 0; font-size: 12px; }
 .cloud-breadcrumbs > span { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .cloud-breadcrumbs button { padding: 3px 0; max-width: 160px; overflow: hidden; border: 0; background: transparent; color: var(--vd-accent); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
@@ -54,6 +66,8 @@
 .cloud-toolbar > .vd-primary { background: var(--vd-primary-fill); color: var(--vd-primary-text); }
 .cloud-toolbar > button:disabled { opacity: .45; }
 .cloud-toolbar > button > svg { width: 15px; height: 15px; }
+.cloud-filebar .cloud-toolbar { grid-column: 3; }
+.vd-cloud-view-controls { grid-column: 4; display: flex; align-items: center; gap: 7px; }
 .cloud-refresh-button { display: grid; place-items: center; width: 30px; height: 30px; min-height: 30px; padding: 0; border: 0; background: transparent; color: var(--vd-muted); }
 .cloud-refresh-button > svg { width: 16px; height: 16px; }
 .vd-cloud-view-toggle { display: flex; overflow: hidden; border: 1px solid var(--vd-line); border-radius: 8px; }
@@ -63,14 +77,13 @@
 .vd-cloud-selection { display: flex; align-items: center; flex: none; gap: 10px; min-height: 42px; color: var(--vd-muted); font-size: 12px; }
 .vd-cloud-selection > label { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
 .vd-cloud-selection input, .cloud-file-manager .cloud-check-cell input { width: 15px; height: 15px; margin: 0; accent-color: var(--vd-accent); }
-.vd-cloud-selection .cloud-selection-actions { display: flex; align-items: center; gap: 8px; }
-.vd-cloud-selection .cloud-selection-actions button { display: inline-flex; align-items: center; min-height: 29px; padding: 0 8px; border: 1px solid var(--vd-glass-edge); border-radius: 8px; background: var(--vd-glass-fill); color: var(--vd-text); font-size: 12px; }
+.vd-cloud-selection .cloud-selection-actions { display: flex; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent; }
+.vd-cloud-selection .cloud-selection-actions button { display: inline-flex; align-items: center; min-height: 29px; padding: 0 5px; border: 1px solid var(--vd-glass-edge); border-radius: 8px; background: var(--vd-glass-fill); color: var(--vd-text); font-size: 12px; }
 .vd-cloud-selection .cloud-selection-actions button.danger { color: var(--vd-danger); }
 .cloud-file-manager .cloud-list { position: relative; flex: 1; min-height: 0; max-height: none; overflow: auto; padding: 0; border: 0; border-radius: 0; outline-offset: -2px; background: transparent; scrollbar-gutter: stable; }
-.cloud-file-manager .cloud-row { display: grid; grid-template-columns: 20% 23% minmax(0, 1fr); gap: 0; align-items: center; min-width: 0; min-height: 48px; padding: 0; border: 0; border-bottom: 1px solid var(--vd-list-line); border-radius: 0; background: transparent; font-size: 12px; }
-.cloud-file-manager .cloud-columns { position: sticky; top: 0; z-index: 1; min-height: 36px; height: 36px; background: var(--vd-paper); color: var(--vd-muted); font-weight: 400; }
-.cloud-columns > :is(:first-child, :last-child), .cloud-file-manager .cloud-list--list .cloud-file-name, .cloud-file-modified { padding-inline: 10px; }
-.cloud-file-manager .cloud-file-row:hover { background: var(--vd-list-hover); }
+.cloud-file-manager .cloud-row { display: grid; grid-template-columns: var(--vd-workspace-table-columns); gap: 0; align-items: center; min-width: 0; padding: 0; border: 0; border-bottom: 1px solid var(--vd-list-line); border-radius: 0; }
+.cloud-file-manager .cloud-file-row { min-height: var(--vd-workspace-table-row-height); background: transparent; font-size: 12px; transition: none; }
+.cloud-file-manager .cloud-file-row:hover { background: var(--vd-row-hover); }
 .cloud-file-manager .cloud-file-row.selected { background: var(--vd-row-selection); border-color: var(--vd-row-divider); box-shadow: none; }
 .cloud-file-manager .cloud-file-row.selected :is(.cloud-file-size, .cloud-file-modified) { color: var(--vd-text); }
 .cloud-file-manager .cloud-file-row :is(.cloud-file-size, .cloud-file-modified) { min-width: 0; color: var(--vd-muted); white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 11px; }
@@ -81,12 +94,11 @@
 .cloud-file-manager .cloud-file-name > :is(b, button) { min-width: 0; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cloud-file-title { padding: 0; background: transparent; border: 0; text-align: start; color: inherit; }
 .cloud-file-title:is(:hover, :focus-visible) { color: var(--vd-accent); text-decoration: underline; text-underline-offset: 3px; }
-.cloud-file-manager .cloud-sort-button { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: transparent; color: var(--vd-muted); font-size: inherit; font-weight: 400; }
 .cloud-file-size { position: relative; min-height: 32px; display: flex; align-items: center; }
-.vd-cloud-row-actions { position: absolute; inset: 0 auto 0 0; display: flex; align-items: center; opacity: 0; pointer-events: none; }
+.vd-cloud-row-actions { position: absolute; inset: 0 auto 0 0; display: flex; align-items: center; gap: 4px; opacity: 0; pointer-events: none; }
+.cloud-file-quick-action > svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .cloud-file-row:is(:hover, :focus-within) .vd-cloud-row-actions { opacity: 1; pointer-events: auto; }
-.cloud-file-row:is(:hover, :focus-within):has(.vd-cloud-row-actions) .cloud-size-value { visibility: hidden; }
-.vd-cloud-row-actions .vd-icon-button { width: 27px; height: 27px; }
+.cloud-file-row:is(:hover, :focus-within):has(.vd-cloud-row-actions > button) .cloud-size-value { visibility: hidden; }
 .cloud-file-manager .cloud-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; min-height: 180px; padding: 28px 8px; color: var(--vd-muted); font-size: 12px; }
 .cloud-file-manager .cloud-empty > svg { width: 28px; height: 28px; }
 .cloud-file-manager .cloud-empty b { font-weight: 500; }
@@ -104,10 +116,10 @@
 .cloud-list--grid .cloud-file-row.selected .cloud-file-name > i { background: color-mix(in srgb, var(--vd-text) 10%, transparent); color: var(--vd-text); }
 @media (hover: none) {
   .vd-cloud-account-actions, .vd-cloud-row-actions { opacity: 1; pointer-events: auto; }
-  :is(.vd-cloud-size-placeholder, .cloud-size-value) { visibility: hidden; }
+  .vd-cloud-size-placeholder, .cloud-file-row:has(.vd-cloud-row-actions > button) .cloud-size-value { visibility: hidden; }
 }
 .cloud-list--grid .cloud-empty { grid-column: 1 / -1; }
-.vd-cloud-upload-activity { flex: none; margin-top: 10px; border-top: 1px solid var(--vd-line); color: var(--vd-muted); font-size: 12px; }
+.vd-cloud-upload-activity { flex: none; margin: 10px 0 16px; border-top: 1px solid var(--vd-line); color: var(--vd-muted); font-size: 12px; }
 .vd-cloud-upload-activity > summary { padding: 8px 0; color: var(--vd-text); cursor: pointer; }
 .vd-cloud-upload-activity .cloud-upload-status-content { padding: 0 0 5px; min-width: 0; }
 .vd-cloud-upload-activity .cloud-upload-status-content > div:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -146,10 +158,11 @@
 
 /* Reset the legacy card typography/padding at the table boundary. */
 .cloud-file-manager, .vd-cloud-account-row { font-weight: 400; }
-.cloud-file-manager :is(.cloud-row > span,.cloud-columns > span) { min-width: 0; padding: 0; }
-.cloud-file-manager .cloud-row > span:not(.cloud-file-name) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cloud-file-manager :is(.cloud-toolbar button,.cloud-breadcrumbs button,.cloud-selection-actions button,.cloud-sort-button,.vd-cloud-drive-tabs > button) { font-weight: 400; }
-.cloud-file-manager .cloud-sort-button { height: 32px; white-space: nowrap; }
+.cloud-file-manager .cloud-file-row > span { min-width: 0; padding: 0; }
+.cloud-file-manager .cloud-list--list .cloud-file-row > :is(:first-child, :last-child) { padding-inline: 10px; }
+.cloud-file-manager .cloud-file-row > span:not(.cloud-file-name) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cloud-file-manager .cloud-columns > :nth-child(2) { padding: 0; }
+.cloud-file-manager :is(.cloud-toolbar button,.cloud-breadcrumbs button,.cloud-selection-actions button,.vd-cloud-drive-tabs > button) { font-weight: 400; }
 .cloud-file-manager .cloud-file-name > b { font-weight: 400; }
 .cloud-file-manager .cloud-file-name { padding: 3px 0; gap: 7px; }
 .cloud-file-manager .cloud-breadcrumbs { min-height: 32px; padding: 0; border: 0; border-radius: 0; background: transparent; }
@@ -157,7 +170,7 @@
 .cloud-file-manager .cloud-breadcrumbs button { flex: none; height: 30px; padding: 3px 0; text-align: left; }
 .cloud-file-manager .cloud-breadcrumbs button[aria-current="page"] { font-weight: 400; }
 
-.cloud-filebar .vd-cloud-selection { flex: 0 0 auto; min-height: 0; height: auto; padding: 0; border: 0; }
-.cloud-filebar .cloud-toolbar { margin-inline-start: 0; }
+.cloud-filebar .vd-cloud-selection { grid-column: 2; align-self: stretch; min-width: 0; min-height: 0; gap: 4px; padding-inline: 2px; overflow: auto hidden; scrollbar-width: none; white-space: nowrap; }
+.cloud-filebar .vd-cloud-selection > * { flex: none; }
+.vd-cloud-selection > .vd-icon-button { width: 28px; height: 28px; }
 .cloud-filebar .cloud-refresh-button { display: grid; place-items: center; flex: none; width: 30px; min-height: 30px; padding: 0; }
-.cloud-filebar .cloud-pathbar { min-width: 3rem; }

@@ -20,7 +20,7 @@ import { AboutPanel, type AppUpdateCheckStatus } from './components/AboutPanel';
 import { StartupNotice } from './components/StartupNotice';
 import { controlDownloadFiles, checkForAppUpdate, configurePrivacyDownload, confirmCloudShareDownload, confirmDownload, submitVideoFormats, defaultSettings, deleteTasks, discardPreparedDownload, getDownloadEngineState, getPrivacyTaskVisibility, getSettings, isTauriRuntime, listAiModels, listPersistedTasks, lockPrivacyTasks, openExternalUrl, openTaskDirectory, openTaskFile, parseDownload, playTaskVideos, resolveDuplicateDownload, retryDownloadEngine, retryTaskWithNetwork, runTaskAction, scanDownloadInputs, setTaskPrivacy, syncMainWindowIcon, takeExternalLinks, unlockPrivacyTasks, updateAiSettings, updateSettings } from './lib/api';
 import * as cloudApi from './lib/cloudApi';
-import { configureAgentAccess } from './lib/api';
+import { configureAgentAccess, listStandardDownloadDirectories } from './lib/api';
 import type { AgentAccessSettings } from './lib/types';
 import { createTaskUpdateMerger, subscribeToDownloadEvents, type TaskSnapshotScope } from './lib/downloadEvents';
 import { downloadErrorMessage, isPrivateTask, normalizeQueueTask, normalizeQueueTasks } from './lib/queueTask';
@@ -309,7 +309,7 @@ function SidebarToggleIcon({ collapsed }: { collapsed: boolean }) {
   </svg>;
 }
 
-function NavigationIcon({ kind }: { kind: 'tasks' | 'cloud' | 'settings' | 'about' }) {
+function NavigationIcon({ kind }: { kind: 'tasks' | 'cloud' | 'about' }) {
   const svgProps = {
     'aria-hidden': true,
     viewBox: '0 0 24 24',
@@ -326,10 +326,7 @@ function NavigationIcon({ kind }: { kind: 'tasks' | 'cloud' | 'settings' | 'abou
   if (kind === 'cloud') {
     return <svg {...svgProps}><path d="M7.1 18.5h9.55a3.35 3.35 0 0 0 .48-6.66A5.7 5.7 0 0 0 6.42 10.2 4.2 4.2 0 0 0 7.1 18.5Z" /><path d="M8.5 20h7" /></svg>;
   }
-  if (kind === 'about') {
-    return <svg {...svgProps}><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5M12 7.5v.25" /></svg>;
-  }
-  return <svg {...svgProps}><path d="m12 3.1 1.62 1.7 2.3-.27.92 2.12 2.1.98-.52 2.24 1.48 1.62-1.48 1.62.52 2.24-2.1.98-.92 2.12-2.3-.27L12 20.9l-1.62-1.7-2.3.27-.92-2.12-2.1-.98.52-2.24-1.48-1.62 1.48-1.62-.52-2.24 2.1-.98.92-2.12 2.3.27L12 3.1Z" /><circle cx="12" cy="12" r="2.8" /></svg>;
+  return <svg {...svgProps}><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5M12 7.5v.25" /></svg>;
 }
 
 export function App() {
@@ -355,6 +352,12 @@ export function App() {
   const [searchInput, setSearchInput] = useState('');
   const [headerPanel, setHeaderPanel] = useState<HeaderPanelMode>(null);
   const [settings, setSettings] = useState<AppSettings>(defaultSettings);
+  const [standardDirectories, setStandardDirectories] = useState<Awaited<ReturnType<typeof listStandardDownloadDirectories>>>([]);
+  const directoryOptions = [
+    ...standardDirectories.map(({ kind, path }) => ({ label: t(`ui.directory.${kind}`), value: path })),
+    { label: t('ui.settings.defaultDirectory'), value: settings.downloadDirectory.trim() },
+    { label: t('ui.settings.lastDirectory'), value: settings.lastDownloadDirectory?.trim() ?? '' },
+  ].filter(({ value }) => value);
   const [appUpdate, setAppUpdate] = useState<AppUpdate | null>(null);
   const [appUpdateStatus, setAppUpdateStatus] = useState<AppUpdateCheckStatus>('idle');
   const [openUpdateFailed, setOpenUpdateFailed] = useState(false);
@@ -939,6 +942,7 @@ export function App() {
   useEffect(() => {
     let active = true;
     void serializeSettingsChange(() => getSettings()).catch(() => undefined);
+    void listStandardDownloadDirectories().then(directories => { if (active) setStandardDirectories(directories); });
     getPrivacyTaskVisibility().then((visibility) => { if (active) setPrivacyVisibility(visibility); }).catch(() => undefined);
     return () => { active = false; };
   }, []);
@@ -1793,7 +1797,7 @@ export function App() {
           <button className={view === 'downloads' ? 'nav-active' : ''} aria-current={view === 'downloads' ? 'page' : undefined} onClick={() => setView('downloads')}><Icon name="list" /><span>{t('ui.workspace.tasks')}</span></button>
           <CloudNavigation providers={authorizedCloudProviders} activePage={view === 'cloud' ? cloudPage : null} icon={<NavigationIcon kind="cloud" />} onSelect={page => { setCloudPage(page); setView('cloud'); }} />
           <div className="nav-group"><div className={`nav-parent${view === 'settings' ? ' nav-active' : ''}`}>
-            <button onClick={() => { setView('settings'); setSettingsExpanded(true); }}><NavigationIcon kind="settings" /><span>{t('navigation.settings')}</span></button>
+            <button onClick={() => { setView('settings'); setSettingsExpanded(true); }}><Icon name="settings" /><span>{t('navigation.settings')}</span></button>
             <button className="nav-disclosure" aria-label={t(settingsExpanded ? 'ui.workspace.collapse' : 'ui.workspace.expand', { name: t('navigation.settings') })} aria-expanded={settingsExpanded} aria-controls="settings-navigation" onClick={() => setSettingsExpanded(value => !value)} />
           </div><div id="settings-navigation" className="nav-branch" hidden={!settingsExpanded}>{categories.map(category => <button key={category} aria-current={view === 'settings' && category === settingsCategory ? 'page' : undefined} onClick={() => { setSettingsCategory(category); setView('settings'); }}>{t(`ui.workspace.${category}`)}</button>)}</div></div>
         </nav>
@@ -1869,14 +1873,14 @@ export function App() {
           </section>
         </section>}
         <section className="view-panel" hidden={view !== 'cloud'}><CloudWorkspace feedbackHost={view === 'cloud' ? pageFeedbackHost : null} visible={view === 'cloud'} authorizedAccount={authorizedAccount} client={cloudClient} activePage={cloudPage} onPageChange={setCloudPage} onProvidersChange={setAuthorizedCloudProviders} onDownloadTask={acceptCloudDownload} onOpenNetworkSettings={() => { setSettingsCategory('network'); setSettingsExpanded(true); setView('settings'); }} privacyDownloadEnabled={settings.privacyDownloadEnabled ?? false} /></section>
-        <section hidden={view !== 'settings'} className="view-panel settings-view-panel"><SettingsPanel feedbackHost={view === 'settings' ? pageFeedbackHost : null} category={settingsCategory} onCategoryChange={setSettingsCategory} hideNavigation initial={settings} onChange={saveSettings} browseDirectory={browseDownloadDirectory} browseVideoCookieFile={browseVideoCookieFile} saveAiSettings={saveAiConfiguration} loadAiModels={listAiModels} configurePrivacyDownload={savePrivacyConfiguration} configureAgentAccess={saveAgentConfiguration} /></section>
+        <section hidden={view !== 'settings'} className="view-panel settings-view-panel"><SettingsPanel feedbackHost={view === 'settings' ? pageFeedbackHost : null} category={settingsCategory} onCategoryChange={setSettingsCategory} hideNavigation initial={settings} onChange={saveSettings} directoryOptions={directoryOptions} browseDirectory={browseDownloadDirectory} browseVideoCookieFile={browseVideoCookieFile} saveAiSettings={saveAiConfiguration} loadAiModels={listAiModels} configurePrivacyDownload={savePrivacyConfiguration} configureAgentAccess={saveAgentConfiguration} /></section>
         {view === 'about' && <section className="view-panel about-view-panel" aria-label={t('about.title')}><button type="button" className="replay-guide" onClick={() => { setGuideVisible(true); setView('downloads'); }}>{t('ui.workspace.guideReplay')}</button><AboutPanel hideFeedback icon={resolvedTheme === 'dark' ? darkMintIcon : mintWhiteIcon} update={appUpdate} checkStatus={appUpdateStatus} openUpdateFailed={openUpdateFailed} onCheckUpdate={() => { void checkUpdates(); }} onOpenUpdate={(update) => { void openAppUpdate(update); }} /></section>}
         </div>
 
       </div>
       <TaskSearchDialog open={headerPanel === 'search'} query={searchInput} tasks={taskSearchResults} onQuery={setSearchInput} onSelect={selectSearchResult} onClose={() => setHeaderPanel(null)} />
       {authorizationDescriptor && <CloudAuthorizationDialog descriptor={authorizationDescriptor} client={cloudClient} onAuthorized={account => closeDraftAuthorization(account)} onClose={() => closeDraftAuthorization()} />}
-      {confirmation && <ParseConfirmDialog key={confirmationGeneration.current} result={confirmation} downloadDirectory={effectiveDownloadDirectory(settings)} browseDirectory={browseDownloadDirectory} privacyEnabled={settings.privacyDownloadEnabled ?? false} onConfirm={confirm} onSelectionChange={(selectedIds) => setConfirmation((current) => current ? {
+      {confirmation && <ParseConfirmDialog key={confirmationGeneration.current} result={confirmation} downloadDirectory={effectiveDownloadDirectory(settings)} directoryOptions={directoryOptions} browseDirectory={browseDownloadDirectory} privacyEnabled={settings.privacyDownloadEnabled ?? false} onConfirm={confirm} onSelectionChange={(selectedIds) => setConfirmation((current) => current ? {
         ...current,
         resources: current.resources.map((resource) => ({ ...resource, selected: selectedIds.includes(resource.id) }))
       } : current)} onClose={dismissConfirmation} />}
@@ -1903,8 +1907,7 @@ export function App() {
         onClose={() => dismissDuplicate(duplicate.task.id)}
       />}
       <NewDownloadDialog open={newDownloadOpen} showGuide={guideVisible} onDismissGuide={dismissGuide} inputRequestId={inputRequestId} onAuthorize={authorizeDraftProvider} placement="modal" initialInput={newDownloadInput} initialVideos={preparedVideos} browserShareSignals={browserShareSignals} onScan={scanDownloadInputs} onParse={(input, accessCode, probeVideo, network) => network ? parseDownload(input, accessCode, true, probeVideo, network) : probeVideo !== undefined ? parseDownload(input, accessCode, true, probeVideo) : parseDownload(input, accessCode, true)} onDiscardPrepared={discardPreparedDownload} onSubmitBatch={submitPreparedBatch} downloadDirectory={effectiveDownloadDirectory(settings)}
-        directoryOptions={[{ label: t('ui.settings.defaultDirectory'), value: settings.downloadDirectory },
-          ...(settings.lastDownloadDirectory && settings.lastDownloadDirectory !== settings.downloadDirectory ? [{ label: t('ui.settings.lastDirectory'), value: settings.lastDownloadDirectory }] : [])]}
+        directoryOptions={directoryOptions}
         browseDirectory={browseDownloadDirectory} privacyEnabled={settings.privacyDownloadEnabled ?? false} onClose={() => { setNewDownloadOpen(false); }} />
       {detailsTask && <TaskDetailsDialog key={detailsTask.id} task={detailsTask} disabled={taskIsBeingDeleted(detailsTask.id)} onApplyFileSelection={applyDetailFileSelection} onClose={() => setDetailsTaskId(null)} />}
       {pendingPurgeTasks.length > 0 && <RemoveTaskDialog taskNames={pendingPurgeTasks.map(displayTaskName)} onConfirm={(deleteFiles) => void confirmTaskRemoval(deleteFiles)} onClose={() => setPendingPurgeTaskIds(null)} />}

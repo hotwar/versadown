@@ -44,6 +44,16 @@ async function assertSquare(locator) {
   assert.equal(await locator.evaluate(element => getComputedStyle(element).borderRadius), '0px');
 }
 
+const headerAppearance = header => header.evaluate(element => [...element.children].map(cell => {
+  const style = getComputedStyle(cell.querySelector('button') ?? cell);
+  const padding = getComputedStyle(cell).paddingInlineStart;
+  return [style.fontSize, style.fontWeight, style.lineHeight, style.color, padding];
+}));
+const rowAppearance = row => row.evaluate(element => {
+  const style = getComputedStyle(element);
+  return [style.backgroundColor, style.borderBottomColor, style.borderRadius];
+});
+
 async function verify(page, url, { theme, width }) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -93,6 +103,19 @@ async function verify(page, url, { theme, width }) {
   await assertSquare(page.locator('.download-queue'));
   const readTaskOrder = () => tasks.evaluateAll(rows => rows.map(row => row.dataset.taskId));
   const taskOrder = await readTaskOrder();
+  const queueHeader = page.locator('.queue-heading');
+  const queueViewport = page.locator('.queue-area');
+  const queueViewportLayout = await geometry(queueViewport);
+  const queueHeaderAppearance = await headerAppearance(queueHeader);
+  assert.deepEqual(queueHeaderAppearance.map(style => style.slice(0, 2)), [['11px', '400'], ['11px', '400'], ['11px', '400']]);
+  await queueViewport.evaluate(element => { element.scrollTop = 72; });
+  assert.ok(await queueViewport.evaluate(element => element.scrollTop > 0));
+  assert.equal((await geometry(queueHeader)).y, queueViewportLayout.y);
+  await queueViewport.evaluate(element => { element.scrollTop = 0; });
+  const queueLayout = await Promise.all([
+    geometry(page.locator('.download-tabs')), geometry(page.locator('.queue-selection')),
+    geometry(queueHeader), geometry(tasks.first()),
+  ]);
   const layout = locator => locator.evaluate(element => [...element.children].map(cell => cell.getBoundingClientRect().width));
   const sourceLayout = await layout(tasks.nth(2));
   await verifyDrag(page, tasks.nth(2).locator('.kind-icon'), tasks.first(), '.task-drag-preview', async preview => {
@@ -134,10 +157,26 @@ async function verify(page, url, { theme, width }) {
   await page.getByRole('button', { name: '下载任务', exact: true }).click();
   await bt.waitFor();
 
+  const transfer = row(page, 'visual-http');
+  const transferState = transfer.locator('.task-state');
+  const transferLayout = () => Promise.all([
+    geometry(transferState), geometry(transfer.getByRole('progressbar')),
+  ]);
+  await transfer.locator('.task-status-extra').waitFor();
+  const downloadingLayout = await transferLayout();
+  for (const [action, label] of [['暂停', '已暂停'], ['继续', '下载中']]) {
+    await transfer.locator('.kind-icon').hover();
+    await transfer.getByRole('button', { name: new RegExp(`^${action} `) }).click();
+    await transferState.filter({ hasText: new RegExp(`^${label}$`) }).waitFor();
+    await transfer.locator('.task-status-extra').waitFor({ state: action === '暂停' ? 'hidden' : 'visible' });
+    assert.deepEqual(await transferLayout(), downloadingLayout, `${label} keeps the same status and progress positions`);
+  }
+
   const quick = bt.locator('.task-quick-action');
   assert.equal(await bt.locator('.task-actions').evaluate(node => getComputedStyle(node).opacity), '0');
   await bt.hover();
   assert.equal(await bt.locator('.task-actions').evaluate(node => getComputedStyle(node).opacity), '1');
+  const queueHoverAppearance = await rowAppearance(bt);
   assert.equal(await quick.locator('svg').count(), 1);
   await bt.locator('.task-more-button').click();
   await page.getByRole('menu').getByRole('menuitem', { name: /详情/ }).waitFor();
@@ -148,6 +187,7 @@ async function verify(page, url, { theme, width }) {
   for (const button of bulkControls) assert.equal(await button.isEnabled(), true);
   await assertSquare(bt);
   await assertSquare(row(page, 'visual-paused'));
+  const queueSelectionAppearance = await rowAppearance(bt);
   await bt.focus();
   await page.keyboard.press('Tab');
   await page.keyboard.press('Shift+Tab');
@@ -164,6 +204,14 @@ async function verify(page, url, { theme, width }) {
   await bt.getByRole('button', { name: 'studio-deliverables', exact: true }).click();
   const detail = page.getByRole('dialog', { name: '任务详情' });
   await detail.waitFor();
+  const closeDetail = detail.getByRole('button', { name: '关闭任务详情' });
+  const closeHelp = page.getByRole('tooltip').filter({ hasText: '关闭任务详情' });
+  assert.equal(await detail.evaluate(element => document.activeElement === element), true);
+  assert.equal(await closeHelp.count(), 0);
+  await closeDetail.hover();
+  await closeHelp.waitFor();
+  await detail.getByRole('heading', { name: '任务详情' }).hover();
+  await closeHelp.waitFor({ state: 'hidden' });
   const drawer = await geometry(detail);
   assert.equal(drawer.width, 440);
   assert.equal(drawer.x, width - 440);
@@ -187,8 +235,14 @@ async function verify(page, url, { theme, width }) {
   const selectAll = composer.getByRole('checkbox', { name: '全选可下载项' });
   const ordinary = composer.getByRole('checkbox', { name: '选择 https://example.test/ordinary.zip' });
   await ordinary.waitFor();
-  await composer.getByRole('button', { name: '选择目录' }).click();
   const location = composer.getByRole('textbox', { name: '保存位置' });
+  await composer.getByRole('combobox', { name: '下载位置选项' }).click();
+  const composerFolders = page.getByRole('listbox', { name: '下载位置选项' });
+  for (const name of ['下载', '文档', '桌面']) await composerFolders.getByRole('option', { name, exact: true }).waitFor();
+  assert.equal(await composerFolders.getByRole('option', { name: '默认下载位置', exact: true }).count(), 0);
+  await composerFolders.getByRole('option', { name: '桌面', exact: true }).click();
+  assert.equal(await location.inputValue(), '/fixture/desktop');
+  await composer.getByRole('button', { name: '选择目录' }).click();
   await page.waitForFunction(() => document.querySelector('.composer-destination input')?.value === '/fixture/chosen');
   await selectAll.uncheck();
   const code = composer.getByLabel(/article.zip访问码/);
@@ -221,7 +275,10 @@ async function verify(page, url, { theme, width }) {
   const accounts = page.getByRole('table', { name: /网盘账号/ });
   await accounts.waitFor();
   assert.deepEqual(await accounts.getByRole('columnheader').allTextContents(), ['服务商', '大小', '账号信息']);
+  assert.deepEqual(await geometry(accounts.locator('.vd-cloud-account-columns')), queueLayout[2]);
+  assert.deepEqual(await headerAppearance(accounts.locator('.vd-cloud-account-columns')), queueHeaderAppearance);
   const providers = accounts.locator('[data-cloud-provider]');
+  assert.deepEqual(await geometry(providers.first()), queueLayout[3]);
   const readProviderOrder = () => providers.evaluateAll(rows => rows.map(row => row.dataset.cloudProvider));
   const providerOrder = await readProviderOrder();
   const columnWidths = locator => locator.evaluate(element => [...element.children].map(cell => cell.offsetWidth));
@@ -243,8 +300,42 @@ async function verify(page, url, { theme, width }) {
   await actions.first().click();
   await account.getByRole('button', { name: /打开.*夸克/ }).click();
   const folder = page.locator('[data-cloud-file-row]').filter({ has: page.getByRole('button', { name: '设计资料', exact: true }) });
+  await folder.waitFor();
+  const driveLayout = () => Promise.all([
+    geometry(page.locator('.vd-cloud-drive-tabs')), geometry(page.locator('.cloud-filebar')),
+    geometry(page.locator('.cloud-columns')), geometry(page.locator('[data-cloud-file-row]').first()),
+  ]);
+  const withoutSelection = await driveLayout();
+  assert.deepEqual(await headerAppearance(page.locator('.cloud-columns')), queueHeaderAppearance);
+  assert.deepEqual(await geometry(page.locator('.cloud-list--list')), queueViewportLayout);
+  await folder.hover();
+  assert.deepEqual(await rowAppearance(folder), queueHoverAppearance);
+  const quickActions = folder.locator('.vd-cloud-row-actions').getByRole('button');
+  assert.deepEqual(await quickActions.evaluateAll(buttons => buttons.map(button => [button.getAttribute('aria-label'), button.offsetWidth, button.offsetHeight])),
+    [['下载 设计资料', 28, 28], ['分享 设计资料', 28, 28], ['设计资料的更多操作', 28, 28]]);
+  const pathbar = page.getByRole('navigation', { name: '当前目录：根目录' });
+  const pathGeometry = await geometry(pathbar);
+  const rightControls = () => Promise.all([
+    geometry(page.getByRole('button', { name: '刷新', exact: true })),
+    geometry(page.getByRole('button', { name: '列表', exact: true })),
+  ]);
+  const initialRightControls = await rightControls();
   await folder.locator('.cloud-file-name > i').click();
   assert.equal(await folder.getAttribute('aria-selected'), 'true');
+  assert.deepEqual(await rowAppearance(folder), queueSelectionAppearance);
+  assert.deepEqual(await geometry(pathbar), pathGeometry, 'selection keeps the breadcrumb width and position');
+  assert.deepEqual(await driveLayout(), withoutSelection, 'selection keeps the drive frame');
+  assert.deepEqual(await rightControls(), initialRightControls, 'selection keeps the permanent controls');
+  assert.deepEqual(withoutSelection, queueLayout, 'drive and downloads share the toolbar, headers and first row bounds');
+  const selectionToolbar = page.getByRole('toolbar', { name: /项的文件操作/ });
+  assert.deepEqual(await selectionToolbar.locator('.cloud-selection-actions button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label') ?? button.textContent)), ['下载', '分享', '更多文件操作']);
+  const actionWidths = await selectionToolbar.evaluate(element => [element.scrollWidth, element.clientWidth]);
+  assert.ok(actionWidths[0] <= actionWidths[1] + 1, `selection actions fit the toolbar: ${actionWidths.join(' / ')}`);
+  await page.screenshot({ path: path.join(artifacts, `${theme}-${width}-cloud-selection.png`) });
+  await page.getByRole('button', { name: '取消选择', exact: true }).click();
+  assert.deepEqual(await geometry(pathbar), pathGeometry, 'clearing the selection keeps the breadcrumb width and position');
+  assert.deepEqual(await driveLayout(), withoutSelection);
+  await folder.locator('.cloud-file-name > i').click();
   assert.equal((await callArgs(page, 'cloud_list_directory')).some(call => call.parentId === 'visual-folder'), false);
   await folder.locator('.cloud-file-modified').dblclick();
   await page.getByText('索引.txt', { exact: true }).waitFor();
@@ -253,7 +344,9 @@ async function verify(page, url, { theme, width }) {
   await folder.locator('.cloud-file-name > i').click();
   await page.getByRole('button', { name: '缩略图' }).click();
   const file = page.locator('[data-cloud-file-row]').filter({ hasText: '产品说明.pdf' });
+  const gridLayout = await geometry(page.locator('.cloud-list--grid'));
   await file.locator('.cloud-file-name > i').click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] });
+  assert.deepEqual(await geometry(page.locator('.cloud-list--grid')), gridLayout);
   assert.equal(await folder.getAttribute('aria-selected'), 'true');
   assert.equal(await file.getAttribute('aria-selected'), 'true');
   await folder.locator('.cloud-file-name > i').dblclick();
@@ -261,6 +354,13 @@ async function verify(page, url, { theme, width }) {
   assert.equal((await callArgs(page, 'cloud_list_directory')).at(-1).parentId, 'visual-folder');
 
   await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '下载与传输', exact: true }).click();
+  await page.getByRole('combobox', { name: '下载位置选项' }).click();
+  const settingsFolders = page.getByRole('listbox', { name: '下载位置选项' });
+  for (const name of ['下载', '文档', '桌面', '上次下载位置']) await settingsFolders.getByRole('option', { name, exact: true }).waitFor();
+  await settingsFolders.getByRole('option', { name: '文档', exact: true }).click();
+  assert.equal(await page.getByRole('textbox', { name: '下载目录', exact: true }).inputValue(), '/fixture/documents');
+  assert.equal((await callArgs(page, 'update_settings')).at(-1).settings.downloadDirectory, '/fixture/documents');
   await page.getByRole('button', { name: '网络', exact: true }).click();
   await page.getByRole('radiogroup', { name: /代理|连接/ }).waitFor();
   const settings = await geometry(page.locator('.settings-panel'));

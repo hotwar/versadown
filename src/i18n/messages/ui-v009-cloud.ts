@@ -39,6 +39,8 @@ export const cloudEn = {
   'ui.cloud.pickUploadFolder': 'Select folder to upload',
   'ui.cloud.uploadPickerUnavailable': 'The system file picker is unavailable.',
   'ui.cloud.uploadPickerFailed': 'Could not open the system file picker.',
+  'ui.cloud.downloadForFile': 'Download {name}',
+  'ui.cloud.shareForFile': 'Share {name}',
   'ui.cloud.moreForFile': 'More actions for {name}',
 } as const;
 export const cloudZhCN: Record<keyof typeof cloudEn, string> = {
@@ -82,5 +84,7 @@ export const cloudZhCN: Record<keyof typeof cloudEn, string> = {
   'ui.cloud.pickUploadFolder': '选择上传文件夹',
   'ui.cloud.uploadPickerUnavailable': '系统文件选择器不可用。',
   'ui.cloud.uploadPickerFailed': '无法打开系统文件选择器。',
+  'ui.cloud.downloadForFile': '下载 {name}',
+  'ui.cloud.shareForFile': '分享 {name}',
   'ui.cloud.moreForFile': '{name}的更多操作',
 };

@@ -1,6 +1,7 @@
 /** Native-shaped in-memory data for the real App visual entrypoint. No user IO. */
 import { defaultSettings } from '../lib/api';
 import type { BtFileAction, QueueTask } from '../lib/types';
+import { BaseDirectory } from '@tauri-apps/api/path';
 import { cloudCatalog } from '../test/cloudCatalog';
 
 export const workspaceVisualTasks: readonly QueueTask[] = [
@@ -94,6 +95,14 @@ export function createWorkspaceFixture() {
     if (command.startsWith('plugin:window|')) return command.endsWith('scale_factor') ? 1 : command.endsWith('is_maximized') ? false : null;
     if (command === 'main_window_interaction_state') return { nativeWindowDrag: false, resizing: false };
     if (command === 'startup_health') return { credentialsUnavailable: false };
+    if (command === 'plugin:path|resolve_directory') {
+      const paths: Partial<Record<BaseDirectory, string>> = {
+        [BaseDirectory.Download]: '/fixture/downloads',
+        [BaseDirectory.Document]: '/fixture/documents',
+        [BaseDirectory.Desktop]: '/fixture/desktop',
+      };
+      return paths[args.directory as BaseDirectory];
+    }
     if (command === 'get_settings') return settings;
     if (command === 'update_settings') return settings = args.settings;
     if (command === 'get_xunlei_engine_status') return { detected: false, available: false, reason: 'unsupported_platform' };

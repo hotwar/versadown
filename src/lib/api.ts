@@ -4,6 +4,7 @@ import { shareFailureMessage } from '../i18n/shareFailureMessage';
 import { downloadErrorMessage } from './queueTask';
 import type { BtFileAction, DeleteTasksOutcome, ScanDownloadProgress, TaskNetwork, VideoPreview, XunleiEngineStatus } from './types';
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { desktopDir, documentDir, downloadDir } from '@tauri-apps/api/path';
 import type { ThemeId } from './theme';
 import { t, type TranslationKey } from '../i18n';
 import { isXunleiVerificationFailure, isXunleiVerificationReason, xunleiVerificationMessage } from './xunleiVerification';
@@ -54,6 +55,20 @@ export function parseLocally(input: string): ParseDownloadResult {
 
 export function isTauriRuntime() {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+export async function listStandardDownloadDirectories() {
+  if (!isTauriRuntime()) return [];
+  const directories = [
+    ['downloads', downloadDir],
+    ['documents', documentDir],
+    ['desktop', desktopDir],
+  ] as const;
+  const results = await Promise.allSettled(directories.map(async ([kind, resolve]) => ({
+    kind,
+    path: (await resolve()).trim(),
+  })));
+  return results.flatMap(result => result.status === 'fulfilled' && result.value.path ? [result.value] : []);
 }
 
 export async function syncMainWindowIcon(theme: ThemeId): Promise<void> {

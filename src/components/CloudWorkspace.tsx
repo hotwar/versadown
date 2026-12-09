@@ -357,7 +357,7 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
       <PageFeedback host={visible ? feedbackHost : null} message={statusMessage} kind={statusKind} details={feedback?.details} action={recoveryError ? undefined : feedback?.action} onDismiss={feedback ? () => clear() : undefined}/>
       <div className="vd-cloud-account-title"><h2>{t('ui.cloud.accounts')}</h2></div>
       <div className="vd-cloud-account-table" role="table" aria-label={t('ui.cloud.accountTable')}>
-      <div className="vd-cloud-account-row vd-cloud-account-columns" role="row"><span role="columnheader">{t('ui.cloud.provider')}</span><span role="columnheader">{t('download.sort.size')}</span><span role="columnheader">{t('ui.cloud.accountInfo')}</span></div>
+      <div className="vd-cloud-account-columns vd-workspace-table-header" role="row"><span role="columnheader">{t('ui.cloud.provider')}</span><span role="columnheader">{t('download.sort.size')}</span><span role="columnheader">{t('ui.cloud.accountInfo')}</span></div>
       <div className="cloud-provider-auths" role="rowgroup" onPointerMove={updateProviderCardDrag} onPointerUp={finishProviderCardDrag} onPointerCancel={cancelProviderCardDrag}>{managementCatalog.map((descriptor) => {
         const { provider } = descriptor;
         const providerName = cloudProviderLabel(provider, t);

@@ -1285,16 +1285,19 @@ it('keeps file controls on one line and preserves full breadcrumb names in toolt
   expect(within(navigation).getByRole('button', { name: '归档' })).toHaveAttribute('title', '归档');
 });
 
-it('keeps only download and delete visible in the selected-file header', async () => {
+it('shows download, share and more in the row and selected-file toolbar', async () => {
   const user = userEvent.setup();
   render(<CloudManager provider="quark" client={createCloudFake()} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
 
   await screen.findByText('报告.pdf');
-  await user.click(driveRow('报告.pdf'));
+  const row = driveRow('报告.pdf');
+  await user.click(row);
+  expect(within(row).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(['下载 报告.pdf', '分享 报告.pdf', '报告.pdf的更多操作']);
 
   const toolbar = screen.getByRole('toolbar', { name: '已选择 1 项的文件操作' });
   expect(within(toolbar).getByRole('button', { name: '下载' })).toBeVisible();
-  expect(within(toolbar).getByRole('button', { name: '删除' })).toBeVisible();
+  expect(within(toolbar).getByRole('button', { name: '分享' })).toBeVisible();
+  expect(within(toolbar).queryByRole('button', { name: '删除' })).not.toBeInTheDocument();
   expect(within(toolbar).getByRole('button', { name: '更多文件操作' })).toBeVisible();
   expect(within(toolbar).queryByRole('button', { name: '重命名' })).not.toBeInTheDocument();
   expect(within(toolbar).queryByRole('button', { name: '移动' })).not.toBeInTheDocument();
@@ -1306,7 +1309,37 @@ it('keeps only download and delete visible in the selected-file header', async (
   expect(within(menu).getByRole('menuitem', { name: '重命名' })).toBeVisible();
   expect(within(menu).getByRole('menuitem', { name: '移动' })).toBeVisible();
   expect(within(menu).getByRole('menuitem', { name: '复制到' })).toBeVisible();
-  expect(within(menu).getByRole('menuitem', { name: '分享' })).toBeVisible();
+  expect(within(menu).getByRole('menuitem', { name: '删除' })).toBeVisible();
+  expect(within(menu).queryByRole('menuitem', { name: '分享' })).not.toBeInTheDocument();
+  await user.keyboard('{Escape}');
+  await user.click(within(row).getByRole('button', { name: '报告.pdf的更多操作' }));
+  const rowMenu = screen.getByRole('menu');
+  expect(within(rowMenu).getByRole('menuitem', { name: '删除' })).toBeVisible();
+  expect(within(rowMenu).queryByRole('menuitem', { name: '分享' })).not.toBeInTheDocument();
+});
+
+it('keeps row quick actions scoped to the hovered file and toolbar actions scoped to the selection', async () => {
+  const user = userEvent.setup();
+  const client = createCloudFake();
+  render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} privacyDownloadEnabled />);
+
+  await screen.findByText('报告.pdf');
+  const file = driveRow('报告.pdf');
+  await user.click(driveRow('归档'));
+  await user.click(within(file).getByRole('button', { name: '下载 报告.pdf' }));
+  const confirmation = screen.getByRole('alertdialog', { name: '确认下载内容' });
+  await user.click(within(confirmation).getByRole('button', { name: '隐私下载' }));
+  expect(client.downloadCloudFile).toHaveBeenCalledWith('quark', 'file-1', '报告.pdf', true);
+  expect(client.downloadCloudDirectory).not.toHaveBeenCalled();
+  expect(file).toHaveAttribute('aria-selected', 'false');
+  expect(driveRow('归档')).toHaveAttribute('aria-selected', 'true');
+
+  await user.click(within(file).getByRole('button', { name: '分享 报告.pdf' }));
+  expect(await screen.findByRole('dialog', { name: '创建分享链接' })).toHaveTextContent(/将分享 报告\.pdf/);
+  await user.keyboard('{Escape}');
+  const toolbar = screen.getByRole('toolbar', { name: '已选择 1 项的文件操作' });
+  await user.click(within(toolbar).getByRole('button', { name: '分享' }));
+  expect(await screen.findByRole('dialog', { name: '创建分享链接' })).toHaveTextContent(/将分享 归档/);
 });
 
 it('formats large cloud files in practical size units', async () => {
@@ -1792,7 +1825,8 @@ it('requires a recycle-bin confirmation before deleting selected files', async (
   await user.click(screen.getByRole('button', { name: '我已完成授权' }));
   await screen.findByText('报告.pdf');
   await user.click(screen.getByText('报告.pdf'));
-  await user.click(screen.getByRole('button', { name: '删除' }));
+  await user.click(screen.getByRole('button', { name: '更多文件操作' }));
+  await user.click(screen.getByRole('menuitem', { name: '删除' }));
 
   expect(screen.getByRole('alertdialog', { name: '确认移入回收站' })).toHaveTextContent('不会永久删除');
   expect(client.trashCloudFiles).not.toHaveBeenCalled();

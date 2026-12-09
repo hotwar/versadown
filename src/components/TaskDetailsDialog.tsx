@@ -52,7 +52,7 @@ export function TaskDetailsDialog({ task, disabled, onApplyFileSelection, onClos
   }
 
   return <Dialog open title={t('details.title')} closeLabel={t('details.close')} onClose={onClose} closeDisabled={busy}
-    closeOnBackdrop className="task-details-dialog" footer={eligible.size > 0 ? <>
+    focusContainerOnOpen closeOnBackdrop className="task-details-dialog" footer={eligible.size > 0 ? <>
       <button type="button" className="vd-secondary" disabled={busy} onClick={onClose}>{t('dialog.cancel')}</button>
       <button type="button" className="vd-primary" disabled={busy || selected.size === 0 || (!include.length && !exclude.length)}
         onClick={() => void apply()}>{t('details.applyFiles')}</button>
