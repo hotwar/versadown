@@ -1426,7 +1426,7 @@ it('keeps file-list keyboard shortcuts available from focused rows', async () =>
   expect(screen.getByRole('alertdialog', { name: '确认移入回收站' })).toBeVisible();
 });
 
-it('opens folders by clicking only their names', async () => {
+it('opens folders with a single click on the name', async () => {
   const user = userEvent.setup();
   const client = createCloudFake();
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
@@ -1439,7 +1439,7 @@ it('opens folders by clicking only their names', async () => {
 });
 
 it.each(['quark', 'pikpak', 'baidu', 'tianyi', 'aliyun', 'xunlei', 'uc'] as const)(
-  'uses the named parent-directory row instead of a back button for %s', async (provider) => {
+  'returns from a subfolder to the %s root through the breadcrumb', async (provider) => {
     const user = userEvent.setup();
     const listCloudDirectory = vi.fn().mockImplementation((_provider: CloudProvider, parentId: string) => Promise.resolve(parentId === 'child-folder'
       ? { id: parentId, items: [{ id: 'child-file', parentId, name: '子目录文件.txt', kind: 'file' as const }] }
@@ -1448,18 +1448,17 @@ it.each(['quark', 'pikpak', 'baidu', 'tianyi', 'aliyun', 'xunlei', 'uc'] as cons
     render(<CloudManager provider={provider} client={client} initialAccount={{ id: `${provider}-account`, displayName: 'alice', provider, authMethod: 'web' }} restoreOnMount={false} />);
 
     await screen.findByText('子目录');
-    expect(screen.queryByRole('button', { name: '返回上一级' })).not.toBeInTheDocument();
-    await user.dblClick(screen.getByText('子目录'));
-    const parentRow = await screen.findByRole('treeitem', { name: '返回上一级目录' });
-    expect(parentRow).toHaveTextContent('返回上一级目录');
-    expect(parentRow).not.toHaveAttribute('aria-selected');
-    await user.click(within(parentRow).getByRole('button', { name: '返回上一级目录' }));
+    await user.click(screen.getByRole('button', { name: '子目录', exact: true }));
+    expect(await screen.findByText('子目录文件.txt')).toBeVisible();
+    expect(screen.queryByRole('treeitem', { name: '返回上一级目录' })).not.toBeInTheDocument();
+    const path = screen.getByRole('navigation', { name: '当前目录：子目录' });
+    await user.click(within(path).getByRole('button', { name: '根目录' }));
     await waitFor(() => expect(listCloudDirectory).toHaveBeenLastCalledWith(provider, cloudRootDirectoryId[provider]));
   }
 );
 
 it.each(['回收站', '我的分享'] as const)(
-  'returns from the virtual %s folder to the cloud root with the named parent-directory row', async (virtualFolder) => {
+  'returns from %s to the cloud root through the breadcrumb', async (virtualFolder) => {
     const user = userEvent.setup();
     const provider = 'pikpak' as const;
     const recycleBinId = cloudRecycleBinDirectoryId[provider];
@@ -1470,15 +1469,33 @@ it.each(['回收站', '我的分享'] as const)(
     const client = createCloudFake({ listCloudDirectory, listCloudShares });
     render(<CloudManager provider={provider} client={client} initialAccount={{ id: 'pikpak-account', displayName: 'alice', provider, authMethod: 'web' }} restoreOnMount={false} />);
 
-    await user.dblClick(await screen.findByText(virtualFolder, { exact: true }));
-    const parentRow = await screen.findByRole('treeitem', { name: '返回上一级目录' });
-    expect(parentRow).toHaveTextContent('返回上一级目录');
-    expect(parentRow).not.toHaveAttribute('aria-selected');
-    await user.click(within(parentRow).getByRole('button', { name: '返回上一级目录' }));
+    await user.click(await screen.findByRole('button', { name: virtualFolder, exact: true }));
+    const path = await screen.findByRole('navigation', { name: `当前目录：${virtualFolder}` });
+    expect(screen.queryByRole('treeitem', { name: '返回上一级目录' })).not.toBeInTheDocument();
+    await user.click(within(path).getByRole('button', { name: '根目录' }));
 
     await waitFor(() => expect(listCloudDirectory).toHaveBeenLastCalledWith(provider, cloudRootDirectoryId[provider]));
   }
 );
+
+it.each(['列表', '缩略图'])('selects with a click and enters with a double click in %s view', async (view) => {
+  const user = userEvent.setup();
+  const client = createCloudFake();
+  render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
+
+  await screen.findByText('归档');
+  if (view === '缩略图') await user.click(screen.getByRole('button', { name: view, exact: true }));
+  const icon = driveRow('归档').querySelector('.cloud-file-name > i')!;
+  await user.click(icon);
+  expect(driveRow('归档')).toHaveAttribute('aria-selected', 'true');
+  await user.dblClick(driveRow('报告.pdf').querySelector('.cloud-file-name > i')!);
+  expect(client.listCloudDirectory).toHaveBeenCalledTimes(1);
+
+  await user.dblClick(icon);
+  expect(await screen.findByText('说明.txt')).toBeVisible();
+  expect(client.listCloudDirectory).toHaveBeenLastCalledWith('quark', 'folder-1');
+  expect(client.listCloudDirectory).toHaveBeenCalledTimes(2);
+});
 
 it('shows normal file commands in the row context menu and opens a folder from it', async () => {
   const client = createCloudFake();

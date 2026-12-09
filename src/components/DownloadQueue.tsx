@@ -247,9 +247,10 @@ export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, s
   const heldSelectionModifiers = useRef({ control: false, meta: false, shift: false });
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [dragState, setDragState] = useState<{ movingIds: string[]; targetId?: string; placeAfter?: boolean } | null>(null);
-  const dragStateRef = useRef<typeof dragState>(null);
   const [previewOrder, setPreviewOrder] = useState<string[] | null>(null);
+  const dragPreviewHost = useRef<HTMLDivElement>(null);
   const pendingDrag = useRef<{
+    listeners: AbortController;
     pointerId: number;
     originX: number;
     originY: number;
@@ -263,6 +264,18 @@ export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, s
   } | null>(null);
   const suppressClickAfterDrag = useRef(false);
   const closeContextMenu = useCallback(() => setContextMenu(null), []);
+  const disposeTaskDrag = useCallback(() => {
+    const pending = pendingDrag.current;
+    pendingDrag.current = null;
+    pending?.listeners.abort();
+    pending?.preview?.remove();
+  }, []);
+  const clearTaskDrag = useCallback(() => {
+    if (pendingDrag.current?.preview) suppressClickAfterDrag.current = true;
+    disposeTaskDrag();
+    setDragState(null);
+    setPreviewOrder(null);
+  }, [disposeTaskDrag]);
   function updateSelectedTaskIds(next: string[]) {
     setLocalSelectedTaskIds(next);
     onSelectionChange?.(next);
@@ -313,9 +326,13 @@ export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, s
     document.addEventListener('keydown', selectAllTasks);
     return () => document.removeEventListener('keydown', selectAllTasks);
   }, [tasks, onSelect, onSelectionChange]);
-  useEffect(() => () => {
-    pendingDrag.current?.preview?.remove();
-  }, []);
+  useLayoutEffect(() => disposeTaskDrag, [disposeTaskDrag]);
+  useLayoutEffect(() => {
+    const pending = pendingDrag.current;
+    if (pending && (tasks.length !== pending.order.length || tasks.some((task, index) => task.id !== pending.order[index]))) {
+      clearTaskDrag();
+    }
+  }, [tasks, clearTaskDrag]);
   function runAction(request: DownloadActionRequest) { closeContextMenu(); onAction(request); }
   function openRowMenu(root: QueueTask, anchor: Pick<DOMRect, 'left' | 'bottom'>) {
     setContextMenu({ scope: { kind: 'row', rootId: root.id }, x: anchor.left, y: anchor.bottom + 6 });
@@ -369,18 +386,21 @@ export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, s
     setContextMenu({ scope: targets.length > 1 ? { kind: 'selection', ids: targets.map(target => target.id) } : { kind: 'row', rootId: task.id }, x, y });
   }
   function beginTaskDrag(event: React.PointerEvent<HTMLElement>, task: QueueTask) {
+    if (event.button !== 0 || event.isPrimary === false) return;
+    if (pendingDrag.current) clearTaskDrag();
+    suppressClickAfterDrag.current = false;
     // Modifier-clicks are selection gestures, not drag gestures. In
     // particular, suppressing the click after a drag preview would otherwise
     // make Ctrl/Shift selection appear to do nothing.
     const modifiers = selectionModifiers(event);
-    if (!onReorder || event.button !== 0 || modifiers.controlOrMeta || modifiers.shift || (event.target as Element).closest('button, input, textarea, select, a')) return;
+    if (!onReorder || modifiers.controlOrMeta || modifiers.shift || (event.target as Element).closest('button, input, textarea, select, a')) return;
     const movingIds = selectedTaskIds.includes(task.id)
       ? tasks.filter((item) => selectedTaskIds.includes(item.id)).map((item) => item.id)
       : [task.id];
-    const group = event.currentTarget.closest<HTMLElement>('.task-group');
-    if (!group) return;
-    const bounds = group.getBoundingClientRect();
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const listeners = new AbortController();
     pendingDrag.current = {
+      listeners,
       pointerId: event.pointerId,
       originX: event.clientX,
       originY: event.clientY,
@@ -392,33 +412,56 @@ export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, s
       preview: null,
       source: event.currentTarget,
     };
+    const options = { capture: true, signal: listeners.signal };
+    const pointerId = event.pointerId;
+    const complete = (release: MouseEvent) => {
+      const pending = pendingDrag.current;
+      if (!pending || release.button !== 0) return;
+      const order = pending.previewOrder;
+      const inQueue = order && pending.source.closest('.download-queue')
+        ?.contains(document.elementFromPoint(release.clientX, release.clientY));
+      clearTaskDrag();
+      if (order && inQueue) onReorder(order);
+    };
+    const cancelPointer = (pointer: PointerEvent) => {
+      if (pointer.pointerId === pointerId) clearTaskDrag();
+    };
+    // Reordering can move the pressed row to a different position in the DOM.
+    // Listen for release independently of that row and of pointer capture.
+    window.addEventListener('pointermove', updateTaskDrop, options);
+    window.addEventListener('pointerup', release => { if (release.pointerId === pointerId) complete(release); }, options);
+    window.addEventListener('pointercancel', cancelPointer, options);
+    window.addEventListener('lostpointercapture', cancelPointer, options);
+    if (!event.pointerType || event.pointerType === 'mouse') window.addEventListener('mouseup', complete, options);
+    window.addEventListener('blur', clearTaskDrag, options);
+    window.addEventListener('keydown', key => { if (key.key === 'Escape') clearTaskDrag(); }, options);
+    document.documentElement.addEventListener('pointerleave', cancelPointer, { signal: listeners.signal });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) clearTaskDrag(); }, options);
   }
   function startTaskDragPreview(pending: NonNullable<typeof pendingDrag.current>) {
-    if (pending.preview) return;
-    const group = pending.source.closest<HTMLElement>('.task-group');
-    if (!group) return;
-    const bounds = group.getBoundingClientRect();
-    pending.source.setPointerCapture?.(pending.pointerId);
-    const preview = group.cloneNode(true) as HTMLElement;
-    preview.classList.add('task-drag-preview', 'queue-table');
+    const host = dragPreviewHost.current;
+    if (pending.preview || !host) return;
+    const bounds = pending.source.getBoundingClientRect();
+    const preview = document.createElement('div');
+    preview.className = 'task-drag-preview queue-table';
     preview.inert = true;
+    preview.setAttribute('aria-hidden', 'true');
     preview.style.width = `${bounds.width}px`;
     preview.style.height = `${bounds.height}px`;
-    if (pending.movingIds.length > 1) {
-      const count = document.createElement('span');
-      count.className = 'task-drag-preview-count';
-      count.textContent = translate('download.selection.count', { count: pending.movingIds.length });
-      preview.append(count);
-    }
-    document.body.append(preview);
+    const row = pending.source.cloneNode(true) as HTMLElement;
+    row.classList.add('selected');
+    preview.append(row);
+    host.replaceChildren(preview);
     pending.preview = preview;
-    const state = { movingIds: pending.movingIds };
-    dragStateRef.current = state;
-    setDragState(state);
+    setDragState({ movingIds: pending.movingIds });
   }
-  function updateTaskDrop(event: React.PointerEvent<HTMLElement>) {
+  function updateTaskDrop(event: PointerEvent) {
     const pending = pendingDrag.current;
     if (!pending || pending.pointerId !== event.pointerId) return;
+    if (!(event.buttons & 1)) {
+      clearTaskDrag();
+      return;
+    }
     const distance = Math.hypot(event.clientX - pending.originX, event.clientY - pending.originY);
     if (!pending.preview && distance < 5) return;
     startTaskDragPreview(pending);
@@ -431,36 +474,11 @@ export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, s
     event.preventDefault();
     const bounds = target.getBoundingClientRect();
     const next = { movingIds: pending.movingIds, targetId, placeAfter: event.clientY >= bounds.top + bounds.height / 2 };
-    dragStateRef.current = next;
     setDragState(next);
     const nextOrder = reorderTaskIds(pending.order, pending.movingIds, targetId, next.placeAfter);
     if (nextOrder.every((id, index) => id === pending.previewOrder?.[index])) return;
     pending.previewOrder = nextOrder;
     setPreviewOrder(nextOrder);
-  }
-  function clearTaskDrag(pending: NonNullable<typeof pendingDrag.current>) {
-    if (pending.preview) pending.source.releasePointerCapture?.(pending.pointerId);
-    pending.preview?.remove();
-    pendingDrag.current = null;
-    dragStateRef.current = null;
-    setDragState(null);
-    setPreviewOrder(null);
-  }
-  function finishTaskDrop(event: React.PointerEvent<HTMLElement>) {
-    const pending = pendingDrag.current;
-    if (!pending || pending.pointerId !== event.pointerId) return;
-    updateTaskDrop(event);
-    const nextOrder = pending.previewOrder;
-    const didDrag = Boolean(pending.preview);
-    clearTaskDrag(pending);
-    if (!didDrag) return;
-    suppressClickAfterDrag.current = true;
-    if (nextOrder) onReorder?.(nextOrder);
-  }
-  function cancelTaskDrag(event: React.PointerEvent<HTMLElement>) {
-    const pending = pendingDrag.current;
-    if (!pending || pending.pointerId !== event.pointerId) return;
-    clearTaskDrag(pending);
   }
   const actionOptions: TaskActionOptions = { privacyEnabled, manualProxyAvailable, disabledTaskIds: new Set(deletingTaskIds) };
   const contextData = (() => {
@@ -480,7 +498,7 @@ export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, s
     ? previewOrder.map((id) => taskById.get(id)).filter((task): task is QueueTask => task !== undefined)
     : tasks;
   return (
-    <section className="download-queue queue-table" role="table" aria-label={translate('download.queue')} onPointerMove={updateTaskDrop} onPointerUp={finishTaskDrop} onPointerCancel={cancelTaskDrag} onContextMenu={(event) => { if (event.target === event.currentTarget) event.preventDefault(); }}>
+    <section className="download-queue queue-table" role="table" aria-label={translate('download.queue')} onDragStart={event => event.preventDefault()} onContextMenu={(event) => { if (event.target === event.currentTarget) event.preventDefault(); }}>
       <div className="queue-heading" role="row">
         {([['name', 'download.sort.name'], ['size', 'download.sort.size'], ['state', 'ui.workspace.state']] as const).map(([field, label]) => (
           <span key={field} role="columnheader" aria-sort={sortMode?.startsWith(field + '-') ? sortMode.endsWith('asc') ? 'ascending' : 'descending' : 'none'}>
@@ -535,6 +553,7 @@ export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, s
         </div>;
       })}
       {contextMenu && contextData && contextData.commands.length > 0 && <TaskContextMenu state={contextMenu} commands={contextData.commands} menuTitle={contextData.title} notice={contextData.notice} onClose={closeContextMenu} onAction={runAction} />}
+      {createPortal(<div ref={dragPreviewHost} className="task-drag-layer" aria-hidden="true" />, document.body)}
     </section>
   );
 }

@@ -4,6 +4,7 @@
   min-width: 0;
   padding: 0;
   border: 0;
+  border-radius: 0;
   background: transparent;
 }
 .queue-table :is(.queue-heading, .task-row) {
@@ -27,13 +28,23 @@
 .queue-heading button { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; }
 .queue-heading button:hover { color: var(--vd-accent); }
 .queue-table .task-group { margin: 0; border: 0; background: transparent; border-radius: 0; }
-.queue-table .task-row { height: 58px; min-height: 58px; cursor: default; }
+.queue-table .task-row { position: relative; height: 58px; min-height: 58px; cursor: default; }
 .queue-table .task-row:hover { background: color-mix(in srgb, var(--vd-accent) 9%, transparent); }
 .queue-table .task-row[data-private] { background: var(--vd-private-highlight); border-color: var(--vd-private-line); }
 .queue-table .task-row[data-private]:hover { background: var(--vd-private-hover); }
-.queue-table .task-row.selected { background: var(--vd-row-selection); border-color: var(--vd-row-divider); box-shadow: none; }
+.queue-table .task-row.selected { border-radius: 0; background: var(--vd-active); box-shadow: none; }
 .queue-table .task-row[data-private].selected { box-shadow: inset 3px 0 var(--vd-warning); }
-.queue-table .task-row:focus-visible { outline: 1px solid var(--vd-accent); outline-offset: -1px; }
+.task-drag-layer { display: contents; }
+.queue-table.task-drag-preview { background: var(--vd-paper); }
+.queue-table .task-row:focus { outline: none; }
+.queue-table .task-row:focus-visible::after, .queue-table.task-drag-preview > .task-row::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--vd-accent);
+  border-radius: 0;
+  pointer-events: none;
+}
 .queue-table .task-name { display: flex; align-items: center; gap: 6px; overflow: hidden; }
 .queue-table .kind-icon { display: grid; place-items: center; width: 20px; height: 26px; padding: 0; flex: none; color: var(--vd-muted); background: transparent; box-shadow: none; border: 0; }
 .queue-table .kind-icon svg { width: 15px; height: 15px; }

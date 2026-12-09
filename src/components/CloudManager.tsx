@@ -1847,12 +1847,6 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
   if (directoryState === 'expired' && !showSessionActions) return <section className="cloud-manager" aria-label={t('cloud.fileManager', { name: label })}>{operationStatus()}{feedbackHost === undefined && <p className="cloud-state cloud-error">{t('cloud.credentialsExpired')}</p>}</section>;
   if (directoryState === 'expired') return authorizationView(true);
 
-  const parent = breadcrumbs.at(-2);
-  const canNavigateToParent = Boolean(parent);
-  const navigateToParent = () => {
-    if (!parent || operationBusy) return;
-    navigateToDirectory(parent.id, breadcrumbs.slice(0, -1));
-  };
   return <section className="cloud-manager cloud-file-manager" aria-label={t('cloud.fileManager', { name: label })}>
     {showSessionActions && <div className="cloud-file-sessionbar">
       {showSessionActions && sessionActions()}
@@ -1919,11 +1913,6 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
           </button>
         </span>)}
       </div>
-      {canNavigateToParent && <div className="cloud-row cloud-file-row cloud-parent-directory-row" role="treeitem" aria-label={t('cloud.parentDirectory')}>
-        <span className="cloud-file-name"><i className="folder"><CloudFileIcon kind="folder" /></i>
-          <button type="button" className="cloud-file-title" onClick={navigateToParent}>{t('cloud.parentDirectory')}</button>
-        </span><span>–</span><span>–</span>
-      </div>}
       {directoryState === 'empty' ? <div className="cloud-empty"><CloudFileIcon kind="folder" /><b>{isRecycleBin ? t('cloud.empty.recycleBin.title') : isMyShares ? t('cloud.empty.myShares.title') : t('cloud.empty.directory.title')}</b><span>{isRecycleBin ? t('cloud.empty.recycleBin.body') : isMyShares ? t('cloud.empty.myShares.body') : t('cloud.empty.directory.body')}</span></div> : sortedItems.map((item, index) => {
         const isSelected = selectedIds.includes(item.id);
         const modifiedAt = formatCloudModifiedAt(item.modifiedAt);
@@ -1945,6 +1934,10 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
           }}
           key={item.id}
           onClick={(event) => selectRow(event, item, index)}
+          onDoubleClick={canOpen ? event => {
+            if (event.shiftKey || event.ctrlKey || event.metaKey || (event.target as Element).closest('button')) return;
+            openFolder(item);
+          } : undefined}
           onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); if (isVirtualDirectory) { setSelectedIds([]); selectionAnchor.current = null; } else { if (!isSelected) setSelectedIds([item.id]); selectionAnchor.current = item.id; } setContextMenu({ kind: 'selection', item, x: event.clientX, y: event.clientY }); }}
         >
           <span className="cloud-file-name">

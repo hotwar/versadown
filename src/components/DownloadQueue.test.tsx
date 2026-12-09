@@ -36,25 +36,74 @@ it('reorders all selected top-level tasks with pointer events when native HTML d
   fireEvent.click(screen.getByText('two.zip'), { ctrlKey: true });
   const first = screen.getByText('one.zip').closest('.task-row')!;
   const third = screen.getByText('three.zip').closest('.task-row')!;
-  const firstGroup = first.closest('.task-group')!;
-  vi.spyOn(firstGroup, 'getBoundingClientRect').mockReturnValue({ top: 20, bottom: 92, height: 72, left: 10, right: 370, width: 360, x: 10, y: 20, toJSON: () => ({}) });
+  vi.spyOn(first, 'getBoundingClientRect').mockReturnValue({ top: 20, bottom: 92, height: 72, left: 10, right: 370, width: 360, x: 10, y: 20, toJSON: () => ({}) });
   vi.spyOn(third, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 40, height: 40, left: 0, right: 100, width: 100, x: 0, y: 0, toJSON: () => ({}) });
   const originalElementFromPoint = document.elementFromPoint;
   Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: vi.fn(() => third) });
   fireEvent.pointerDown(first, { pointerId: 7, button: 0, clientX: 10, clientY: 50 });
-  fireEvent.pointerMove(first, { pointerId: 7, clientX: 80, clientY: 5 });
+  fireEvent.pointerMove(first, { pointerId: 7, clientX: 80, clientY: 5, buttons: 1 });
 
-  expect(document.querySelector('.task-drag-preview')).toHaveStyle({ left: '80px', top: '-25px' });
+  const preview = document.querySelector('.task-drag-preview');
+  expect(preview).toHaveStyle({ left: '80px', top: '-25px' });
+  expect(preview?.childElementCount).toBe(1);
+  expect(preview?.firstElementChild).toHaveClass('task-row', 'selected');
   expect([...document.querySelectorAll<HTMLElement>('.download-queue > .task-group .task-row')].map((row) => row.dataset.taskId)).toEqual(['one', 'two', 'three']);
 
-  fireEvent.pointerUp(first, { pointerId: 7, clientX: 80, clientY: 5 });
+  fireEvent.pointerUp(window, { pointerId: 7, clientX: 80, clientY: 5 });
   if (originalElementFromPoint) Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: originalElementFromPoint });
   else delete (document as Document & { elementFromPoint?: typeof document.elementFromPoint }).elementFromPoint;
   if (originalPointerEvent) Object.defineProperty(window, 'PointerEvent', { configurable: true, value: originalPointerEvent });
   else delete (window as Window & { PointerEvent?: typeof window.PointerEvent }).PointerEvent;
 
   expect(onReorder).toHaveBeenCalledWith(['one', 'two', 'three']);
+  expect(document.querySelector('.task-drag-preview')).not.toBeInTheDocument();
 });
+
+it.each(['outside release', 'no buttons', 'pointer capture loss', 'window blur', 'escape', 'unmount'])(
+  'clears the task drag preview after %s without committing a reorder', end => {
+    const onReorder = vi.fn();
+    const { unmount } = render(<DownloadQueue tasks={[
+      { id: 'one', name: 'one.zip', kind: 'file', status: 'paused', progress: 0 },
+      { id: 'two', name: 'two.zip', kind: 'file', status: 'paused', progress: 0 },
+    ]} selectedTaskId={null} onSelect={() => {}} onAction={() => {}} onReorder={onReorder} />);
+    const source = taskRow('one.zip');
+    const target = taskRow('two.zip');
+    const originalHitTest = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+    const hitTest = vi.fn((): Element | null => target);
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: hitTest });
+    const pointer = (type: string, buttons: number, element: EventTarget = window) => {
+      const event = new MouseEvent(type, { bubbles: true, clientY: 90, buttons });
+      Object.defineProperty(event, 'pointerId', { value: 12 });
+      fireEvent(element, event);
+    };
+    const press = new MouseEvent('pointerdown', { bubbles: true, buttons: 1 });
+    Object.defineProperty(press, 'pointerId', { value: 12 });
+    try {
+      fireEvent(source, press);
+      pointer('pointermove', 1);
+      expect(document.querySelectorAll('.task-drag-preview')).toHaveLength(1);
+
+      if (end === 'outside release') {
+        hitTest.mockReturnValue(document.body);
+        pointer('pointerup', 0);
+      }
+      if (end === 'no buttons') pointer('pointermove', 0);
+      if (end === 'pointer capture loss') pointer('lostpointercapture', 1);
+      if (end === 'window blur') fireEvent.blur(window);
+      if (end === 'escape') fireEvent.keyDown(window, { key: 'Escape' });
+      if (end === 'unmount') unmount();
+
+      expect(document.querySelector('.task-drag-preview')).not.toBeInTheDocument();
+      expect(document.querySelector('.task-group.is-dragging')).not.toBeInTheDocument();
+      expect(onReorder).not.toHaveBeenCalled();
+      pointer('pointermove', 1);
+      expect(document.querySelector('.task-drag-preview')).not.toBeInTheDocument();
+    } finally {
+      if (originalHitTest) Object.defineProperty(document, 'elementFromPoint', originalHitTest);
+      else delete (document as Document & { elementFromPoint?: typeof document.elementFromPoint }).elementFromPoint;
+    }
+  },
+);
 
 it('selects all top-level tasks with Ctrl+A and reuses their batch menu', () => {
   const onBatchCommand = vi.fn();

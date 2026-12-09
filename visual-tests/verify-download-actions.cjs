@@ -24,7 +24,7 @@ async function geometry(locator) {
   return box;
 }
 
-async function verifyFlatDrag(page, handle, target, previewSelector) {
+async function verifyDrag(page, handle, target, previewSelector, verifyPreview) {
   const start = await geometry(handle);
   const drop = await geometry(target);
   await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
@@ -33,14 +33,15 @@ async function verifyFlatDrag(page, handle, target, previewSelector) {
     await page.mouse.move(drop.x + 12, drop.y + 5, { steps: 6 });
     const preview = page.locator(previewSelector);
     await preview.waitFor();
-    assert.deepEqual(await preview.evaluate(element => {
-      const style = getComputedStyle(element);
-      return [style.transform, style.borderRadius, style.boxShadow];
-    }), ['none', '0px', 'none']);
+    await verifyPreview(preview);
   } finally {
     await page.mouse.up();
   }
   await page.locator(previewSelector).waitFor({ state: 'detached' });
+}
+
+async function assertSquare(locator) {
+  assert.equal(await locator.evaluate(element => getComputedStyle(element).borderRadius), '0px');
 }
 
 async function verify(page, url, { theme, width }) {
@@ -56,6 +57,27 @@ async function verify(page, url, { theme, width }) {
   assert.equal((await geometry(page.locator('.workspace-header'))).height, 40);
   const topActions = await geometry(page.locator('.workspace-top-actions'));
   assert.ok(topActions.y > 40 && topActions.x + topActions.width <= width);
+  const bulkControls = [
+    page.getByRole('button', { name: '开始任务', exact: true }),
+    page.getByRole('button', { name: '暂停任务', exact: true }),
+  ];
+  for (const button of bulkControls) {
+    assert.equal(await button.isDisabled(), true);
+    assert.equal(await button.evaluate(element => {
+      const style = getComputedStyle(element);
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext('2d');
+      const rgb = color => {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+      };
+      const background = rgb(style.backgroundColor);
+      const distance = color => Math.hypot(...rgb(color).map((channel, index) => channel - background[index]));
+      return distance(style.color) < distance(style.getPropertyValue('--vd-muted').trim()) * .65;
+    }), true);
+  }
 
   const bt = row(page, 'visual-bt');
   assert.equal(await bt.getByRole('cell').count(), 3);
@@ -68,10 +90,49 @@ async function verify(page, url, { theme, width }) {
   assert.deepEqual(await bt.locator('.progress-track, .progress-track > i').evaluateAll(elements =>
     elements.map(element => getComputedStyle(element).borderRadius)), ['0px', '0px']);
   const tasks = page.locator('.queue-area .task-row');
+  await assertSquare(page.locator('.download-queue'));
   const readTaskOrder = () => tasks.evaluateAll(rows => rows.map(row => row.dataset.taskId));
   const taskOrder = await readTaskOrder();
-  await verifyFlatDrag(page, tasks.nth(2).locator('.kind-icon'), tasks.first(), '.task-drag-preview');
+  const layout = locator => locator.evaluate(element => [...element.children].map(cell => cell.getBoundingClientRect().width));
+  const sourceLayout = await layout(tasks.nth(2));
+  await verifyDrag(page, tasks.nth(2).locator('.kind-icon'), tasks.first(), '.task-drag-preview', async preview => {
+    const draggedRow = preview.locator('.task-row.selected');
+    await assertSquare(preview);
+    await assertSquare(draggedRow);
+    const previewStyle = await preview.evaluate(element => {
+      const style = getComputedStyle(element);
+      return { transform: style.transform, background: style.backgroundColor };
+    });
+    assert.equal(previewStyle.transform, 'none');
+    assert.notEqual(previewStyle.background, 'rgba(0, 0, 0, 0)');
+    assert.deepEqual(await draggedRow.evaluate(element => {
+      const edge = getComputedStyle(element, '::after');
+      return [edge.borderBottomStyle, edge.borderBottomLeftRadius, edge.borderBottomRightRadius];
+    }), ['solid', '0px', '0px']);
+    assert.deepEqual(await layout(draggedRow), sourceLayout);
+    await page.screenshot({ path: path.join(artifacts, `${theme}-${width}-task-drag.png`) });
+  });
   assert.equal((await readTaskOrder())[0], taskOrder[2]);
+  const dragHandle = tasks.first().locator('.kind-icon');
+  const handle = await geometry(dragHandle);
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(90, 170, { steps: 4 });
+  const taskPreview = page.locator('.task-drag-preview');
+  await taskPreview.waitFor();
+  await page.mouse.up();
+  await taskPreview.waitFor({ state: 'detached' });
+  assert.equal((await readTaskOrder())[0], taskOrder[2]);
+
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + 22, { steps: 3 });
+  await taskPreview.waitFor();
+  await page.getByRole('button', { name: '我的网盘', exact: true }).evaluate(button => button.click());
+  await taskPreview.waitFor({ state: 'detached' });
+  await page.mouse.up();
+  await page.getByRole('button', { name: '下载任务', exact: true }).click();
+  await bt.waitFor();
 
   const quick = bt.locator('.task-quick-action');
   assert.equal(await bt.locator('.task-actions').evaluate(node => getComputedStyle(node).opacity), '0');
@@ -84,6 +145,16 @@ async function verify(page, url, { theme, width }) {
   await bt.locator('.kind-icon').click();
   await row(page, 'visual-paused').locator('.kind-icon').click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] });
   assert.deepEqual(await selection(page), ['visual-bt', 'visual-paused']);
+  for (const button of bulkControls) assert.equal(await button.isEnabled(), true);
+  await assertSquare(bt);
+  await assertSquare(row(page, 'visual-paused'));
+  await bt.focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  assert.deepEqual(await bt.evaluate(element => {
+    const edge = getComputedStyle(element, '::after');
+    return [getComputedStyle(element).outlineStyle, edge.borderBottomStyle, edge.borderBottomLeftRadius, edge.borderBottomRightRadius];
+  }), ['none', 'solid', '0px', '0px']);
   assert.notEqual(await bt.evaluate(node => getComputedStyle(node).backgroundColor),
     await row(page, 'visual-http').evaluate(node => getComputedStyle(node).backgroundColor));
   await page.getByRole('button', { name: '取消选择' }).click();
@@ -153,7 +224,17 @@ async function verify(page, url, { theme, width }) {
   const providers = accounts.locator('[data-cloud-provider]');
   const readProviderOrder = () => providers.evaluateAll(rows => rows.map(row => row.dataset.cloudProvider));
   const providerOrder = await readProviderOrder();
-  await verifyFlatDrag(page, providers.nth(2).locator('.vd-cloud-reorder'), providers.first(), '.cloud-provider-drag-preview');
+  const columnWidths = locator => locator.evaluate(element => [...element.children].map(cell => cell.offsetWidth));
+  const providerColumns = await columnWidths(providers.nth(2));
+  await verifyDrag(page, providers.nth(2).locator('.vd-cloud-reorder'), providers.first(), '.cloud-provider-drag-preview', async preview => {
+    assert.equal(await preview.evaluate(element => {
+      const style = getComputedStyle(element);
+      const transform = new DOMMatrix(style.transform);
+      return style.display === 'grid' && transform.b > 0 && style.boxShadow !== 'none' && style.backgroundColor !== 'rgba(0, 0, 0, 0)';
+    }), true);
+    assert.deepEqual(await columnWidths(preview), providerColumns);
+    await page.screenshot({ path: path.join(artifacts, `${theme}-${width}-provider-drag.png`) });
+  });
   assert.equal((await readProviderOrder())[0], providerOrder[2]);
   const account = accounts.locator('[data-cloud-provider="quark"]');
   await account.hover();
@@ -165,12 +246,17 @@ async function verify(page, url, { theme, width }) {
   await folder.locator('.cloud-file-name > i').click();
   assert.equal(await folder.getAttribute('aria-selected'), 'true');
   assert.equal((await callArgs(page, 'cloud_list_directory')).some(call => call.parentId === 'visual-folder'), false);
+  await folder.locator('.cloud-file-modified').dblclick();
+  await page.getByText('索引.txt', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('treeitem', { name: '返回上一级目录' }).count(), 0);
+  await page.getByRole('navigation', { name: '当前目录：设计资料' }).getByRole('button', { name: '根目录' }).click();
+  await folder.locator('.cloud-file-name > i').click();
   await page.getByRole('button', { name: '缩略图' }).click();
   const file = page.locator('[data-cloud-file-row]').filter({ hasText: '产品说明.pdf' });
   await file.locator('.cloud-file-name > i').click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] });
   assert.equal(await folder.getAttribute('aria-selected'), 'true');
   assert.equal(await file.getAttribute('aria-selected'), 'true');
-  await folder.getByRole('button', { name: '设计资料', exact: true }).click();
+  await folder.locator('.cloud-file-name > i').dblclick();
   await page.getByText('索引.txt', { exact: true }).waitFor();
   assert.equal((await callArgs(page, 'cloud_list_directory')).at(-1).parentId, 'visual-folder');
 

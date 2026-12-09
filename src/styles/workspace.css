@@ -137,6 +137,7 @@ html:is([data-theme="black"], [data-theme="graphite"], [data-theme="emerald"], [
 .queue-batch-actions { gap: 7px; }
 .queue-batch-actions > span { margin-inline-start: 4px; color: var(--vd-muted); }
 .queue-batch-actions > .vd-secondary { min-height: 30px; padding-inline: 9px; }
+.queue-batch-actions > .vd-secondary:disabled { color: color-mix(in srgb, var(--vd-muted) 57%, var(--vd-side)); }
 .queue-selection .task-privacy-actions { gap: 8px; }
 .queue-selection .speed-summary { display: inline-flex; align-items: center; gap: 5px; margin-inline-end: 8px; }
 
