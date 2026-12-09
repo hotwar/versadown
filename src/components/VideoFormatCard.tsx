@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from '../i18n';
 import { formatBytes } from '../lib/downloadEvents';
 import type { VideoPreview } from '../lib/types';
-import { videoResolutionLabel } from '../lib/webVideo';
+import { videoChoiceLabel, videoResolutionLabel } from '../lib/webVideo';
 
 interface Props {
   video: VideoPreview;
@@ -35,7 +35,7 @@ export function VideoFormatCard({ video, selected, formatIds, onSelectVideo, onS
         {video.duration != null && video.duration > 0 && <small>{durationLabel(video.duration)}</small>}
       </div>
       <div className="video-heading">
-        <span className="video-site"><i aria-hidden="true" data-site={video.site} />{video.site}</span>
+        <span className="video-site"><i aria-hidden="true" data-site={video.site} />{video.site === 'WeChat' ? t('video.wechatVideo') : video.site}</span>
         <strong title={video.title}>{video.title}</strong>
         {onSelectVideo && <label className="video-select"><input type="checkbox" checked={selected} disabled={disabled} onChange={onSelectVideo} aria-label={t('batch.selectNamed', { name: video.title })} />{t('video.selectVideo')}</label>}
       </div>
@@ -47,8 +47,9 @@ export function VideoFormatCard({ video, selected, formatIds, onSelectVideo, onS
         const checked = selected && formatIds.includes(format.id);
         const label = videoResolutionLabel(format);
         return <label key={format.id} className={`video-format-choice${checked ? ' checked' : ''}`}>
-          <input type="checkbox" checked={checked} aria-label={label} onChange={() => onSelectFormat(format.id)} />
+          <input type="checkbox" checked={checked} aria-label={videoChoiceLabel(format)} onChange={() => onSelectFormat(format.id)} />
           <strong>{label}</strong>
+          {format.videoIndex && (format.videoCount ?? 0) > 1 && <small>{t('video.articleVideo', { index: format.videoIndex, count: format.videoCount! })}</small>}
           <small>{format.ext.toUpperCase()}{format.bytes != null && format.bytes > 0 && ` · ${format.estimated ? '≈ ' : ''}${formatBytes(format.bytes)}`}</small>
         </label>;
       })}</div>

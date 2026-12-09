@@ -112,6 +112,9 @@ export interface ConfirmResource {
 
 export interface VideoFormat {
   id: string;
+  videoId?: string;
+  videoIndex?: number;
+  videoCount?: number;
   width: number;
   height: number;
   ext: string;

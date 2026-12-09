@@ -23,6 +23,12 @@ pub(crate) struct VideoFormat {
     pub ext: String,
     pub bytes: Option<u64>,
     pub estimated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_index: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -192,6 +198,9 @@ fn quality(f: &Format, ext: &str, audio: Option<&Format>) -> VideoFormat {
             None => f.size(),
         },
         estimated: audio.is_some() || f.filesize.is_none(),
+        video_index: None,
+        video_count: None,
+        video_id: None,
     }
 }
 
@@ -656,6 +665,11 @@ pub(crate) async fn inspect(
     proxy: &ProxyRoute,
     cookie_file: Option<&Path>,
 ) -> Result<Vec<VideoPreview>, String> {
+    if super::wechat::is_article_url(&page.url) || super::wechat::is_media_url(&page.url) {
+        return super::wechat::inspect(page, proxy)
+            .await
+            .map(|preview| vec![preview]);
+    }
     let cookies = super::cookies::CookieFile::load(cookie_file)?;
     let (mut cmd, applied) = command(proxy)?;
     if let Some(cookies) = &cookies {

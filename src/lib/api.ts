@@ -1,5 +1,5 @@
 import { AgentConnectionInfo, AgentAccessSettings, AiSettings, AiSettingsInput, AppSettings, AppUpdate, CloudShareAccessCodeRequired, CloudShareBatchFailure, CloudShareBatchResult, ConfirmResource, DownloadEngineState, DownloadGlobalStat, DuplicateDownloadState, ParseDownloadResult, PrivacyTaskVisibility, QueueTask, ScanDownloadResult, TaskActionResult, TaskCommand } from './types';
-import { videoMessage } from './webVideo';
+import { isWechatArticle, videoMessage } from './webVideo';
 import { shareFailureMessage } from '../i18n/shareFailureMessage';
 import type { ScanDownloadProgress, TaskNetwork, VideoPreview } from './types';
 import { Channel, invoke } from '@tauri-apps/api/core';
@@ -97,6 +97,30 @@ type NativeAuthorizationRequiredOutcome = {
 
 type NativeParseOutcome = NativeAuthorizationRequiredOutcome | NativeTaskParseOutcome | NativeShareConfirmationOutcome | NativeAccessCodeRequiredOutcome | NativeBrowserShareOutcome | { kind: 'web_video'; videos: VideoPreview[] };
 
+// The Rust resolver has its own 12-second budget. This IPC boundary also
+// releases the UI if a response is lost, and disposes any preview arriving late.
+function boundedWechatInspection(request: Promise<NativeParseOutcome>): Promise<NativeParseOutcome> {
+  return new Promise((resolve, reject) => {
+    let expired = false;
+    const timer = window.setTimeout(() => {
+      expired = true;
+      reject('video.error.wechatTimeout');
+    }, 15_000);
+    request.then(result => {
+      window.clearTimeout(timer);
+      if (!expired) resolve(result);
+      else if (result.kind === 'web_video') {
+        for (const video of result.videos) {
+          void invoke('discard_video_preview', { previewId: video.previewId }).catch(() => undefined);
+        }
+      }
+    }, error => {
+      window.clearTimeout(timer);
+      if (!expired) reject(error);
+    });
+  });
+}
+
 function duplicateResult(result: NativeTaskOutcome): TaskActionResult {
   const { duplicate, queueTask, ...task } = result;
   return duplicate
@@ -109,7 +133,8 @@ export async function parseDownload(input: string, accessCode?: string, requireC
     if (probeVideo) throw new Error(t('video.error.desktop'));
     return parseLocally(input);
   }
-  const result = await invoke<NativeParseOutcome>('parse_download', { input, accessCode, ...(requireConfirmation ? { requireConfirmation } : {}), ...(probeVideo !== undefined ? { probeVideo } : {}), ...(network !== 'follow' ? { network } : {}) })
+  const request = invoke<NativeParseOutcome>('parse_download', { input, accessCode, ...(requireConfirmation ? { requireConfirmation } : {}), ...(probeVideo !== undefined ? { probeVideo } : {}), ...(network !== 'follow' ? { network } : {}) });
+  const result = await (probeVideo !== false && isWechatArticle(input) ? boundedWechatInspection(request) : request)
     .catch((error: unknown) => {
       if (isXunleiVerificationReason(error) || isXunleiVerificationFailure(error)) {
         throw new Error(xunleiVerificationMessage(typeof error === 'string' ? error : (error as { message?: unknown }).message));
@@ -425,6 +450,16 @@ export async function checkForAppUpdate(): Promise<AppUpdate | null> {
 
 export async function openExternalUrl(url: string): Promise<void> {
   if (url !== 'https://www.versadown.com/#gate') throw new Error(t('about.openUpdateFailed'));
+  if (isTauriRuntime()) {
+    const { openUrl } = await import('@tauri-apps/plugin-opener');
+    await openUrl(url);
+    return;
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+export async function openWechatArticle(url: string): Promise<void> {
+  if (!isWechatArticle(url)) throw new Error(t('video.error.unsupported'));
   if (isTauriRuntime()) {
     const { openUrl } = await import('@tauri-apps/plugin-opener');
     await openUrl(url);
