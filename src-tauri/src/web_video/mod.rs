@@ -264,6 +264,7 @@ impl VideoDownloads {
             };
             publish(&task);
             let page = task.source.clone();
+            let task_id = task.id;
             let report = |p: &transfer::Progress| {
                 task.completed_length = p.downloaded;
                 task.download_speed = p.speed;
@@ -282,7 +283,7 @@ impl VideoDownloads {
                     &selector,
                     media_id.as_deref(),
                     engine,
-                    task.id,
+                    task_id,
                     &output,
                     stopped,
                     report,
@@ -296,7 +297,7 @@ impl VideoDownloads {
                     media_id.as_deref(),
                     &options.proxy,
                     options.rate,
-                    &transfer::staging(&output, task.id),
+                    &transfer::staging(&output, task_id),
                     &output,
                     &mut stopped,
                     report,
