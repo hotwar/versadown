@@ -1,8 +1,6 @@
 /**
- * Browser gate against the real App and isolated native-shaped fixture.
- * Requires Playwright on NODE_PATH; uses installed Chrome unless overridden.
- * Run: NODE_PATH=<playwright modules> node visual-tests/verify-download-actions.cjs
- * No user database, download engine, or external network is used.
+ * V019 workspace smoke test. Real React app with isolated Tauri-shaped responses.
+ * NODE_PATH=<directory containing Playwright> node visual-tests/verify-download-actions.cjs
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
@@ -10,230 +8,207 @@ const path = require('node:path');
 const { chromium } = require('playwright');
 
 const root = path.resolve(__dirname, '..');
-const artifacts = process.env.VERSADOWN_VISUAL_ARTIFACTS || path.join(__dirname, 'artifacts', 'download-actions');
-const configurations = ['silver', 'black'].flatMap(theme => [
-  { theme, width: 960, height: 640 }, { theme, width: 1280, height: 800 },
-]);
+const artifacts = process.env.VERSADOWN_VISUAL_ARTIFACTS || path.join(__dirname, 'artifacts', 'v019');
 const row = (page, id) => page.locator(`.task-row[data-task-id="${id}"]`);
-const child = (page, name) => page.locator('.queue-tree-row').filter({ has: page.locator('.child-name > b').filter({ hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }) });
-const menu = page => page.locator('.task-context-menu[role="menu"]');
-const clearCalls = page => page.evaluate(() => window.__VD_VISUAL_FIXTURE__.clearCalls());
-const calls = (page, command) => page.evaluate(command => window.__VD_VISUAL_FIXTURE__.calls().filter(call => call.command === command), command);
+const callArgs = (page, command) => page.evaluate(command =>
+  window.__VD_VISUAL_FIXTURE__.calls().filter(call => call.command === command).map(call => call.args), command);
 const selection = page => page.locator('.task-row[aria-selected="true"]').evaluateAll(rows => rows.map(row => row.dataset.taskId).sort());
+const prototypes = [
+  { theme: 'silver', width: 960 }, { theme: 'black', width: 960 },
+  { theme: 'silver', width: 1100 }, { theme: 'black', width: 1100 },
+];
 
-async function waitCall(page, command, count = 1) {
-  await page.waitForFunction(({ command, count }) => window.__VD_VISUAL_FIXTURE__.calls().filter(call => call.command === command).length >= count, { command, count });
-  return calls(page, command);
+async function geometry(locator) {
+  const box = await locator.boundingBox();
+  assert.ok(box, 'element is rendered');
+  return box;
 }
-async function allTab(page) { await page.getByRole('tab', { name: /^全部/ }).click(); }
-async function expand(page, name) { await page.getByRole('button', { name: `展开 ${name}`, exact: true }).click(); }
-async function more(page, locator) { await locator.locator('.task-more-button').click(); await menu(page).waitFor(); }
-async function closeMenu(page) { await page.keyboard.press('Escape'); await menu(page).waitFor({ state: 'hidden' }); }
 
-async function checkIconRows(page) {
-  const cells = page.locator('.task-actions, .child-actions');
-  for (const cell of await cells.all()) {
-    const buttons = cell.locator('button');
-    assert.ok(await buttons.count() <= 2, 'row contains at most primary + more');
-    for (const button of await buttons.all()) {
-      assert.equal((await button.textContent()).trim(), '', 'row controls must have no visible text caption');
-      assert.equal(await button.locator('svg').count(), 1, 'row control needs its icon');
-      assert.ok(await button.getAttribute('aria-label'), 'icon needs an accessible description');
-    }
+async function verifyFlatDrag(page, handle, target, previewSelector) {
+  const start = await geometry(handle);
+  const drop = await geometry(target);
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(drop.x + 12, drop.y + 5, { steps: 6 });
+    const preview = page.locator(previewSelector);
+    await preview.waitFor();
+    assert.deepEqual(await preview.evaluate(element => {
+      const style = getComputedStyle(element);
+      return [style.transform, style.borderRadius, style.boxShadow];
+    }), ['none', '0px', 'none']);
+  } finally {
+    await page.mouse.up();
   }
-}
-async function checkMenu(page) {
-  await page.waitForFunction(() => {
-    const menu = document.querySelector('.task-context-menu');
-    return menu && getComputedStyle(menu).opacity === '1' && menu.getAnimations().every(animation => animation.playState === 'finished');
-  });
-  const bounds = await menu(page).boundingBox();
-  const viewport = page.viewportSize();
-  assert.ok(bounds && bounds.x >= -1 && bounds.y >= -1 && bounds.x + bounds.width <= viewport.width + 1 && bounds.y + bounds.height <= viewport.height + 1, 'menu stays inside viewport');
-  for (const item of await menu(page).getByRole('menuitem').all()) {
-    assert.ok((await item.textContent()).trim(), 'menu item needs its text');
-    assert.equal(await item.locator('svg').count(), 1, 'menu item needs its icon');
-  }
-}
-async function checkHitRegion(page, locator) {
-  await locator.scrollIntoViewIfNeeded();
-  const geometry = await locator.evaluate(button => {
-    const rect = button.getBoundingClientRect();
-    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, visible: button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)) };
-  });
-  const viewport = page.viewportSize();
-  assert.ok(geometry.width >= 24 && geometry.height >= 24, `usable icon target: ${JSON.stringify(geometry)}`);
-  assert.ok(geometry.visible && geometry.x >= 0 && geometry.x + geometry.width <= viewport.width + 1, `action remains visible at minimum width: ${JSON.stringify(geometry)}`);
+  await page.locator(previewSelector).waitFor({ state: 'detached' });
 }
 
-async function verify(page, configuration) {
-  const label = `${configuration.theme}-${configuration.width}x${configuration.height}`;
+async function verify(page, url, { theme, width }) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(`${baseUrl}/visual-tests/workspace-v009.html`);
-  await row(page, 'visual-http').waitFor();
-  await allTab(page);
-  await row(page, 'visual-completed').waitFor();
-  assert.equal(await page.locator('html').getAttribute('data-theme'), configuration.theme);
-  assert.deepEqual(await selection(page), [], 'loading existing tasks does not select them');
-
-  // Single completed selection and select-all derive different safe capabilities.
-  await row(page, 'visual-completed').getByRole('checkbox').check();
-  const initialToolbar = page.locator('.queue-batch-actions');
-  await initialToolbar.getByRole('button', { name: /打开下载目录/ }).waitFor();
-  assert.equal(await initialToolbar.getByRole('button', { name: /暂停|继续|重试/ }).count(), 0);
-  await page.locator('.queue-select-all input').check();
-  assert.equal((await selection(page)).length, 9);
-  await initialToolbar.getByRole('button', { name: /^暂停 4$/ }).waitFor();
-  await initialToolbar.getByRole('button', { name: /^继续 2$/ }).waitFor();
-  await initialToolbar.getByRole('button', { name: /^重试 1$/ }).waitFor();
-  await page.locator('.queue-select-all input').uncheck();
+  await page.goto(url + '/visual-tests/workspace-v009.html');
+  await row(page, 'visual-bt').waitFor();
+  assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+  assert.deepEqual(await page.getByRole('columnheader').allTextContents(), ['名称', '大小', '状态']);
   assert.deepEqual(await selection(page), []);
+  const brand = await geometry(page.getByRole('img', { name: 'VersaDown' }));
+  assert.deepEqual([brand.width, brand.height], [108, 25]);
+  assert.equal((await geometry(page.locator('.workspace-header'))).height, 40);
+  const topActions = await geometry(page.locator('.workspace-top-actions'));
+  assert.ok(topActions.y > 40 && topActions.x + topActions.width <= width);
 
-  await expand(page, 'studio-deliverables');
-  for (const name of ['影片', '封面', '备选']) await expand(page, name);
-  await child(page, 'notes.txt').waitFor();
-  assert.equal(await page.locator('.queue-tree').getByText('/fixture/downloads', { exact: false }).count(), 0, 'output directory must not appear in resource tree');
-  await checkIconRows(page);
-  await checkHitRegion(page, child(page, 'studio-cut.mp4').locator('.task-quick-action'));
-  assert.equal(await child(page, 'studio-cut.mp4').locator('.task-quick-action').getAttribute('title'), '暂停此文件下载');
-  assert.equal(await child(page, 'alternate-cut.mp4').locator('.task-quick-action').getAttribute('title'), '继续此文件');
+  const bt = row(page, 'visual-bt');
+  assert.equal(await bt.getByRole('cell').count(), 3);
+  const nameWidth = (await geometry(bt.locator('.task-name'))).width;
+  assert.ok(Math.abs(nameWidth / (await geometry(bt)).width - .2) < .01);
+  const longName = '跨平台交付清单'.repeat(12) + '.zip';
+  await page.evaluate(name => window.__VD_VISUAL_FIXTURE__.patchTask('visual-http', { name }), longName);
+  const longTitle = row(page, 'visual-http').getByTitle(longName);
+  assert.ok(await longTitle.evaluate(button => button.scrollWidth > button.clientWidth && getComputedStyle(button).textOverflow === 'ellipsis'));
+  assert.deepEqual(await bt.locator('.progress-track, .progress-track > i').evaluateAll(elements =>
+    elements.map(element => getComputedStyle(element).borderRadius)), ['0px', '0px']);
+  const tasks = page.locator('.queue-area .task-row');
+  const readTaskOrder = () => tasks.evaluateAll(rows => rows.map(row => row.dataset.taskId));
+  const taskOrder = await readTaskOrder();
+  await verifyFlatDrag(page, tasks.nth(2).locator('.kind-icon'), tasks.first(), '.task-drag-preview');
+  assert.equal((await readTaskOrder())[0], taskOrder[2]);
 
-  // A mixed BT directory resolves eligible file indices per action.
-  await more(page, child(page, '影片'));
-  await page.mouse.move(190, 60);
-  await checkMenu(page);
-  await page.locator('[role="tooltip"]').waitFor({ state: 'hidden' });
-  assert.equal(await menu(page).getByRole('menuitem', { name: /^暂停 1$/ }).count(), 1);
-  assert.equal(await menu(page).getByRole('menuitem', { name: /^继续 1$/ }).count(), 1);
-  await page.screenshot({ path: path.join(artifacts, `${label}-bt-menu.png`) });
-  await clearCalls(page);
-  await menu(page).getByRole('menuitem', { name: /^继续 1$/ }).click();
-  assert.deepEqual((await waitCall(page, 'control_download_files'))[0].args, { taskId: 'visual-bt', indices: [2], action: 'resume' });
-  await child(page, 'alternate-cut.mp4').getByRole('button', { name: /^暂停 / }).waitFor();
-  assert.deepEqual(await selection(page), [], 'directory/file actions do not select roots');
+  const quick = bt.locator('.task-quick-action');
+  assert.equal(await bt.locator('.task-actions').evaluate(node => getComputedStyle(node).opacity), '0');
+  await bt.hover();
+  assert.equal(await bt.locator('.task-actions').evaluate(node => getComputedStyle(node).opacity), '1');
+  assert.equal(await quick.locator('svg').count(), 1);
+  await bt.locator('.task-more-button').click();
+  await page.getByRole('menu').getByRole('menuitem', { name: /详情/ }).waitFor();
+  await page.keyboard.press('Escape');
+  await bt.locator('.kind-icon').click();
+  await row(page, 'visual-paused').locator('.kind-icon').click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] });
+  assert.deepEqual(await selection(page), ['visual-bt', 'visual-paused']);
+  assert.notEqual(await bt.evaluate(node => getComputedStyle(node).backgroundColor),
+    await row(page, 'visual-http').evaluate(node => getComputedStyle(node).backgroundColor));
+  await page.getByRole('button', { name: '取消选择' }).click();
+  await page.mouse.move(2, 2);
+  await page.screenshot({ path: path.join(artifacts, `${theme}-${width}-queue.png`) });
 
-  // Restore mixed state through the real event channel, then pause only index 1.
-  await page.evaluate(() => {
-    const fixture = window.__VD_VISUAL_FIXTURE__;
-    const task = fixture.snapshot().find(task => task.id === 'visual-bt');
-    fixture.patchTask(task.id, { files: task.files.map(file => file.index === 2 ? { ...file, intent: 'paused', selected: false } : file) });
-  });
-  await child(page, 'alternate-cut.mp4').getByRole('button', { name: /^继续 / }).waitFor();
-  await more(page, child(page, '影片'));
-  await clearCalls(page);
-  await menu(page).getByRole('menuitem', { name: /^暂停 1$/ }).click();
-  assert.deepEqual((await waitCall(page, 'control_download_files'))[0].args, { taskId: 'visual-bt', indices: [1], action: 'pause' });
+  await bt.getByRole('button', { name: 'studio-deliverables', exact: true }).click();
+  const detail = page.getByRole('dialog', { name: '任务详情' });
+  await detail.waitFor();
+  const drawer = await geometry(detail);
+  assert.equal(drawer.width, 440);
+  assert.equal(drawer.x, width - 440);
+  const footer = await geometry(detail.locator('.vd-dialog-footer'));
+  assert.ok(Math.abs(footer.y + footer.height - 640) <= 1);
+  assert.equal(await detail.getByRole('checkbox', { name: '封面/cover.png' }).isDisabled(), true);
+  await page.screenshot({ path: path.join(artifacts, `${theme}-${width}-drawer.png`) });
+  await detail.getByRole('checkbox', { name: '影片/studio-cut.mp4' }).uncheck();
+  await detail.getByRole('checkbox', { name: '备选/notes.txt' }).check();
+  await detail.getByRole('button', { name: '应用' }).click();
+  await detail.waitFor({ state: 'hidden' });
+  assert.deepEqual(await callArgs(page, 'control_download_files'), [
+    { taskId: 'visual-bt', indices: [1], action: 'exclude' },
+    { taskId: 'visual-bt', indices: [4], action: 'resume' },
+  ]);
 
-  await more(page, child(page, '影片'));
-  await clearCalls(page);
-  await menu(page).getByRole('menuitem', { name: /^不下载 2$/ }).click();
-  assert.deepEqual((await waitCall(page, 'control_download_files'))[0].args, { taskId: 'visual-bt', indices: [1, 2], action: 'exclude' });
-  await child(page, 'studio-cut.mp4').getByRole('button', { name: /^继续 / }).waitFor();
+  await page.getByRole('button', { name: '新建下载', exact: true }).click();
+  const composer = page.getByRole('dialog', { name: '新建下载' });
+  const text = composer.getByRole('textbox', { name: '下载内容' });
+  await text.fill('https://example.test/ordinary.zip\nhttps://example.test/protected/article.zip');
+  const selectAll = composer.getByRole('checkbox', { name: '全选可下载项' });
+  const ordinary = composer.getByRole('checkbox', { name: '选择 https://example.test/ordinary.zip' });
+  await ordinary.waitFor();
+  await composer.getByRole('button', { name: '选择目录' }).click();
+  const location = composer.getByRole('textbox', { name: '保存位置' });
+  await page.waitForFunction(() => document.querySelector('.composer-destination input')?.value === '/fixture/chosen');
+  await selectAll.uncheck();
+  const code = composer.getByLabel(/article.zip访问码/);
+  await code.fill('test');
+  await composer.getByRole('button', { name: '验证' }).click();
+  const protectedItem = composer.getByRole('checkbox', { name: '选择 https://example.test/protected/article.zip' });
+  await protectedItem.check();
+  assert.equal(await ordinary.isChecked(), false);
+  assert.equal(await location.inputValue(), '/fixture/chosen');
+  const start = composer.getByRole('button', { name: '开始下载', exact: true });
+  const controls = await Promise.all([geometry(location), geometry(composer.getByRole('button', { name: '选择目录' })),
+    geometry(composer.getByRole('button', { name: '取消', exact: true })), geometry(start)]);
+  assert.ok(Math.max(...controls.map(box => box.y)) - Math.min(...controls.map(box => box.y)) <= 4);
+  await page.screenshot({ path: path.join(artifacts, `${theme}-${width}-composer.png`) });
+  await start.click();
+  await page.waitForFunction(() => window.__VD_VISUAL_FIXTURE__.calls().some(call => call.command === 'confirm_download_command'));
+  assert.deepEqual((await callArgs(page, 'confirm_download_command'))[0],
+    { taskId: 'https://example.test/protected/article.zip', selectedIds: ['visual-resource'], destinationDirectory: '/fixture/chosen' });
+  await ordinary.check();
+  await composer.getByRole('button', { name: '下载选项' }).click();
+  const privateMenu = page.getByRole('menu', { name: '下载选项' });
+  assert.deepEqual(await privateMenu.getByRole('menuitem').allTextContents(), ['隐私下载']);
+  await privateMenu.getByRole('menuitem', { name: '隐私下载' }).click();
+  await composer.waitFor({ state: 'hidden' });
+  assert.deepEqual((await callArgs(page, 'confirm_download_command'))[1],
+    { taskId: 'https://example.test/ordinary.zip', selectedIds: ['visual-resource'], destinationDirectory: '/fixture/chosen', privateDownload: true });
+  assert.equal(await page.getByText('ordinary.zip', { exact: true }).count(), 0);
 
-  // Completed file opener uses engine index, never a guessed output path.
-  await clearCalls(page);
-  await child(page, 'cover.png').locator('.task-quick-action').click();
-  assert.deepEqual((await waitCall(page, 'open_task_file'))[0].args, { taskId: 'visual-bt', fileIndices: [3] });
-  await more(page, child(page, 'notes.txt'));
-  await clearCalls(page);
-  await menu(page).getByRole('menuitem', { name: /^继续$/ }).click();
-  assert.deepEqual((await waitCall(page, 'control_download_files'))[0].args, { taskId: 'visual-bt', indices: [4], action: 'resume' });
-  await page.getByRole('button', { name: '收起 studio-deliverables', exact: true }).click();
+  await page.getByRole('button', { name: '我的网盘', exact: true }).click();
+  const accounts = page.getByRole('table', { name: /网盘账号/ });
+  await accounts.waitFor();
+  assert.deepEqual(await accounts.getByRole('columnheader').allTextContents(), ['服务商', '大小', '账号信息']);
+  const providers = accounts.locator('[data-cloud-provider]');
+  const readProviderOrder = () => providers.evaluateAll(rows => rows.map(row => row.dataset.cloudProvider));
+  const providerOrder = await readProviderOrder();
+  await verifyFlatDrag(page, providers.nth(2).locator('.vd-cloud-reorder'), providers.first(), '.cloud-provider-drag-preview');
+  assert.equal((await readProviderOrder())[0], providerOrder[2]);
+  const account = accounts.locator('[data-cloud-provider="quark"]');
+  await account.hover();
+  const actions = account.locator('.vd-cloud-account-actions').getByRole('button');
+  assert.deepEqual(await actions.evaluateAll(buttons => buttons.map(button => button.disabled)), [false, true, false]);
+  await actions.first().click();
+  await account.getByRole('button', { name: /打开.*夸克/ }).click();
+  const folder = page.locator('[data-cloud-file-row]').filter({ has: page.getByRole('button', { name: '设计资料', exact: true }) });
+  await folder.locator('.cloud-file-name > i').click();
+  assert.equal(await folder.getAttribute('aria-selected'), 'true');
+  assert.equal((await callArgs(page, 'cloud_list_directory')).some(call => call.parentId === 'visual-folder'), false);
+  await page.getByRole('button', { name: '缩略图' }).click();
+  const file = page.locator('[data-cloud-file-row]').filter({ hasText: '产品说明.pdf' });
+  await file.locator('.cloud-file-name > i').click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] });
+  assert.equal(await folder.getAttribute('aria-selected'), 'true');
+  assert.equal(await file.getAttribute('aria-selected'), 'true');
+  await folder.getByRole('button', { name: '设计资料', exact: true }).click();
+  await page.getByText('索引.txt', { exact: true }).waitFor();
+  assert.equal((await callArgs(page, 'cloud_list_directory')).at(-1).parentId, 'visual-folder');
 
-  // Persisted cloud children have their own task IDs; directory scope is eligible leaves.
-  await expand(page, '设计调研资料');
-  await expand(page, '文档');
-  await more(page, child(page, '文档'));
-  await clearCalls(page);
-  await menu(page).getByRole('menuitem', { name: /^暂停 1$/ }).click();
-  assert.deepEqual((await waitCall(page, 'task_action'))[0].args, { taskId: 'visual-cloud-file', action: 'pause' });
-  await child(page, '产品说明.pdf').getByRole('button', { name: /^继续 / }).waitFor();
-  await checkIconRows(page);
-  await page.getByRole('button', { name: '收起 设计调研资料', exact: true }).click();
-
-  // Mixed selection exposes only applicable actions and preserves selection on execution.
-  for (const id of ['visual-http', 'visual-paused', 'visual-completed']) await row(page, id).getByRole('checkbox').check();
-  const expectedSelection = ['visual-completed', 'visual-http', 'visual-paused'];
-  assert.deepEqual(await selection(page), expectedSelection);
-  const toolbar = page.locator('.queue-batch-actions');
-  await toolbar.getByRole('button', { name: /^暂停 1$/ }).waitFor();
-  await toolbar.getByRole('button', { name: /^继续 1$/ }).waitFor();
-  assert.equal(await toolbar.getByRole('button', { name: /打开|播放|^取消(?:下载|任务| \d|$)/ }).count(), 0, 'heterogeneous toolbar does not offer ambiguous open/cancel');
-  await checkHitRegion(page, toolbar.getByRole('button', { name: /^暂停 1$/ }));
-  await page.screenshot({ path: path.join(artifacts, `${label}-mixed-toolbar.png`) });
-
-  // A single-row more menu never inherits the broader selected set.
-  await more(page, row(page, 'visual-http'));
-  await clearCalls(page);
-  await menu(page).getByRole('menuitem', { name: /^暂停$/ }).click();
-  assert.deepEqual((await waitCall(page, 'task_action')).map(call => call.args), [{ taskId: 'visual-http', action: 'pause' }]);
-  assert.deepEqual(await selection(page), expectedSelection);
-  await page.evaluate(() => window.__VD_VISUAL_FIXTURE__.patchTask('visual-http', { status: 'downloading' }));
-  await toolbar.getByRole('button', { name: /^暂停 1$/ }).waitFor();
-  await clearCalls(page);
-  await toolbar.getByRole('button', { name: /^暂停 1$/ }).click();
-  assert.deepEqual((await waitCall(page, 'task_action')).map(call => call.args), [{ taskId: 'visual-http', action: 'pause' }]);
-  assert.deepEqual(await selection(page), expectedSelection);
-
-  // An open menu follows current event state instead of stale captured row data.
-  await page.evaluate(() => window.__VD_VISUAL_FIXTURE__.patchTask('visual-http', { status: 'downloading' }));
-  await row(page, 'visual-http').getByRole('button', { name: /^暂停 / }).waitFor();
-  await more(page, row(page, 'visual-http'));
-  await menu(page).getByRole('menuitem', { name: /^暂停$/ }).waitFor();
-  await page.evaluate(() => window.__VD_VISUAL_FIXTURE__.patchTask('visual-http', { status: 'paused' }));
-  await menu(page).getByRole('menuitem', { name: /^继续$/ }).waitFor();
-  assert.equal(await menu(page).getByRole('menuitem', { name: /^暂停$/ }).count(), 0);
-  await checkMenu(page);
-  await closeMenu(page);
-  await toolbar.getByRole('button', { name: /取消选择/ }).click();
-
-  // Each classification uses the same icon-only row controls, including completed media children.
-  for (const [tabName, id] of [['下载中', 'visual-ftp'], ['已完成', 'visual-video'], ['失败', 'visual-failed']]) {
-    await page.getByRole('tab', { name: new RegExp(`^${tabName}`) }).click();
-    await row(page, id).waitFor();
-    if (id === 'visual-video') {
-      await expand(page, '课程视频合集');
-      await child(page, 'lesson-one.mp4').waitFor();
-      await checkHitRegion(page, child(page, 'lesson-one.mp4').locator('.task-quick-action'));
-    }
-    await checkIconRows(page);
-    await more(page, row(page, id));
-    await checkMenu(page);
-    await closeMenu(page);
-  }
-  assert.deepEqual(errors, [], 'no uncaught application errors');
-  console.log(`PASS ${label}: native-shaped scopes, icon rows, menu updates, mixed selection, classifications, viewport`);
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '网络', exact: true }).click();
+  await page.getByRole('radiogroup', { name: /代理|连接/ }).waitFor();
+  const settings = await geometry(page.locator('.settings-panel'));
+  assert.ok(settings.x + settings.width <= width);
+  assert.deepEqual(errors, []);
+  console.log(`PASS ${theme} ${width}×640 · queue, drawer, private and standard submission, code continuation, cloud selection, settings`);
 }
 
 let server;
 let browser;
-let baseUrl;
 (async () => {
   const { createServer } = await import('vite');
   await fs.mkdir(artifacts, { recursive: true });
-  server = await createServer({ root, configFile: path.join(root, 'vite.config.ts'), server: { host: '127.0.0.1', port: 0, strictPort: false } });
+  server = await createServer({ root, server: { host: '127.0.0.1', port: 0 } });
   await server.listen();
-  baseUrl = `http://127.0.0.1:${server.httpServer.address().port}`;
+  const url = `http://127.0.0.1:${server.httpServer.address().port}`;
   browser = await chromium.launch({ channel: process.env.VERSADOWN_BROWSER_CHANNEL || 'chrome', headless: true });
-  for (const configuration of configurations) {
-    const context = await browser.newContext({ viewport: { width: configuration.width, height: configuration.height }, reducedMotion: 'reduce' });
+  for (const config of prototypes) {
+    const context = await browser.newContext({ viewport: { width: config.width, height: 640 }, reducedMotion: 'reduce' });
     await context.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
     await context.addInitScript(theme => {
       localStorage.setItem('theme-mode', theme);
       localStorage.setItem('versadown-locale-preference', 'zh-CN');
       localStorage.setItem('versadown.onboarding.v009.dismissed', 'true');
-    }, configuration.theme);
+    }, config.theme);
     const page = await context.newPage();
-    page.setDefaultTimeout(10000);
-    try { await verify(page, configuration); }
+    page.setDefaultTimeout(8000);
+    try { await verify(page, url, config); }
     catch (error) {
-      await page.screenshot({ path: path.join(artifacts, `${configuration.theme}-${configuration.width}-failure.png`) }).catch(() => {});
-      await fs.writeFile(path.join(artifacts, 'failure.txt'), `${error.stack}\n\n${await page.locator('body').innerText()}`);
+      await page.screenshot({ path: path.join(artifacts, 'failure.png') }).catch(() => {});
       throw error;
     } finally { await context.close(); }
   }
-  console.log(`Screenshots: ${artifacts}`);
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
-  await browser?.close(); await server?.close();
+  await browser?.close();
+  await server?.close();
 });

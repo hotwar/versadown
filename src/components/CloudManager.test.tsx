@@ -11,6 +11,12 @@ function CloudManager(props: Omit<CloudManagerProps, 'descriptor'>) {
   return <NativeCloudManager descriptor={cloudCatalog.find(d => d.provider === props.provider)!} {...props} />;
 }
 
+function driveRow(name: string) {
+  const row = screen.getAllByText(name, { exact: true }).map(element => element.closest<HTMLElement>('[data-cloud-file-row]')).find(Boolean);
+  if (!row) throw new Error(`Missing drive row: ${name}`);
+  return row;
+}
+
 it('refreshes a cached directory when its account is renewed externally', async () => {
   const client = createCloudFake();
   client.listCloudDirectory.mockRejectedValueOnce({ code: 'network_error', message: '会话连接已断开' });
@@ -198,7 +204,7 @@ it('opens the native file and folder pickers directly and uses the same account-
   });
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
   await screen.findByRole('tree', { name: '夸克网盘文件' });
-  await user.dblClick(screen.getByText('归档'));
+  await user.click(screen.getByRole('button', { name: '归档', exact: true }));
   await waitFor(() => expect(client.listCloudDirectory).toHaveBeenLastCalledWith('quark', 'folder-1'));
   const upload = screen.getByRole('button', { name: '上传文件', exact: true });
   expect(upload).toHaveTextContent('上传文件');
@@ -689,8 +695,8 @@ it('keeps my-shares visually distinct from a same-named folder and read-only', a
   }) });
   const { container } = render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
 
-  await screen.findByRole('checkbox', { name: '选择 我的分享' });
-  const sharesTab = screen.getByRole('button', { name: '我的分享', exact: true });
+  await screen.findByText('我的分享', { exact: true, selector: '.cloud-file-name > *' });
+  const sharesTab = within(screen.getByRole('group', { name: '网盘区域' })).getByRole('button', { name: '我的分享', exact: true });
   expect(sharesTab).toHaveAttribute('aria-pressed', 'false');
   expect(container.querySelector('[data-cloud-file-row] i.folder')).toBeTruthy();
   await user.click(sharesTab);
@@ -771,7 +777,7 @@ it.each(['quark', 'pikpak', 'baidu', 'tianyi', 'aliyun', 'xunlei', 'uc'] as cons
       expect(getComputedStyle(list).overflowX).toBe('hidden');
       const refresh = screen.getByRole('button', { name: '刷新' });
       const breadcrumbs = screen.getByRole('navigation', { name: /^当前目录：/ });
-      expect(refresh.compareDocumentPosition(breadcrumbs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(breadcrumbs.compareDocumentPosition(refresh) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(getComputedStyle(refresh).display).toBe('grid');
       expect(getComputedStyle(refresh).placeItems).toBe('center');
       expect(getComputedStyle(refresh).padding).toBe('0px');
@@ -1235,7 +1241,7 @@ it('accepts the authorized single account and drives the injected directory oper
   expect(screen.getByRole('tree', { name: '夸克网盘文件' })).toBeVisible();
   expect(screen.getByText('报告.pdf')).toBeVisible();
 
-  await user.dblClick(screen.getByText('归档'));
+  await user.click(screen.getByRole('button', { name: '归档', exact: true }));
   expect(await screen.findByText('说明.txt')).toBeVisible();
   expect(screen.getByRole('navigation', { name: /^当前目录：/ })).toHaveTextContent('根目录');
   expect(client.listCloudDirectory).toHaveBeenLastCalledWith('quark', 'folder-1');
@@ -1246,21 +1252,21 @@ it('accepts the authorized single account and drives the injected directory oper
   expect(client.createCloudDirectory).toHaveBeenCalledWith('quark', 'folder-1', '新资料');
 });
 
-it('uses real checkboxes for row selection and supports select all', async () => {
+it('selects on the folder icon and supports select all', async () => {
   const user = userEvent.setup();
   const client = createCloudFake();
   const { container } = render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
 
   await screen.findByText('报告.pdf');
-  const folderCheckbox = screen.getByRole('checkbox', { name: '选择 归档' });
-  const fileCheckbox = screen.getByRole('checkbox', { name: '选择 报告.pdf' });
-  expect(folderCheckbox).not.toBeChecked();
-  await user.click(screen.getByText('归档'));
-  expect(folderCheckbox).toBeChecked();
+  const folderCheckbox = driveRow('归档');
+  const fileCheckbox = driveRow('报告.pdf');
+  expect(folderCheckbox).toHaveAttribute('aria-selected', 'false');
+  await user.click(within(folderCheckbox).getByRole('button', { name: '归档' }).previousElementSibling!);
+  expect(folderCheckbox).toHaveAttribute('aria-selected', 'true');
 
-  await user.click(screen.getByRole('checkbox', { name: '全选当前目录' }));
-  expect(folderCheckbox).toBeChecked();
-  expect(fileCheckbox).toBeChecked();
+  fireEvent.keyDown(screen.getByRole('tree'), { key: 'a', ctrlKey: true });
+  expect(folderCheckbox).toHaveAttribute('aria-selected', 'true');
+  expect(fileCheckbox).toHaveAttribute('aria-selected', 'true');
   const selectionHeader = screen.getByText('已选择 2 项');
   expect(selectionHeader.closest('.vd-cloud-selection')).not.toBeNull();
   expect(screen.getByRole('button', { name: '按名称排序' })).toBeVisible();
@@ -1274,7 +1280,7 @@ it('keeps file controls on one line and preserves full breadcrumb names in toolt
   await screen.findByText('归档');
   expect(screen.getByLabelText('文件操作')).toHaveClass('cloud-toolbar--single-line');
 
-  await user.dblClick(screen.getByText('归档'));
+  await user.click(screen.getByRole('button', { name: '归档', exact: true }));
   const navigation = screen.getByRole('navigation', { name: /^当前目录：/ });
   expect(within(navigation).getByRole('button', { name: '归档' })).toHaveAttribute('title', '归档');
 });
@@ -1284,7 +1290,7 @@ it('keeps only download and delete visible in the selected-file header', async (
   render(<CloudManager provider="quark" client={createCloudFake()} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
 
   await screen.findByText('报告.pdf');
-  await user.click(screen.getByRole('checkbox', { name: '选择 报告.pdf' }));
+  await user.click(driveRow('报告.pdf'));
 
   const toolbar = screen.getByRole('toolbar', { name: '已选择 1 项的文件操作' });
   expect(within(toolbar).getByRole('button', { name: '下载' })).toBeVisible();
@@ -1378,10 +1384,10 @@ it('keeps Shift range selection anchored to the same file after sorting', async 
   await user.click(screen.getByRole('button', { name: '按大小排序' }));
   fireEvent.click(screen.getByText('middle.txt'), { shiftKey: true });
 
-  expect(screen.getByRole('checkbox', { name: '选择 zeta.txt' })).toBeChecked();
-  expect(screen.getByRole('checkbox', { name: '选择 middle.txt' })).toBeChecked();
-  expect(screen.getByRole('checkbox', { name: '选择 alpha.txt' })).not.toBeChecked();
-  expect(screen.getByRole('checkbox', { name: '选择 beta.txt' })).not.toBeChecked();
+  expect(driveRow('zeta.txt')).toHaveAttribute('aria-selected', 'true');
+  expect(driveRow('middle.txt')).toHaveAttribute('aria-selected', 'true');
+  expect(driveRow('alpha.txt')).toHaveAttribute('aria-selected', 'false');
+  expect(driveRow('beta.txt')).toHaveAttribute('aria-selected', 'false');
 });
 
 it('activates sort headers by keyboard without opening the selected folder', async () => {
@@ -1389,7 +1395,8 @@ it('activates sort headers by keyboard without opening the selected folder', asy
   const client = createCloudFake();
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
 
-  await user.click(await screen.findByText('归档'));
+  await screen.findByText('归档');
+  await user.click(driveRow('归档'));
   const sizeHeader = screen.getByRole('button', { name: '按大小排序' });
   sizeHeader.focus();
   await user.keyboard('{Enter}');
@@ -1404,29 +1411,29 @@ it('activates sort headers by keyboard without opening the selected folder', asy
   expect(client.listCloudDirectory).not.toHaveBeenCalledWith('quark', 'folder-1');
 });
 
-it('keeps file-list keyboard shortcuts available from selection checkboxes', async () => {
+it('keeps file-list keyboard shortcuts available from focused rows', async () => {
   const client = createCloudFake();
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
 
   await screen.findByText('报告.pdf');
-  const fileCheckbox = screen.getByRole('checkbox', { name: '选择 报告.pdf' });
+  const fileCheckbox = driveRow('报告.pdf');
   fileCheckbox.focus();
   fireEvent.keyDown(fileCheckbox, { key: 'a', ctrlKey: true });
-  expect(screen.getByRole('checkbox', { name: '选择 归档' })).toBeChecked();
-  expect(fileCheckbox).toBeChecked();
+  expect(driveRow('归档')).toHaveAttribute('aria-selected', 'true');
+  expect(fileCheckbox).toHaveAttribute('aria-selected', 'true');
 
   fireEvent.keyDown(fileCheckbox, { key: 'Delete' });
   expect(screen.getByRole('alertdialog', { name: '确认移入回收站' })).toBeVisible();
 });
 
-it('opens folders by double click without rendering an enter button', async () => {
+it('opens folders by clicking only their names', async () => {
   const user = userEvent.setup();
   const client = createCloudFake();
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
 
   await screen.findByText('归档');
   expect(screen.queryByRole('button', { name: '进入 归档' })).not.toBeInTheDocument();
-  await user.dblClick(screen.getByText('归档'));
+  await user.click(screen.getByRole('button', { name: '归档', exact: true }));
   expect(await screen.findByText('说明.txt')).toBeVisible();
   expect(client.listCloudDirectory).toHaveBeenLastCalledWith('quark', 'folder-1');
 });
@@ -1445,8 +1452,8 @@ it.each(['quark', 'pikpak', 'baidu', 'tianyi', 'aliyun', 'xunlei', 'uc'] as cons
     await user.dblClick(screen.getByText('子目录'));
     const parentRow = await screen.findByRole('treeitem', { name: '返回上一级目录' });
     expect(parentRow).toHaveTextContent('返回上一级目录');
-    expect(within(parentRow).getByRole('checkbox', { name: '选择 返回上一级目录' })).toBeDisabled();
-    await user.click(parentRow);
+    expect(parentRow).not.toHaveAttribute('aria-selected');
+    await user.click(within(parentRow).getByRole('button', { name: '返回上一级目录' }));
     await waitFor(() => expect(listCloudDirectory).toHaveBeenLastCalledWith(provider, cloudRootDirectoryId[provider]));
   }
 );
@@ -1466,8 +1473,8 @@ it.each(['回收站', '我的分享'] as const)(
     await user.dblClick(await screen.findByText(virtualFolder, { exact: true }));
     const parentRow = await screen.findByRole('treeitem', { name: '返回上一级目录' });
     expect(parentRow).toHaveTextContent('返回上一级目录');
-    expect(within(parentRow).getByRole('checkbox', { name: '选择 返回上一级目录' })).toBeDisabled();
-    await user.click(parentRow);
+    expect(parentRow).not.toHaveAttribute('aria-selected');
+    await user.click(within(parentRow).getByRole('button', { name: '返回上一级目录' }));
 
     await waitFor(() => expect(listCloudDirectory).toHaveBeenLastCalledWith(provider, cloudRootDirectoryId[provider]));
   }
@@ -1597,7 +1604,7 @@ it('copies selected files through a browsable destination picker', async () => {
 
   expect(client.copyCloudFiles).toHaveBeenCalledWith('quark', ['file-1'], '0');
   expect(await screen.findByRole('status')).toHaveTextContent('复制成功');
-  await user.dblClick(screen.getByText('归档'));
+  await user.click(screen.getByRole('button', { name: '归档', exact: true }));
   await waitFor(() => expect(screen.queryByText('复制成功')).not.toBeInTheDocument());
 });
 
@@ -1702,7 +1709,7 @@ it('keeps multi-selection context actions valid for every selected item', async 
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
 
   await screen.findByText('归档');
-  await user.click(screen.getByRole('checkbox', { name: '全选当前目录' }));
+  fireEvent.keyDown(screen.getByRole('tree'), { key: 'a', ctrlKey: true });
   fireEvent.contextMenu(screen.getByText('归档'), { clientX: 300, clientY: 240 });
   expect(screen.getByRole('menu', { name: '归档 文件菜单' })).toHaveTextContent('已选择 2 项');
   expect(screen.queryByRole('menuitem', { name: '打开' })).not.toBeInTheDocument();
@@ -1717,9 +1724,9 @@ it('shows create, upload and refresh commands when right-clicking file-list whit
 
   const tree = await screen.findByRole('tree', { name: '夸克网盘文件' });
   fireEvent.click(screen.getByText('报告.pdf'));
-  expect(screen.getByRole('checkbox', { name: '选择 报告.pdf' })).toBeChecked();
+  expect(driveRow('报告.pdf')).toHaveAttribute('aria-selected', 'true');
   fireEvent.contextMenu(tree, { clientX: 420, clientY: 320 });
-  expect(screen.getByRole('checkbox', { name: '选择 报告.pdf' })).not.toBeChecked();
+  expect(driveRow('报告.pdf')).toHaveAttribute('aria-selected', 'false');
   expect(screen.getByRole('menu', { name: '文件区菜单' })).toBeVisible();
   expect(screen.getByRole('menuitem', { name: '新建目录' })).toBeVisible();
   expect(screen.getByRole('menuitem', { name: '上传文件' })).toBeVisible();
@@ -1734,8 +1741,8 @@ it('supports common file-manager keyboard shortcuts', async () => {
   const tree = await screen.findByRole('tree', { name: '夸克网盘文件' });
   tree.focus();
   fireEvent.keyDown(tree, { key: 'a', ctrlKey: true });
-  expect(screen.getByRole('checkbox', { name: '选择 归档' })).toBeChecked();
-  expect(screen.getByRole('checkbox', { name: '选择 报告.pdf' })).toBeChecked();
+  expect(driveRow('归档')).toHaveAttribute('aria-selected', 'true');
+  expect(driveRow('报告.pdf')).toHaveAttribute('aria-selected', 'true');
 
   await user.click(screen.getByText('报告.pdf'));
   fireEvent.keyDown(tree, { key: 'F2' });
@@ -1968,7 +1975,7 @@ it('keeps share and recycle routes in tabs, outside file selection', async () =>
   const user = userEvent.setup();
   const client = createCloudFake();
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
-  await screen.findByRole('checkbox', { name: '选择 报告.pdf' });
+  await screen.findByText('报告.pdf', { exact: true, selector: '.cloud-file-name > *' });
   expect(screen.queryByRole('checkbox', { name: '选择 回收站' })).not.toBeInTheDocument();
   expect(screen.queryByRole('checkbox', { name: '选择 我的分享' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: '我的分享', exact: true }));
@@ -1986,7 +1993,7 @@ it('queues a selected cloud folder as one directory parent task', async () => {
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} onDownloadTask={onDownloadTask} />);
 
   await screen.findByText('归档');
-  await user.click(screen.getByRole('checkbox', { name: '选择 归档' }));
+  await user.click(driveRow('归档'));
   await user.click(screen.getByRole('button', { name: '下载' }));
 
   await waitFor(() => expect(downloadCloudDirectory).toHaveBeenCalledWith('quark', 'folder-1', '归档'));
@@ -2006,7 +2013,7 @@ it('forwards a completed directory duplicate without discarding its duplicate ou
   render(<CloudManager provider="xunlei" client={client} initialAccount={{ id: 'x-1', displayName: 'alice', provider: 'xunlei', authMethod: 'web' }} restoreOnMount={false} onDownloadTask={onDownloadTask} />);
 
   await screen.findByText('归档');
-  await user.click(screen.getByRole('checkbox', { name: '选择 归档' }));
+  await user.click(driveRow('归档'));
   await user.click(screen.getByRole('button', { name: '下载' }));
 
   await waitFor(() => expect(onDownloadTask).toHaveBeenCalledWith(duplicate));
@@ -2019,7 +2026,7 @@ it('requires an ordinary-download confirmation before queuing a cloud file when 
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} privacyDownloadEnabled />);
 
   await screen.findByText('报告.pdf');
-  await user.click(screen.getByRole('checkbox', { name: '选择 报告.pdf' }));
+  await user.click(driveRow('报告.pdf'));
   await user.click(screen.getByRole('button', { name: '下载' }));
 
   const confirmation = screen.getByRole('alertdialog', { name: '确认下载内容' });
@@ -2037,7 +2044,7 @@ it('marks a selected cloud folder private only after the private-download confir
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} privacyDownloadEnabled />);
 
   await screen.findByText('归档');
-  await user.click(screen.getByRole('checkbox', { name: '选择 归档' }));
+  await user.click(driveRow('归档'));
   await user.click(screen.getByRole('button', { name: '下载' }));
 
   const confirmation = screen.getByRole('alertdialog', { name: '确认下载内容' });
@@ -2060,7 +2067,7 @@ it('reports queued count and redacted per-file directory download failures inste
   render(<CloudManager provider="quark" client={client} initialAccount={{ id: 'q-1', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false} />);
 
   await screen.findByText('归档');
-  await user.click(screen.getByRole('checkbox', { name: '选择 归档' }));
+  await user.click(driveRow('归档'));
   await user.click(screen.getByRole('button', { name: '下载' }));
 
   expect(await screen.findByRole('alert')).toHaveTextContent('目录下载已入队 1 个文件；归档/私密文件.txt：网络或下载引擎错误');
@@ -3027,15 +3034,15 @@ it('applies provider capabilities to toolbar, tabs, contextual and keyboard acti
 it('preserves the same real file selection between list and icon views', async () => {
   const user = userEvent.setup();
   render(<CloudManager provider="quark" client={createCloudFake()} initialAccount={{ id: 'q', displayName: 'alice', provider: 'quark', authMethod: 'web' }} restoreOnMount={false}/>);
-  const checkbox = await screen.findByRole('checkbox', { name: '选择 报告.pdf' });
+  const checkbox = await screen.findByText('报告.pdf', { exact: true, selector: '.cloud-file-name > *' });
   await user.click(checkbox);
-  await user.click(screen.getByRole('button', { name: '图标', exact: true }));
+  await user.click(screen.getByRole('button', { name: '缩略图', exact: true }));
   expect(screen.getByRole('tree')).toHaveClass('cloud-list--grid');
-  expect(checkbox).toBeChecked();
+  expect(checkbox.closest('[data-cloud-file-row]')).toHaveAttribute('aria-selected', 'true');
   expect(screen.getByRole('button', { name: '报告.pdf的更多操作' })).toBeVisible();
   await user.click(screen.getByRole('button', { name: '列表', exact: true }));
   expect(screen.getByRole('tree')).toHaveClass('cloud-list--list');
-  expect(checkbox).toBeChecked();
+  expect(checkbox.closest('[data-cloud-file-row]')).toHaveAttribute('aria-selected', 'true');
 });
 
 it('keeps share creation failures in the active dialog feedback region', async () => {

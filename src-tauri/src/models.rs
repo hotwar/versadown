@@ -491,6 +491,8 @@ pub struct QueueTaskPayload {
     pub post_processing_note: Option<String>,
     #[serde(default)]
     pub network: crate::network_proxy::TaskNetwork,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_directory: Option<String>,
     pub files: Vec<QueueFilePayload>,
     pub cleanup_pending: bool,
     #[serde(default)]

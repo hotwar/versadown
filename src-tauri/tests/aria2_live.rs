@@ -676,6 +676,39 @@ async fn bundled_aria2_downloads_pauses_resumes_and_stops() {
 }
 
 #[tokio::test]
+async fn bundled_aria2_completes_a_private_download() {
+    let mut fixture = LiveAria2Fixture::start().await;
+    let store = Arc::new(TaskStore::open_in_memory().unwrap());
+    let service = DownloadService::new(Arc::new(fixture.client.clone()), Arc::clone(&store));
+    let source = format!("{}/payload.bin", fixture.origin);
+    let name = "private.bin";
+    let task = store
+        .create(NewTask {
+            is_private: true,
+            ..NewTask::direct(source.as_str())
+        })
+        .unwrap();
+    let submitted = service
+        .submit_uri_with_options(
+            task.id,
+            vec![source],
+            UriSubmissionOptions {
+                directory: Some(fixture.config.download_dir.clone()),
+                output_name: Some(name.into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    fixture.wait_complete(submitted.aria_gid.as_deref().unwrap()).await;
+    let completed = service.reconcile_task(task.id).await.unwrap();
+    assert!(completed.is_private);
+    assert_eq!(completed.status, TaskStatus::Completed);
+    fixture.assert_download_sha256(name);
+    fixture.save_and_shutdown().await;
+}
+
+#[tokio::test]
 async fn bundled_aria2_does_not_restore_or_redownload_completed_session_entries() {
     // Catches completed HTTP transfers being force-saved and loaded as new work on restart.
     let mut fixture = LiveAria2Fixture::start().await;

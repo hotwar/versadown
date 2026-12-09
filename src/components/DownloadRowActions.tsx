@@ -2,10 +2,9 @@ import { t } from '../i18n';
 import { Icon } from '../ui';
 import type { DownloadActionRequest, ResolvedRowActions } from '../lib/taskActions';
 
-export function DownloadRowActions({ actions, name, child = false, disabled = false, onAction, onMore }: {
+export function DownloadRowActions({ actions, name, disabled = false, onAction, onMore }: {
   actions: ResolvedRowActions;
   name: string;
-  child?: boolean;
   disabled?: boolean;
   onAction(request: DownloadActionRequest): void;
   onMore(anchor: DOMRect): void;
@@ -13,7 +12,7 @@ export function DownloadRowActions({ actions, name, child = false, disabled = fa
   const primary = actions.primary;
   const ariaLabel = primary?.command === 'open_directory'
     ? t('download.quick.directory.aria', { name }) : `${primary?.label ?? ''} ${name}`;
-  return <span className={child ? 'child-actions' : 'task-actions'} role="cell">
+  return <span className="task-actions">
     {primary && <button type="button" className="task-quick-action" disabled={disabled || !primary.enabled}
       aria-label={ariaLabel} title={primary.tooltip} onClick={event => { event.stopPropagation(); onAction(primary.request); }}>
       <Icon name={primary.icon} size={15} />

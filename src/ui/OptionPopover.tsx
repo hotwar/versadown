@@ -51,9 +51,10 @@ export function useOptionPopover({ options, value, onChange, disabled }: {
     toggle: () => open ? close() : show() };
 }
 
-export function OptionPopover({ controller, options, value, label, anchorRef }: {
+export function OptionPopover({ controller, options, value, label, anchorRef, actionMenu = false }: {
   controller: ReturnType<typeof useOptionPopover>; options: readonly FieldOption[]; value: string; label: string;
   anchorRef?: RefObject<HTMLElement>;
+  actionMenu?: boolean;
 }) {
   const { open, id, triggerRef, menuRef, activeIndex, setActiveIndex, choose } = controller;
   const [position, setPosition] = useState({ top: 0, left: 0, width: 192, maxHeight: 280 });
@@ -80,8 +81,8 @@ export function OptionPopover({ controller, options, value, label, anchorRef }: 
     if (open) menuRef.current?.querySelector<HTMLElement>(`[data-option-index="${activeIndex}"]`)?.scrollIntoView?.({ block: 'nearest' });
   }, [open, activeIndex, menuRef]);
   if (!open) return null;
-  return createPortal(<div id={id} ref={menuRef} role="listbox" aria-label={label} className="vd-option-popover" style={position}>
-    {options.map((option, index) => <div id={`${id}-${index}`} key={option.value} role="option" aria-selected={option.value === value} aria-disabled={option.disabled || undefined}
+  return createPortal(<div id={id} ref={menuRef} role={actionMenu ? 'menu' : 'listbox'} aria-label={label} className="vd-option-popover" style={position}>
+    {options.map((option, index) => <div id={`${id}-${index}`} key={option.value} role={actionMenu ? 'menuitem' : 'option'} aria-selected={actionMenu ? undefined : option.value === value} aria-disabled={option.disabled || undefined}
       data-option-index={index} data-active={index === activeIndex || undefined} className="vd-option"
       onMouseDown={event => event.preventDefault()} onPointerMove={() => { if (!option.disabled) setActiveIndex(index); }} onClick={() => choose(index)}>
       <span>{option.label}</span>{option.value === value && <Icon name="check" size={14}/>}</div>)}

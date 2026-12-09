@@ -73,16 +73,27 @@ fn resource_relative_path(path: &str, context: &TaskPathContext) -> String {
 }
 
 pub(crate) fn queue_file_payloads(store: &TaskStore, task_id: Uuid) -> Result<Vec<QueueFilePayload>, StoreError> {
-    let context = store.task_path_context(task_id)?;
     let task = store.find(task_id)?;
+    Ok(queue_task_paths(store, &task)?.files)
+}
+
+#[derive(Default)]
+pub(crate) struct QueueTaskPaths {
+    pub output_directory: Option<String>,
+    pub files: Vec<QueueFilePayload>,
+}
+
+pub(crate) fn queue_task_paths(store: &TaskStore, task: &crate::DownloadTask) -> Result<QueueTaskPaths, StoreError> {
+    let context = store.task_path_context(task.id)?;
     let bt = matches!(task.kind.as_str(), "magnet" | "torrent");
-    let intents = store.bt_file_intents(task_id)?;
-    Ok(store.files(task_id)?.into_iter().map(|file| QueueFilePayload {
+    let intents = store.bt_file_intents(task.id)?;
+    let files = store.files(task.id)?.into_iter().map(|file| QueueFilePayload {
         intent: bt.then(|| intents.get(&file.index).copied().unwrap_or(if file.selected {
             if task.status == crate::TaskStatus::Paused { crate::BtFileIntent::Paused } else { crate::BtFileIntent::Included }
         } else { crate::BtFileIntent::Excluded })),
         resource_relative_path: resource_relative_path(&file.path, &context), file,
-    }).collect())
+    }).collect();
+    Ok(QueueTaskPaths { output_directory: context.output_directory, files })
 }
 
 /// Only after the engine accepts a destination change may a pending preview

@@ -63,6 +63,8 @@ pub struct AppState {
 pub struct DownloadTaskPayload {
     #[serde(flatten)]
     pub task: DownloadTask,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_directory: Option<String>,
     pub files: Vec<QueueFilePayload>,
     pub cleanup_pending: bool,
     /// A queue-safe action hint for callers that receive a task-action result
@@ -270,14 +272,15 @@ pub(crate) fn task_payload_with_cleanup(
         } else {
             false
         };
-    let files = crate::task_paths::queue_file_payloads(store, task.id).map_err(|error| error.to_string())?;
+    let paths = crate::task_paths::queue_task_paths(store, &task).map_err(|error| error.to_string())?;
     let reauthorization_required = crate::cloud::commands::requires_cloud_reauthorization_failure(
         task.failure_code.as_deref(),
     );
     redact_ftp_credentials(&mut task);
     Ok(DownloadTaskPayload {
         task,
-        files,
+        output_directory: paths.output_directory,
+        files: paths.files,
         cleanup_pending,
         reauthorization_required,
     })
@@ -1407,7 +1410,7 @@ pub(crate) fn queue_task_payload_from_task(
     store: &TaskStore,
     mut task: DownloadTask,
 ) -> Result<QueueTaskPayload, String> {
-    let files = crate::task_paths::queue_file_payloads(store, task.id).map_err(|error| error.to_string())?;
+    let paths = crate::task_paths::queue_task_paths(store, &task).map_err(|error| error.to_string())?;
     let reauthorization_required = crate::cloud::commands::requires_cloud_reauthorization_failure(
         task.failure_code.as_deref(),
     );
@@ -1441,7 +1444,8 @@ pub(crate) fn queue_task_payload_from_task(
         is_private: task.is_private,
         post_processing_note: task.post_processing_note,
         network: task.network,
-        files,
+        output_directory: paths.output_directory,
+        files: paths.files,
         cleanup_pending: false,
         children: Vec::new(),
     })
@@ -1514,6 +1518,7 @@ fn virtual_cloud_directory_item_payload(
         is_private: group.is_private,
         post_processing_note: None,
         network: Default::default(),
+        output_directory: Some(group.output_directory.to_string_lossy().into_owned()),
         files: Vec::new(),
         cleanup_pending: false,
         children: Vec::new(),
@@ -1558,6 +1563,7 @@ fn cloud_directory_folder_payload(
         is_private: group.is_private,
         post_processing_note: None,
         network: Default::default(),
+        output_directory: Some(group.output_directory.to_string_lossy().into_owned()),
         files: Vec::new(),
         cleanup_pending: false,
         children: Vec::new(),
@@ -1839,6 +1845,7 @@ fn aggregate_cloud_directory_folder(
         is_private: group.is_private,
         post_processing_note: folder.post_processing_note,
         network: Default::default(),
+        output_directory: folder.output_directory,
         files: Vec::new(),
         cleanup_pending: false,
         children,
@@ -4332,7 +4339,8 @@ mod tests {
         }).unwrap();
         let actual = "/Users/weiran/Downloads/root/sub/a.bin";
         store.upsert_files(task.id, &[(7, actual.into(), 100, 25, true)]).unwrap();
-        store.record_task_path_context(task.id, Some("/Users/weiran/Downloads"), Some("root")).unwrap();
+        let destination = "/Users/weiran/Downloads";
+        store.record_task_path_context(task.id, Some(destination), Some("root")).unwrap();
         let list = serde_json::to_value(list_queue_tasks_for_scope(&store, None).unwrap()).unwrap();
         let action = serde_json::to_value(task_payload(&store, task.clone()).unwrap()).unwrap();
         let event = serde_json::to_value(task_update_payload(&store, None, task).unwrap()).unwrap();
@@ -4343,6 +4351,9 @@ mod tests {
         assert_eq!(list[0]["files"], expected);
         assert_eq!(action["files"], expected);
         assert_eq!(event["files"], expected);
+        assert_eq!(list[0]["output_directory"], destination);
+        assert_eq!(action["output_directory"], destination);
+        assert_eq!(event["output_directory"], destination);
         let preview = parse_resources(&store, list[0]["id"].as_str().unwrap().parse().unwrap()).unwrap();
         assert_eq!(preview[0].name, "sub/a.bin");
         assert_eq!(preview[0].index, 7);

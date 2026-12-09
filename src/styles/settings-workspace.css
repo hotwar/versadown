@@ -1,9 +1,9 @@
-/* v009 settings composition. Shared controls/material tokens live in src/ui. */
+/* V019 settings composition. Shared controls/material tokens live in src/ui. */
 .settings-panel.vd-settings { display:flex; flex-direction:column; height:100%; min-height:0; padding:0; border:0; border-radius:0; background:transparent; box-shadow:none; color:var(--vd-text); }
 .vd-settings .settings-tabs { flex:none; display:flex; gap:12px; margin:0 26px; border-bottom:1px solid var(--vd-line); }
 .vd-settings .settings-tabs button { padding:9px 0; border:0; border-bottom:2px solid transparent; border-radius:0; background:none; color:var(--vd-muted); }
 .vd-settings .settings-tabs button[aria-selected=true] { color:var(--vd-accent); border-bottom-color:var(--vd-accent); }
-.vd-settings .vd-settings-content { flex:1; min-height:0; overflow:auto; padding:16px 26px 30px; background:transparent; }
+.vd-settings .vd-settings-content { flex:1; min-height:0; overflow:auto; padding:20px 26px 16px; scrollbar-gutter:stable; background:transparent; }
 .vd-settings .vd-settings-content > h2 { margin:0 0 14px; font-size:16px; font-weight:600; line-height:1.4; }
 .vd-settings .vd-settings-content > div { max-width:760px; }
 .vd-settings [hidden] { display:none !important; }
@@ -105,3 +105,10 @@
 
 .vd-settings .vd-model-picker { grid-column:1 / -1; width:min(100%,520px); }
 .vd-settings .vd-input-picker-control > input { min-height:32px; height:32px; border:0; box-shadow:none; background:transparent; }
+
+.vd-settings .vd-setting-row .vd-select-trigger { width: min(100%, 192px); }
+.vd-settings .vd-setting-choice.vd-setting-row { grid-template-columns: min(112px,34%) minmax(0,1fr); gap: 5px 14px; }
+.vd-settings .vd-setting-choice.vd-setting-row > span { text-align: end; }
+.vd-settings .vd-theme-swatches { align-items: center; }
+.vd-settings .vd-color-control { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.vd-settings .vd-color-control .vd-palette-name { margin: 0; }

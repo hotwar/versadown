@@ -744,7 +744,6 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
   const operationInFlight = useRef(false);
   const pendingAuthorizationAction = useRef<PendingAuthorizationAction | null>(null);
   const selectionAnchor = useRef<string | null>(null);
-  const selectAllCheckbox = useRef<HTMLInputElement>(null);
   const selectionMenuTrigger = useRef<HTMLButtonElement>(null);
   const fileListRef = useRef<HTMLDivElement>(null);
 
@@ -769,7 +768,6 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
   const passwordSession = activeAccount?.authMethod === 'password';
   const authorizedLabel = passwordSession ? t('cloud.loggedIn') : t('cloud.authorized');
   const logoutLabel = passwordSession ? t('cloud.logout') : t('cloud.revokeAuthorization');
-  const allSelected = Boolean(selectableItems.length) && selected.length === selectableItems.length;
 
   useLayoutEffect(() => {
     const list = fileListRef.current;
@@ -823,9 +821,6 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
     }
   }
 
-  useEffect(() => {
-    if (selectAllCheckbox.current) selectAllCheckbox.current.indeterminate = selected.length > 0 && !allSelected;
-  }, [allSelected, selected.length]);
 
   useEffect(() => {
     setSelectionMenuAnchor(null);
@@ -1461,7 +1456,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
     } else {
       setSelectedIds([item.id]);
     }
-    selectionAnchor.current = item.id;
+    if (!event.shiftKey || anchorIndex < 0) selectionAnchor.current = item.id;
   }
 
   function openFolder(item: CloudFile) {
@@ -1870,10 +1865,25 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
     </div>
     {operationStatus()}
     <div className="cloud-filebar">
-      <button className="cloud-icon-button cloud-refresh-button" aria-label={t('cloud.action.refresh')} title={t('cloud.action.refresh')} disabled={operationBusy} onClick={refreshDirectory}><CloudActionIcon action="refresh" /></button>
       <div className="cloud-pathbar">
         <div className="cloud-breadcrumbs" role="navigation" aria-label={t('cloud.currentDirectory', { name: breadcrumbs.at(-1)?.name ?? '' })}>{breadcrumbs.map((crumb, index) => <span key={`${crumb.id}-${index}`}><button title={crumb.name} aria-current={index === breadcrumbs.length - 1 ? 'page' : undefined} disabled={index === breadcrumbs.length - 1 || operationBusy} onClick={() => navigateToDirectory(crumb.id, breadcrumbs.slice(0, index + 1))}>{crumb.name}</button>{index < breadcrumbs.length - 1 && <i aria-hidden="true">›</i>}</span>)}</div>
       </div>
+    <div className="vd-cloud-selection" hidden={!selected.length} role="toolbar" aria-label={t('cloud.selectedFileActions', { count: selected.length })}>
+      {selected.length > 0 && <><span>{t('cloud.itemsSelected', { count: selected.length })}</span><div className="cloud-selection-actions">
+        {isRecycleBin ? <>
+          {descriptor.capabilities.restore && <button disabled={operationBusy} onClick={() => void runOperation(t('cloud.action.restore'), () => client.restoreCloudFiles(provider, selectedIds.slice()))}>{t('cloud.action.restore')}</button>}
+          {descriptor.capabilities.delete && <button className="danger" disabled={operationBusy} onClick={() => setPendingTrash(true)}>{t('cloud.action.permanentDelete')}</button>}
+        </> : isMyShares ? <>
+          <button disabled={operationBusy || !selected[0]?.shareUrl} onClick={() => selected[0]?.shareUrl && copyShareLink(selected[0].shareUrl, selected[0].sharePassCode)}>{t('cloud.action.copyLink')}</button>
+          {descriptor.capabilities.shareCancel && <button className="danger" disabled={operationBusy} onClick={() => cancelCloudShares(selected.map(item => item.shareId).filter((id): id is string => Boolean(id)))}>{t('cloud.action.cancelShare')}</button>}
+        </> : <>
+          {descriptor.capabilities.download && <button disabled={operationBusy} onClick={downloadSelection}>{t('download.action.download')}</button>}
+          {descriptor.capabilities.trash && !isReadOnlyDirectory && <button className="danger" disabled={operationBusy} onClick={() => setPendingTrash(true)}>{t('download.action.delete')}</button>}
+          {(['rename', 'move', 'copy', 'share'] as const).some(action => cloudActionAvailable(action, descriptor.capabilities, false, isReadOnlyDirectory)) && <button ref={selectionMenuTrigger} className="cloud-selection-more" aria-label={t('cloud.moreFileActions')} aria-haspopup="menu" aria-expanded={Boolean(selectionMenuAnchor)} disabled={operationBusy} onClick={openSelectionOverflowMenu}><Icon name="more" size={16}/></button>}
+        </>}
+      </div><button type="button" className="vd-icon-button" aria-label={t('cloud.clearSelection')} data-tooltip={t('cloud.clearSelection')} onClick={() => setSelectedIds([])}><Icon name="close" size={14}/></button></>}
+    </div>
+      <button className="cloud-icon-button cloud-refresh-button" aria-label={t('cloud.action.refresh')} title={t('cloud.action.refresh')} disabled={operationBusy} onClick={refreshDirectory}><CloudActionIcon action="refresh" /></button>
       <div className="cloud-toolbar cloud-toolbar--single-line" aria-label={t('cloud.fileActions')}>
         <div className="vd-cloud-view-toggle" role="group" aria-label={t('ui.cloud.views')}><button type="button" aria-pressed={fileView === 'list'} aria-label={t('ui.cloud.listView')} data-tooltip={t('ui.cloud.listView')} onClick={() => setFileView('list')}><Icon name="list" size={15}/></button><button type="button" aria-pressed={fileView === 'grid'} aria-label={t('ui.cloud.gridView')} data-tooltip={t('ui.cloud.gridView')} onClick={() => setFileView('grid')}><Icon name="grid" size={15}/></button></div>
         {descriptor.capabilities.upload && !isRecycleBin && !isMyShares && !isReadOnlyDirectory && <>
@@ -1891,22 +1901,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
     {showSessionActions && logoutConfirmation()}
     {!showSessionActions && reauthorizationRequired && effectiveAuthorizationCapabilities?.web && <button className="secondary" disabled={operationBusy} onClick={() => void beginWebAuthorization()}>{t('cloud.reauthorizeWeb')}</button>}
 
-    <div className="vd-cloud-selection" role={selected.length ? "toolbar" : undefined} aria-label={t('cloud.selectedFileActions', { count: selected.length })}>
-      <label><input ref={selectAllCheckbox} type="checkbox" aria-label={t('cloud.selectCurrentDirectory')} checked={allSelected} disabled={!selectableItems.length} onChange={event => setSelectedIds(event.target.checked ? selectableItems.map(item => item.id) : [])}/>{t('ui.cloud.selectAll')}</label>
-      {selected.length > 0 && <><span>{t('cloud.itemsSelected', { count: selected.length })}</span><div className="cloud-selection-actions">
-        {isRecycleBin ? <>
-          {descriptor.capabilities.restore && <button disabled={operationBusy} onClick={() => void runOperation(t('cloud.action.restore'), () => client.restoreCloudFiles(provider, selectedIds.slice()))}>{t('cloud.action.restore')}</button>}
-          {descriptor.capabilities.delete && <button className="danger" disabled={operationBusy} onClick={() => setPendingTrash(true)}>{t('cloud.action.permanentDelete')}</button>}
-        </> : isMyShares ? <>
-          <button disabled={operationBusy || !selected[0]?.shareUrl} onClick={() => selected[0]?.shareUrl && copyShareLink(selected[0].shareUrl, selected[0].sharePassCode)}>{t('cloud.action.copyLink')}</button>
-          {descriptor.capabilities.shareCancel && <button className="danger" disabled={operationBusy} onClick={() => cancelCloudShares(selected.map(item => item.shareId).filter((id): id is string => Boolean(id)))}>{t('cloud.action.cancelShare')}</button>}
-        </> : <>
-          {descriptor.capabilities.download && <button disabled={operationBusy} onClick={downloadSelection}>{t('download.action.download')}</button>}
-          {descriptor.capabilities.trash && !isReadOnlyDirectory && <button className="danger" disabled={operationBusy} onClick={() => setPendingTrash(true)}>{t('download.action.delete')}</button>}
-          {(['rename', 'move', 'copy', 'share'] as const).some(action => cloudActionAvailable(action, descriptor.capabilities, false, isReadOnlyDirectory)) && <button ref={selectionMenuTrigger} className="cloud-selection-more" aria-label={t('cloud.moreFileActions')} aria-haspopup="menu" aria-expanded={Boolean(selectionMenuAnchor)} disabled={operationBusy} onClick={openSelectionOverflowMenu}><Icon name="more" size={16}/></button>}
-        </>}
-      </div><button type="button" className="vd-icon-button" aria-label={t('cloud.clearSelection')} data-tooltip={t('cloud.clearSelection')} onClick={() => setSelectedIds([])}><Icon name="close" size={14}/></button></>}
-    </div>
+
     {(directoryState === 'ready' || directoryState === 'empty') && <div
       className={`cloud-list cloud-list--${fileView}`}
       ref={fileListRef}
@@ -1916,33 +1911,63 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
       onKeyDown={handleFileListKeyDown}
       onContextMenu={(event) => { if (!(event.target as HTMLElement).closest('[data-cloud-file-row]')) { event.preventDefault(); setSelectedIds([]); setContextMenu({ kind: 'background', x: event.clientX, y: event.clientY }); } }}
     >
-      <div className="cloud-row cloud-columns"><span/><span className="cloud-name-column"><button className="cloud-sort-button" type="button" aria-label={t('cloud.sortByName')} aria-description={sortDescription('name')} aria-pressed={sort?.column === 'name'} onClick={() => changeSort('name')}>{t('download.sort.name')}<span aria-hidden="true">{sort?.column === 'name' ? sort.direction === 'ascending' ? '↑' : '↓' : '↕'}</span></button></span><span><button className="cloud-sort-button" type="button" aria-label={t('cloud.sortBySize')} aria-description={sortDescription('size')} aria-pressed={sort?.column === 'size'} onClick={() => changeSort('size')}>{t('download.sort.size')}<span aria-hidden="true">{sort?.column === 'size' ? sort.direction === 'ascending' ? '↑' : '↓' : '↕'}</span></button></span><span><button className="cloud-sort-button" type="button" aria-label={t('cloud.sortByModifiedAt')} aria-description={sortDescription('modifiedAt')} aria-pressed={sort?.column === 'modifiedAt'} onClick={() => changeSort('modifiedAt')}>{t('ui.cloud.modifiedAt')}<span aria-hidden="true">{sort?.column === 'modifiedAt' ? sort.direction === 'ascending' ? '↑' : '↓' : '↕'}</span></button></span><span className="vd-cloud-row-actions">{t('ui.cloud.actions')}</span></div>
-      {canNavigateToParent && <div className="cloud-row cloud-file-row cloud-parent-directory-row" role="treeitem" aria-label={t('cloud.parentDirectory')} tabIndex={0} onClick={navigateToParent} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); navigateToParent(); } }} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}>
-        <span className="cloud-check-cell"><input type="checkbox" aria-label={t('cloud.selectNamed', { name: t('cloud.parentDirectory') })} disabled /></span>
-        <span className="cloud-file-name"><i className="folder"><CloudFileIcon kind="folder" /></i><b title={t('cloud.parentDirectory')}>{t('cloud.parentDirectory')}</b></span>
-        <span>—</span><span>—</span><span/>
+      <div className="cloud-row cloud-columns">
+        {(['name', 'size', 'modifiedAt'] as const).map(column => <span key={column}>
+          <button className="cloud-sort-button" type="button" aria-label={t(column === 'name' ? 'cloud.sortByName' : column === 'size' ? 'cloud.sortBySize' : 'cloud.sortByModifiedAt')} aria-description={sortDescription(column)} aria-pressed={sort?.column === column}
+            onClick={() => changeSort(column)}>{t(column === 'name' ? 'download.sort.name' : column === 'size' ? 'download.sort.size' : 'ui.cloud.dateTime')}
+            {sort?.column === column && <span aria-hidden="true">{sort.direction === 'ascending' ? '↑' : '↓'}</span>}
+          </button>
+        </span>)}
+      </div>
+      {canNavigateToParent && <div className="cloud-row cloud-file-row cloud-parent-directory-row" role="treeitem" aria-label={t('cloud.parentDirectory')}>
+        <span className="cloud-file-name"><i className="folder"><CloudFileIcon kind="folder" /></i>
+          <button type="button" className="cloud-file-title" onClick={navigateToParent}>{t('cloud.parentDirectory')}</button>
+        </span><span>–</span><span>–</span>
       </div>}
       {directoryState === 'empty' ? <div className="cloud-empty"><CloudFileIcon kind="folder" /><b>{isRecycleBin ? t('cloud.empty.recycleBin.title') : isMyShares ? t('cloud.empty.myShares.title') : t('cloud.empty.directory.title')}</b><span>{isRecycleBin ? t('cloud.empty.recycleBin.body') : isMyShares ? t('cloud.empty.myShares.body') : t('cloud.empty.directory.body')}</span></div> : sortedItems.map((item, index) => {
         const isSelected = selectedIds.includes(item.id);
         const modifiedAt = formatCloudModifiedAt(item.modifiedAt);
         const isVirtualDirectory = isVirtualDirectoryItem(item);
         const iconKind: CloudFileIconKind = isVirtualRecycleBinItem(item) ? 'recycle-bin' : isVirtualMySharesItem(item) ? 'my-shares' : item.kind;
+        const canOpen = item.kind === 'folder' && !isRecycleBin && !isMyShares;
         return <div
           className={`cloud-row cloud-file-row ${isSelected ? 'selected' : ''}`}
           data-cloud-virtual-folder={isVirtualMySharesItem(item) ? 'my-shares' : undefined}
           data-cloud-file-row
           role="treeitem"
+          tabIndex={0}
           aria-selected={isSelected}
+          onKeyDown={event => {
+            if (event.target !== event.currentTarget || event.key !== ' ' || isVirtualDirectory) return;
+            event.preventDefault();
+            toggleSelection(item);
+            selectionAnchor.current = item.id;
+          }}
           key={item.id}
           onClick={(event) => selectRow(event, item, index)}
-          onDoubleClick={(event) => { event.preventDefault(); openFolder(item); }}
           onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); if (isVirtualDirectory) { setSelectedIds([]); selectionAnchor.current = null; } else { if (!isSelected) setSelectedIds([item.id]); selectionAnchor.current = item.id; } setContextMenu({ kind: 'selection', item, x: event.clientX, y: event.clientY }); }}
         >
-          <span className="cloud-check-cell"><input type="checkbox" aria-label={t('cloud.selectNamed', { name: item.name })} disabled={isVirtualDirectory} checked={isSelected} onClick={(event) => event.stopPropagation()} onChange={() => toggleSelection(item)} /></span>
-          <span className="cloud-file-name"><i className={iconKind}><CloudFileIcon kind={iconKind} /></i><b title={item.name}>{item.name}</b></span>
-          <span>{item.kind === 'folder' ? '—' : readableSize(item.size)}</span>
-          <span className="cloud-file-modified" data-tooltip={modifiedAt} aria-label={modifiedAt}>{modifiedAt.slice(0, 10)}</span>
-          <span className="vd-cloud-row-actions"><button type="button" className="vd-icon-button" disabled={operationBusy} aria-label={t('ui.cloud.moreForFile', { name: item.name })} data-tooltip={t('cloud.moreFileActions')} onClick={event => { event.stopPropagation(); setSelectedIds(isVirtualDirectory ? [] : [item.id]); const rect = event.currentTarget.getBoundingClientRect(); setContextMenu({ kind: 'selection', item, x: rect.right, y: rect.bottom }); }}><Icon name="more" size={16}/></button></span>
+          <span className="cloud-file-name">
+            <i className={iconKind}><CloudFileIcon kind={iconKind} /></i>
+            {canOpen ? <button type="button" className="cloud-file-title" title={item.name} disabled={operationBusy}
+              onClick={event => {
+                event.stopPropagation();
+                if (event.shiftKey || event.ctrlKey || event.metaKey) selectRow(event, item, index);
+                else openFolder(item);
+              }}>{item.name}</button> : <b title={item.name}>{item.name}</b>}
+          </span>
+          <span className="cloud-file-size">
+            <span className="cloud-size-value">{item.kind === 'folder' ? '–' : readableSize(item.size)}</span>
+            <span className="vd-cloud-row-actions"><button type="button" className="vd-icon-button" disabled={operationBusy}
+              aria-label={t('ui.cloud.moreForFile', { name: item.name })} data-tooltip={t('cloud.moreFileActions')}
+              onClick={event => {
+                event.stopPropagation();
+                if (!isSelected) setSelectedIds(isVirtualDirectory ? [] : [item.id]);
+                const rect = event.currentTarget.getBoundingClientRect();
+                setContextMenu({ kind: 'selection', item, x: rect.right, y: rect.bottom });
+              }}><Icon name="more" size={16} /></button></span>
+          </span>
+          <span className="cloud-file-modified" data-tooltip={modifiedAt} aria-label={modifiedAt}>{modifiedAt}</span>
         </div>;
       })}
     </div>}

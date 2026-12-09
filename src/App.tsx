@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { displayTaskName, DownloadQueue, QueueSelectAll, taskSourceLabel, type QueueSortField } from './components/DownloadQueue';
+import { displayTaskName, DownloadQueue, taskSourceLabel, type QueueSortField } from './components/DownloadQueue';
 import { NewDownloadDialog } from './components/NewDownloadDialog';
 import { effectiveDownloadDirectory, settingsWithRememberedDirectory } from './lib/downloadDirectory';
 import { selectedResourceIds, type DraftSubmissionFailure, type DownloadDraftItem } from './components/useDownloadDraftBatch';
@@ -44,7 +44,8 @@ import { taskFileResourcePath } from './lib/taskFileTree';
 import { settleTaskOperations } from './lib/taskBatch';
 import { refreshActionRequest, resolveSelectionToolbarActions, type DownloadActionRequest } from './lib/taskActions';
 import { t, useTranslation } from './i18n';
-import { BrandMark, Dialog, GlassActionButton, Icon, StatusRegion, TooltipProvider, useFeedback } from './ui';
+import { BrandWordmark } from './ui/BrandMark';
+import { Dialog, GlassActionButton, Icon, StatusRegion, TooltipProvider, useFeedback } from './ui';
 import { version } from '../src-tauri/tauri.conf.json';
 import { TaskSearchDialog } from './components/TaskSearchDialog';
 import { GettingStarted, guideDismissedKey } from './components/GettingStarted';
@@ -217,10 +218,6 @@ function dropPositionHitsElement(position: { toLogical(scaleFactor: number): { x
   const point = position.toLogical(scaleFactor);
   const bounds = element.getBoundingClientRect();
   return point.x >= bounds.left && point.x <= bounds.right && point.y >= bounds.top && point.y <= bounds.bottom;
-}
-
-function isDownloadInput(value: string): boolean {
-  return /(?:https?|ftp):\/\/|magnet:\?|ed2k:\/\/|thunder:\/\/|flashget:\/\/|cloud-share:\/\//i.test(value.trim());
 }
 
 function taskTabForSearchResult(task: QueueTask): TaskListTab {
@@ -1171,17 +1168,9 @@ export function App() {
     let unlisten: (() => void) | undefined;
     listen<'new-download' | 'resume-all' | 'pause-all'>('launcher-command', async (event) => {
       if (event.payload === 'new-download') {
-        let input = '';
-        try {
-          const { readText } = await import('@tauri-apps/plugin-clipboard-manager');
-          const clipboard = await readText();
-          if (isDownloadInput(clipboard)) input = clipboard.trim();
-        } catch {
-          // Clipboard access is optional; manual entry remains available.
-        }
         setView('downloads');
         setDownloadTab('active');
-        setNewDownloadInput(input);
+        setNewDownloadInput('');
         setNewDownloadOpen(true);
       }
       if (event.payload === 'resume-all') void runLauncherBatchAction('resume');
@@ -1568,6 +1557,27 @@ export function App() {
     }
   }
 
+  async function applyDetailFileSelection(taskId: string, include: readonly number[], exclude: readonly number[]) {
+    const options = { privacyEnabled: false, manualProxyAvailable: false, disabledTaskIds: purgingTaskIds.current };
+    try {
+      for (const [command, indices] of [['exclude_files', exclude], ['resume', include]] as const) {
+        if (indices.length === 0) continue;
+        const request = refreshActionRequest(tasksRef.current, {
+          command, targets: [{ kind: 'bt-files', taskId, indices }],
+        }, options);
+        const target = request?.targets[0];
+        if (target?.kind !== 'bt-files' || target.indices.length !== indices.length) throw new Error(t('download.actions.selectionChanged'));
+        const result = await controlDownloadFiles(taskId, target.indices, command === 'exclude_files' ? 'exclude' : 'resume');
+        const task = result.queueTask ?? result.task;
+        if (task) applyTaskProjection(task);
+        else await refreshTaskSnapshot(() => false, undefined, false);
+      }
+    } catch (error) {
+      await refreshTaskSnapshot(() => false, undefined, false);
+      throw error;
+    }
+  }
+
   function taskIsBeingDeleted(id: string) {
     return [...purgingTaskIds.current].some(rootId => {
       const root = findQueueTask(tasksRef.current, rootId);
@@ -1769,12 +1779,15 @@ export function App() {
             onDismiss={engineState.available ? () => { if (sessionPersistenceWarning) setSessionPersistenceWarning(null); else pageNotice.clear(); } : undefined} />
   );
   const pageTitle = view === 'downloads' ? t('ui.workspace.tasks') : view === 'settings' ? t('navigation.settings') : view === 'about' ? t('navigation.about') : cloudPage === 'management' ? t('cloud.myDrives') : cloudProviderLabel(cloudPage, t);
+  const startActions = selectionActions.filter(action => action.command === 'resume' || action.command === 'retry');
+  const pauseAction = selectionActions.find(action => action.command === 'pause');
+  const removeAction = selectionActions.find(action => action.command === 'delete');
   const categories = ['general', 'transfer', 'network', 'advanced'] as const;
   return (
     <TooltipProvider><main className={`app-shell v009-workspace${nativeWindowsFrame ? ' native-windows-frame' : ''}`} style={{ WebkitUserSelect: 'none', userSelect: 'none' }}>
       <aside className="workspace-sidebar">
         <div className="brand" data-tauri-drag-region={nativeWindowDrag ? undefined : 'deep'}>
-          <div className="brand-mark" aria-hidden="true"><BrandMark /></div><strong>VersaDown</strong>
+          <BrandWordmark />
         </div>
         <nav id="primary-navigation" aria-label={t('navigation.primary')}>
           <button className={view === 'downloads' ? 'nav-active' : ''} aria-current={view === 'downloads' ? 'page' : undefined} onClick={() => setView('downloads')}><Icon name="list" /><span>{t('ui.workspace.tasks')}</span></button>
@@ -1792,8 +1805,8 @@ export function App() {
           <h1>{pageTitle}</h1>
           <div className="workspace-feedback" ref={setHeaderFeedbackHost} data-window-no-drag>{workspaceFeedback}</div>
           <div ref={searchDropTarget} className="workspace-top-actions" data-window-no-drag>
+            <GlassActionButton type="button" className="open-new" aria-label={t('ui.workspace.new')} data-tooltip={t('ui.workspace.new') + ' · ⌘/Ctrl+N'} aria-keyshortcuts="Meta+N Control+N" aria-haspopup="dialog" onClick={() => setNewDownloadOpen(true)}><Icon name="plus" size={14} />{t('ui.workspace.newShort')}</GlassActionButton>
             <button type="button" className="vd-secondary open-search" aria-label={t('ui.workspace.search')} data-tooltip={t('ui.workspace.search') + ' · ⌘/Ctrl+K'} aria-keyshortcuts="Meta+K Control+K" aria-haspopup="dialog" onClick={() => setHeaderPanel('search')}><Icon name="search" /></button>
-            <GlassActionButton type="button" className="open-new" data-tooltip={t('ui.workspace.new') + ' · ⌘/Ctrl+N'} aria-keyshortcuts="Meta+N Control+N" aria-haspopup="dialog" onClick={() => { setNewDownloadOpen(true); }}><Icon name="plus" size={14} />{t('ui.workspace.new')}</GlassActionButton>
           </div>
           <div className="window-controls" aria-label={t('window.controls')}>
             <button aria-label={t('window.minimize')} title={t('window.minimize')} onClick={() => void runWindowAction('minimize')}><WindowIcon kind="minimize" /></button>
@@ -1809,10 +1822,28 @@ export function App() {
             <div className="download-tab-list workspace-tab-list" role="tablist" aria-label={t('download.taskList')}>
               <button role="tab" aria-selected={downloadTab === 'all'} onClick={() => selectDownloadTab('all')}>{t('download.tabs.all')} <b>{allTasks.length}</b></button>
               <button role="tab" aria-selected={downloadTab === 'active'} onClick={() => selectDownloadTab('active')}>{t('download.tabs.active')} <b>{activeTasks.length}</b></button>
-              <button role="tab" aria-selected={downloadTab === 'completed'} onClick={() => selectDownloadTab('completed')}>{t('download.tabs.completed')} <b>{completedTasks.length}</b></button>
-              <button role="tab" aria-selected={downloadTab === 'failed'} onClick={() => selectDownloadTab('failed')}>{t('download.tabs.failed')} <b>{failedTasks.length}</b></button>
+              <button role="tab" aria-selected={downloadTab === 'completed'} onClick={() => selectDownloadTab('completed')}>{t('download.tabs.doneShort')} <b>{completedTasks.length}</b></button>
+              <button role="tab" aria-selected={downloadTab === 'failed'} onClick={() => selectDownloadTab('failed')}>{t('download.tabs.failedShort')} <b>{failedTasks.length}</b></button>
             </div>
-            <div className="speed-summary" aria-label={t('download.currentSpeed')}><strong>{currentSpeed}</strong></div>
+          </header>
+          <div className="queue-selection" role="group" aria-label={t('ui.workspace.selectionActions')}>
+            <div className="queue-batch-actions" role="group" aria-label={t('ui.workspace.selected', { count: selectedTaskIds.length })}>
+              <button type="button" className="vd-secondary" disabled={!startActions.length}
+                title={startActions.map(action => action.tooltip).join(' · ') || undefined}
+                onClick={async () => { for (const action of startActions) await executeDownloadAction(action.request); }}>
+                <Icon name="play" size={15} />{t('download.action.startTasks')}
+              </button>
+              <button type="button" className="vd-secondary" disabled={!pauseAction} title={pauseAction?.tooltip}
+                onClick={() => { if (pauseAction) void executeDownloadAction(pauseAction.request); }}>
+                <Icon name="pause" size={15} />{t('download.action.pauseTasks')}
+              </button>
+              {selectedTaskIds.length > 0 && <>
+                <span>{t('ui.workspace.selected', { count: selectedTaskIds.length })}</span>
+                <button type="button" className="vd-text-button" disabled={!removeAction} onClick={() => { if (removeAction) void executeDownloadAction(removeAction.request); }}>{t('download.action.removeShort')}</button>
+                <button type="button" className="vd-text-button" onClick={() => setSelectedTaskIds([])}>{t('ui.workspace.clearSelection')}</button>
+              </>}
+            </div>
+            <div className="speed-summary" aria-label={t('download.currentSpeed')}><Icon name="arrowDown" size={14} /><strong>{currentSpeed}</strong></div>
             <div className="task-privacy-actions">
               {privacyVisibility.enabled && <button type="button" className="task-privacy-lock" aria-pressed={privacyVisibility.unlocked} aria-label={privacyVisibility.unlocked ? t('ui.workspace.hidePrivate') : t('ui.workspace.showPrivate')} title={privacyVisibility.unlocked ? t('ui.workspace.hidePrivate') : t('ui.workspace.showPrivate')} onClick={() => void togglePrivacyVisibility()}><PrivacyLockIcon unlocked={privacyVisibility.unlocked} /></button>}
               <TaskSortControl tab={downloadTab} value={taskSorts[downloadTab]} onChange={(mode) => setTaskOrderPreferences((current) => ({
@@ -1822,20 +1853,9 @@ export function App() {
                   : current.orders,
               }))} privacyFilter={privacyTaskFilter} onPrivacyFilterChange={setPrivacyTaskFilter} showPrivacyFilter={privacyVisibility.unlocked} />
             </div>
-          </header>
-          <div className="queue-selection" role="group" aria-label={t('ui.workspace.selectionActions')}>
-            <label className="queue-select-all"><QueueSelectAll tasks={visibleTasks} selectedTaskIds={selectedTaskIds} onSelectionChange={setSelectedTaskIds} />{t('ui.workspace.selectAllLabel')}</label>
-            {selectedTaskIds.length > 0 && <div className="queue-batch-actions" role="group" aria-label={t('ui.workspace.selected', { count: selectedTaskIds.length })}>
-              <span>{t('ui.workspace.selected', { count: selectedTaskIds.length })}</span>
-              {selectionActions.map(action => <button type="button" className="vd-secondary" key={action.command}
-                title={action.tooltip} disabled={!action.enabled} onClick={() => void executeDownloadAction(action.request)}>
-                <Icon name={action.icon} />{action.label}
-              </button>)}
-              <button type="button" className="vd-text-button" onClick={() => setSelectedTaskIds([])}>{t('ui.workspace.clearSelection')}</button>
-            </div>}
           </div>
           <section className="queue-area">
-            <DownloadQueue deletingTaskIds={deletingTaskIds} hideSelectAll sortMode={taskSorts[downloadTab]} onColumnSort={sortTaskColumn} tasks={visibleTasks} privacyEnabled={settings.privacyDownloadEnabled === true} manualProxyAvailable={hasManualProxy(settings.proxy)} selectedTaskId={selectedTaskId} selectedTaskIds={selectedTaskIds} onSelect={() => {}} onSelectionChange={(ids) => setSelectedTaskIds([...ids])} onAction={executeDownloadAction} onReorder={(orderedTaskIds) => setTaskOrderPreferences((current) => ({
+            <DownloadQueue deletingTaskIds={deletingTaskIds} sortMode={taskSorts[downloadTab]} onColumnSort={sortTaskColumn} tasks={visibleTasks} privacyEnabled={settings.privacyDownloadEnabled === true} manualProxyAvailable={hasManualProxy(settings.proxy)} selectedTaskId={selectedTaskId} selectedTaskIds={selectedTaskIds} onSelect={() => {}} onSelectionChange={(ids) => setSelectedTaskIds([...ids])} onAction={executeDownloadAction} onReorder={(orderedTaskIds) => setTaskOrderPreferences((current) => ({
               sorts: { ...current.sorts, [downloadTab]: 'manual' },
               orders: {
                 ...current.orders,
@@ -1882,8 +1902,11 @@ export function App() {
         onRestartMissing={() => void resolveDuplicate('restart_missing')}
         onClose={() => dismissDuplicate(duplicate.task.id)}
       />}
-      <NewDownloadDialog open={newDownloadOpen} showGuide={guideVisible} onDismissGuide={dismissGuide} inputRequestId={inputRequestId} onAuthorize={authorizeDraftProvider} placement="modal" initialInput={newDownloadInput} initialVideos={preparedVideos} browserShareSignals={browserShareSignals} onScan={scanDownloadInputs} onParse={(input, accessCode, probeVideo, network) => network ? parseDownload(input, accessCode, true, probeVideo, network) : probeVideo !== undefined ? parseDownload(input, accessCode, true, probeVideo) : parseDownload(input, accessCode, true)} onDiscardPrepared={discardPreparedDownload} onSubmitBatch={submitPreparedBatch} downloadDirectory={effectiveDownloadDirectory(settings)} browseDirectory={browseDownloadDirectory} privacyEnabled={settings.privacyDownloadEnabled ?? false} onClose={() => { setNewDownloadOpen(false); }} />
-      {detailsTask && <TaskDetailsDialog task={detailsTask} onClose={() => setDetailsTaskId(null)} />}
+      <NewDownloadDialog open={newDownloadOpen} showGuide={guideVisible} onDismissGuide={dismissGuide} inputRequestId={inputRequestId} onAuthorize={authorizeDraftProvider} placement="modal" initialInput={newDownloadInput} initialVideos={preparedVideos} browserShareSignals={browserShareSignals} onScan={scanDownloadInputs} onParse={(input, accessCode, probeVideo, network) => network ? parseDownload(input, accessCode, true, probeVideo, network) : probeVideo !== undefined ? parseDownload(input, accessCode, true, probeVideo) : parseDownload(input, accessCode, true)} onDiscardPrepared={discardPreparedDownload} onSubmitBatch={submitPreparedBatch} downloadDirectory={effectiveDownloadDirectory(settings)}
+        directoryOptions={[{ label: t('ui.settings.defaultDirectory'), value: settings.downloadDirectory },
+          ...(settings.lastDownloadDirectory && settings.lastDownloadDirectory !== settings.downloadDirectory ? [{ label: t('ui.settings.lastDirectory'), value: settings.lastDownloadDirectory }] : [])]}
+        browseDirectory={browseDownloadDirectory} privacyEnabled={settings.privacyDownloadEnabled ?? false} onClose={() => { setNewDownloadOpen(false); }} />
+      {detailsTask && <TaskDetailsDialog key={detailsTask.id} task={detailsTask} disabled={taskIsBeingDeleted(detailsTask.id)} onApplyFileSelection={applyDetailFileSelection} onClose={() => setDetailsTaskId(null)} />}
       {pendingPurgeTasks.length > 0 && <RemoveTaskDialog taskNames={pendingPurgeTasks.map(displayTaskName)} onConfirm={(deleteFiles) => void confirmTaskRemoval(deleteFiles)} onClose={() => setPendingPurgeTaskIds(null)} />}
 
     </main></TooltipProvider>

@@ -2578,8 +2578,10 @@ impl DownloadService {
         }
         let mut value = serde_json::to_value(task).map_err(|_| Aria2Error::MalformedResponse)?;
         value.as_object_mut().unwrap().remove("updated_at");
-        value["files"] = serde_json::to_value(crate::task_paths::queue_file_payloads(&self.store, task.id)?)
+        let paths = crate::task_paths::queue_task_paths(&self.store, task)?;
+        value["output_directory"] = serde_json::to_value(paths.output_directory)
             .map_err(|_| Aria2Error::MalformedResponse)?;
+        value["files"] = serde_json::to_value(paths.files).map_err(|_| Aria2Error::MalformedResponse)?;
         let mut published = self.published.lock().unwrap_or_else(|e| e.into_inner());
         if published.get(&task.id) != Some(&value) {
             published.insert(task.id, value);

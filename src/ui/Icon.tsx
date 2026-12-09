@@ -1,6 +1,10 @@
 import type { SVGProps } from 'react';
 
 const paths = {
+  key: <><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8 2 2-2 2 2 2-2 2-2-2-4 4"/></>,
+  logout: <><path d="M10 4H4v16h6M9 12h12m-4-4 4 4-4 4"/></>,
+  grip: <path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01" strokeWidth="3"/>,
+  magnet: <path d="M5 4v8a7 7 0 0 0 14 0V4h-4v8a3 3 0 0 1-6 0V4ZM5 8h4m6 0h4"/>,
   grid: <><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>,
   list: <><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></>,
   cloud: <path d="M20 16a4 4 0 0 0-1-7.87 6 6 0 0 0-11.6-1.2A4.5 4.5 0 1 0 6.5 16Z"/>,
@@ -17,6 +21,7 @@ const paths = {
   loading: <path d="M21 12a9 9 0 1 1-9-9"/>,
   folder: <path d="M3 6h6l2 2h10v12H3ZM3 6V4h6l2 2h10v2"/>,
   file: <><path d="M5 3h9l5 5v13H5Z"/><path d="M14 3v6h5"/></>,
+  arrowDown: <path d="M12 4v16m-6-6 6 6 6-6"/>,
   download: <><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></>,
   upload: <><path d="M12 16V4m-5 5 5-5 5 5M4 16v5h16v-5"/></>,
   more: <><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></>,

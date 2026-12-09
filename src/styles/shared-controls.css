@@ -227,12 +227,20 @@
 .vd-danger:focus-visible { outline: 2px solid var(--vd-danger); outline-offset: 3px; }
 .vd-task-confirm-dialog .vd-dialog-footer > .vd-danger { background: var(--vd-danger); border-color: var(--vd-danger); color: var(--vd-paper); }
 .vd-task-confirm-dialog .vd-dialog-footer > :disabled { border-color: var(--vd-line); background: var(--vd-side); color: var(--vd-muted); box-shadow: none; cursor: default; filter: none; }
-.vd-dialog.task-details-dialog { width: min(100%, 620px); height: min(520px, calc(100vh - 48px)); padding: 0; }
-.vd-dialog.task-details-dialog > .vd-dialog-body { display: flex; flex: 1; min-height: 0; padding: 0; overflow: hidden; }
-.vd-dialog.task-details-dialog .task-details-dialog-content { flex: 1; padding: 18px 20px; min-height: 0; overflow: auto; }
 @media (prefers-reduced-motion: reduce) { .vd-icon-spinning { animation-duration: 2s; } :is(.vd-primary, .vd-secondary, .vd-cta, .vd-icon-button, .vd-text-button, .vd-select-trigger) { transition: none; } }
 @media (prefers-reduced-motion: reduce) {
   .vd-cta::before, .vd-cta::after { transition: none; }
   .vd-cta::before { transform: none; }
   .vd-cta:active:enabled { transform: none; }
+}
+.task-drag-preview, .cloud-provider-drag-preview {
+  position: fixed;
+  z-index: 65;
+  pointer-events: none;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--vd-line);
+  border-radius: 0;
+  background: var(--vd-paper);
+  box-shadow: none;
 }

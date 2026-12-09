@@ -5,7 +5,7 @@ import { cloudCatalog } from '../test/cloudCatalog';
 
 export const workspaceVisualTasks: readonly QueueTask[] = [
   { id: 'visual-http', name: 'coastal-reference.zip', kind: 'file', source: 'https://example.test/coastal-reference.zip', status: 'downloading', progress: 68, total_length: 1288490188, completed_length: 876173327, download_speed: 6396313, created_at: 1 },
-  { id: 'visual-bt', name: 'studio-deliverables', kind: 'torrent', source: '/fixture/studio.torrent', status: 'downloading', progress: 34, total_length: 300, completed_length: 120, download_speed: 2097152, created_at: 2, files: [
+  { id: 'visual-bt', name: 'studio-deliverables', kind: 'torrent', source: '/fixture/studio.torrent', output_directory: '/fixture/downloads', status: 'downloading', progress: 34, total_length: 300, completed_length: 120, download_speed: 2097152, created_at: 2, files: [
     { index: 1, path: '/fixture/downloads/studio-deliverables/影片/studio-cut.mp4', resource_relative_path: '影片/studio-cut.mp4', length: 100, completed_length: 20, selected: true, intent: 'included' },
     { index: 2, path: '/fixture/downloads/studio-deliverables/影片/alternate-cut.mp4', resource_relative_path: '影片/alternate-cut.mp4', length: 100, completed_length: 0, selected: false, intent: 'paused' },
     { index: 3, path: '/fixture/downloads/studio-deliverables/封面/cover.png', resource_relative_path: '封面/cover.png', length: 100, completed_length: 100, selected: true, intent: 'included' },
@@ -37,6 +37,7 @@ export function createWorkspaceFixture() {
   const tasks = copy(workspaceVisualTasks) as QueueTask[];
   let settings = { ...copy(defaultSettings), downloadDirectory: '/fixture/downloads', privacyDownloadEnabled: true, privacyPasswordConfigured: true };
   let privateVisible = false;
+  const prepared = new Map<string, QueueTask>();
   let sequence = 1;
   const callbacks = new Map<number, (...args: any[]) => unknown>();
   const listeners = new Map<number, { event: string; handler: number }>();
@@ -109,13 +110,30 @@ export function createWorkspaceFixture() {
     if (command === 'cloud_provider_capabilities') return cloudCatalog.find(item => item.provider === args.provider)?.authorization;
     if (command === 'cloud_account') { if (args.provider !== 'quark') throw { code: 'not_authorized', message: '尚未授权' }; return { provider: 'quark', id: 'visual-account', displayName: '原型验收账号', authMethod: 'web' }; }
     if (command === 'cloud_account_capacity') return { provider: args.provider, accountId: 'visual-account', capacity: { kind: 'limited', totalBytes: 1099511627776, usedBytes: 219902325555 }, updatedAt: 1 };
+    if (command === 'cloud_list_directory' && args.parentId === 'visual-folder') return { id: args.parentId, items: [{ id: 'visual-child', parentId: args.parentId, name: '索引.txt', kind: 'file', size: 32 }] };
     if (command === 'cloud_list_directory') return { id: args.parentId, items: [
       { id: 'visual-folder', parentId: args.parentId, name: '设计资料', kind: 'folder' },
       { id: 'visual-file', parentId: args.parentId, name: '产品说明.pdf', kind: 'file', size: 1298432, modifiedAt: '2026-12-04T08:00:00Z' },
     ] };
     if (command === 'cloud_list_shares') return [];
     if (command === 'scan_download_inputs') return args.input.split(/\s+/).filter(Boolean).map((input: string) => ({ input, valid: true, kind: 'file' }));
-    if (command === 'parse_download') return { kind: 'task', task: { id: args.input, name: args.input.split('/').at(-1), kind: 'file', status: 'draft', progress: 0 }, requires_confirmation: true, resources: [{ id: 'visual-resource', name: args.input.split('/').at(-1), size: '12 MB', selected: true }] };
+    if (command === 'plugin:dialog|open') return '/fixture/chosen';
+    if (command === 'parse_download') {
+      if (args.input.includes('/protected/') && args.accessCode !== 'test') {
+        return { kind: 'access_code_required', provider: 'baidu', message: '分享需要提取码' };
+      }
+      const task: QueueTask = { id: args.input, name: args.input.split('/').at(-1), kind: 'file', source: args.input, status: 'draft', progress: 0 };
+      prepared.set(task.id, task);
+      return { kind: 'task', task, requires_confirmation: true, resources: [{ id: 'visual-resource', name: task.name, size: '12 MB', selected: true }] };
+    }
+    if (command === 'confirm_download_command') {
+      const draft = prepared.get(args.taskId);
+      if (!draft) throw new Error('Unknown prepared task');
+      const task: QueueTask = { ...draft, status: 'queued', output_directory: args.destinationDirectory, is_private: args.privateDownload === true };
+      prepared.delete(task.id);
+      tasks.push(task);
+      return task;
+    }
 
     if (command === 'task_action') {
       const { task, root } = find(args.taskId); taskAction(task, args.action); return publish(task, root);

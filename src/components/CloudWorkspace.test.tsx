@@ -43,13 +43,13 @@ it.each(['success', 'expired'] as const)('keeps fresh authorization when an olde
   const fresh = { id: 'new', displayName: 'new-account', provider: 'quark', authMethod: 'web' } as const;
   view.rerender(<CloudWorkspace client={client} authorizedAccount={fresh}/>);
   expect(await within(providerRow('夸克网盘')).findByText('new-account')).toBeVisible();
-  expect(within(providerRow('夸克网盘')).getByRole('button', { name: '管理' })).toBeEnabled();
+  expect(within(providerRow('夸克网盘')).getByRole('button', { name: '刷新' })).toBeEnabled();
   await act(async () => {
     if (outcome === 'success') finishRecovery({ id: 'old', displayName: 'old-account', provider: 'quark', authMethod: 'web' });
     else failRecovery({ code: 'credentials_expired', message: 'old-session-expired' });
   });
   expect(within(providerRow('夸克网盘')).getByText('new-account')).toBeVisible();
-  expect(within(providerRow('夸克网盘')).getByRole('button', { name: '管理' })).toBeEnabled();
+  expect(within(providerRow('夸克网盘')).getByRole('button', { name: '刷新' })).toBeEnabled();
   expect(within(providerRow('夸克网盘')).getByText('已授权', { exact: true })).toBeVisible();
   expect(within(providerRow('PikPak 网盘')).getByText('other-account')).toBeVisible();
   expect(screen.queryByText('old-account')).not.toBeInTheDocument();
@@ -115,9 +115,8 @@ it.each(['success', 'failure'] as const)('retains in-progress uploads across pro
   expect(screen.queryByText(message)).not.toBeInTheDocument();
   expect(client.uploadCloudFiles).toHaveBeenCalledTimes(1);
   await user.click(screen.getByRole('button', { name: '我的网盘' }));
-  const card = await openAccount('夸克网盘');
-  await user.click(within(card).getByRole('button', { name: '退出授权' }));
-  await user.click(screen.getByRole('button', { name: '确认退出授权' }));
+  await user.click(within(providerRow('夸克网盘')).getByRole('button', { name: '登出' }));
+  await user.click(screen.getByRole('button', { name: '确认登出' }));
   await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
   const authorization = await openAccount('夸克网盘');
   await user.click(within(authorization).getByRole('button', { name: '使用网页授权' }));
@@ -197,7 +196,7 @@ it('retries only the affected account after an inconclusive startup check withou
   expect(screen.queryByRole('button', { name: '使用网页授权' })).not.toBeInTheDocument();
   expect(screen.queryByLabelText('密码')).not.toBeInTheDocument();
   client.getCloudAccount.mockResolvedValueOnce({ id: 'q1', displayName: 'alice', provider: 'quark', authMethod: 'web' });
-  await user.click(within(quarkCard).getByRole('button', { name: '重试' }));
+  await user.click(within(quarkCard).getByRole('button', { name: '刷新' }));
   expect(await screen.findByRole('button', { name: '夸克网盘' })).toBeVisible();
   expect(pikpakCard.querySelector('.vd-cloud-account-state')).toHaveAttribute('data-tooltip', '凭据存储暂不可用');
   expect(client.getCloudAccount).toHaveBeenCalledTimes(3);
@@ -220,14 +219,14 @@ describe('failed account row sign out', () => {
   it('offers sign out on the failed row and restores authorization after confirming', async () => {
     const user = userEvent.setup();
     const { client, row } = await renderRetryRow();
-    await user.click(within(row).getByRole('button', { name: '退出登录' }));
-    const dialog = screen.getByRole('alertdialog', { name: '确认退出登录' });
+    await user.click(within(row).getByRole('button', { name: '登出' }));
+    const dialog = screen.getByRole('alertdialog', { name: '确认登出' });
     expect(client.logoutCloud).not.toHaveBeenCalled();
-    await user.click(within(dialog).getByRole('button', { name: '确认退出登录' }));
+    await user.click(within(dialog).getByRole('button', { name: '确认登出' }));
     expect(client.logoutCloud).toHaveBeenCalledWith('pikpak');
     expect(await within(row).findByText('未授权', { exact: true })).toBeVisible();
-    expect(within(row).queryByRole('button', { name: '重试' })).not.toBeInTheDocument();
-    expect(within(row).queryByRole('button', { name: '退出登录' })).not.toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: '刷新' })).toBeDisabled();
+    expect(within(row).getByRole('button', { name: '登出' })).toBeDisabled();
     expect(row.querySelector('.vd-cloud-account-state')).not.toHaveAttribute('data-tooltip', '续登失败');
     const authorization = await openAccount('PikPak 网盘');
     expect(within(authorization).getByLabelText('密码')).toBeVisible();
@@ -236,7 +235,7 @@ describe('failed account row sign out', () => {
   it('does not sign out when the confirmation is cancelled', async () => {
     const user = userEvent.setup();
     const { client, row } = await renderRetryRow();
-    const logout = within(row).getByRole('button', { name: '退出登录' });
+    const logout = within(row).getByRole('button', { name: '登出' });
     await user.click(logout);
     await user.click(screen.getByRole('button', { name: '取消' }));
     expect(client.logoutCloud).not.toHaveBeenCalled();
@@ -251,13 +250,13 @@ describe('failed account row sign out', () => {
     document.body.append(host);
     const { client, row, view } = await renderRetryRow(host);
     client.logoutCloud.mockRejectedValue(new Error('退出失败原因'));
-    await user.click(within(row).getByRole('button', { name: '退出登录' }));
-    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '确认退出登录' }));
+    await user.click(within(row).getByRole('button', { name: '登出' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '确认登出' }));
     expect(await within(host).findByRole('alert')).toHaveTextContent('退出失败原因');
     expect(within(row).queryByRole('alert')).not.toBeInTheDocument();
     expect(row.querySelector('.vd-cloud-account-state')).toHaveAttribute('data-tooltip', '退出失败原因');
-    expect(within(row).getByRole('button', { name: '重试' })).toBeEnabled();
-    expect(within(row).getByRole('button', { name: '退出登录' })).toBeEnabled();
+    expect(within(row).getByRole('button', { name: '刷新' })).toBeEnabled();
+    expect(within(row).getByRole('button', { name: '登出' })).toBeEnabled();
     view.unmount();
     host.remove();
   });
@@ -267,11 +266,11 @@ describe('failed account row sign out', () => {
     const { client, row, view } = await renderRetryRow();
     let finish!: () => void;
     client.logoutCloud.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
-    await user.click(within(row).getByRole('button', { name: '退出登录' }));
-    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '确认退出登录' }));
-    expect(within(row).getByRole('button', { name: '退出登录' })).toBeDisabled();
-    expect(within(row).getByRole('button', { name: '重试' })).toBeDisabled();
-    expect(within(row).getByRole('button', { name: '重新授权' })).toBeDisabled();
+    await user.click(within(row).getByRole('button', { name: '登出' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '确认登出' }));
+    expect(within(row).getByRole('button', { name: '登出' })).toBeDisabled();
+    expect(within(row).getByRole('button', { name: '刷新' })).toBeDisabled();
+    expect(within(row).getByRole('button', { name: '授权' })).toBeDisabled();
     await act(async () => finish());
     expect(await within(row).findByRole('button', { name: '授权' })).toBeEnabled();
     view.unmount();
@@ -281,7 +280,7 @@ describe('failed account row sign out', () => {
     slow.getCloudAccount.mockReturnValue(new Promise(() => {}));
     render(<CloudWorkspace client={slow} />);
     const pendingRow = await findProviderRow('PikPak 网盘');
-    expect(within(pendingRow).queryByRole('button', { name: '退出登录' })).not.toBeInTheDocument();
+    expect(within(pendingRow).getByRole('button', { name: '登出' })).toBeDisabled();
   });
 
   it('keeps a fresh authorization when an earlier sign-out response arrives', async () => {
@@ -289,14 +288,14 @@ describe('failed account row sign out', () => {
     const { client, row, view } = await renderRetryRow();
     let finish!: () => void;
     client.logoutCloud.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
-    await user.click(within(row).getByRole('button', { name: '退出登录' }));
-    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '确认退出登录' }));
+    await user.click(within(row).getByRole('button', { name: '登出' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '确认登出' }));
     const fresh = { id: 'new', displayName: 'new-account', provider: 'pikpak', authMethod: 'web' } as const;
     view.rerender(<CloudWorkspace client={client} authorizedAccount={fresh} />);
     await act(async () => finish());
     expect(within(row).getByText('new-account')).toBeVisible();
     expect(within(row).getByText('已授权', { exact: true })).toBeVisible();
-    expect(within(row).getByRole('button', { name: '管理' })).toBeEnabled();
+    expect(within(row).getByRole('button', { name: '刷新' })).toBeEnabled();
   });
 });
 
@@ -322,7 +321,7 @@ it.each(['cloud.session.maintenanceDeferred', '网盘请求失败：cloud.sessio
   render(<CloudWorkspace client={client} />);
   expect(await screen.findByText('检查失败')).toHaveAttribute('data-tooltip', '网盘暂时无法更新登录状态，请稍后重试。');
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: '重试' })).toBeVisible();
+  expect(screen.getByRole('button', { name: '刷新' })).toBeVisible();
   expect(screen.queryByLabelText('密码')).not.toBeInTheDocument();
 });
 
@@ -338,12 +337,12 @@ it('keeps startup connection failures on their account rows and reports explicit
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   const baidu = within(providerRow('百度网盘'));
   expect(baidu.getByText('连接失败')).toHaveAttribute('data-tooltip', expect.stringContaining('连接超时'));
-  await user.click(baidu.getByRole('button', { name: '重试' }));
+  await user.click(baidu.getByRole('button', { name: '刷新' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('无法连接百度网盘，请检查网络或代理设置后重试。');
   expect(client.getCloudAccount).toHaveBeenLastCalledWith('baidu');
   await user.click(screen.getByRole('button', { name: '网络设置' }));
   expect(openNetworkSettings).toHaveBeenCalledOnce();
-  await user.click(baidu.getByRole('button', { name: '重新授权' }));
+  await user.click(baidu.getByRole('button', { name: '授权', exact: true }));
   expect(await screen.findByRole('dialog', { name: '百度网盘账号授权' })).toBeVisible();
 
   view.unmount();
@@ -410,9 +409,8 @@ it('keeps one provider workspace submenu after logout and login as a different a
   client.completeCloudAuthorization.mockResolvedValue({ id: 'new', displayName: 'new-bob', provider: 'quark', authMethod: 'web' });
   render(<CloudWorkspace client={client} />);
   await screen.findByText('old-alice');
-  await openAccount('夸克网盘');
-  await user.click(screen.getByRole('button', { name: '退出授权' }));
-  await user.click(screen.getByRole('button', { name: '确认退出授权' }));
+  await user.click(within(providerRow('夸克网盘')).getByRole('button', { name: '登出' }));
+  await user.click(screen.getByRole('button', { name: '确认登出' }));
   await waitFor(() => expect(screen.queryByRole('button', { name: '夸克网盘' })).not.toBeInTheDocument());
   await openAccount('夸克网盘');
   await user.click(screen.getByRole('button', { name: '使用网页授权' }));
@@ -570,14 +568,14 @@ it('adds a provider submenu after priority password login and keeps account cont
   expect(await screen.findByRole('button', { name: 'PikPak 网盘' })).not.toHaveAttribute('aria-current');
   expect(screen.getByRole('button', { name: '我的网盘' })).toHaveAttribute('aria-current', 'page');
   expect(providerRow('PikPak 网盘')).toHaveTextContent('已授权');
-  expect(within(providerRow('PikPak 网盘')).getByRole('button', { name: '管理' })).toBeVisible();
+  expect(within(providerRow('PikPak 网盘')).getByRole('button', { name: '刷新' })).toBeVisible();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.queryByRole('tree')).not.toBeInTheDocument();
 
   await user.click(screen.getByRole('button', { name: 'PikPak 网盘' }));
   expect(await screen.findByRole('tree', { name: 'PikPak 网盘文件' })).toBeVisible();
   expect(screen.queryByRole('button', { name: '已经登录' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: '退出登录' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '登出' })).not.toBeInTheDocument();
 });
 
 it('adds a Quark file submenu after web authorization without moving authorization actions into it', async () => {
@@ -591,7 +589,7 @@ it('adds a Quark file submenu after web authorization without moving authorizati
 
   expect(await screen.findByRole('button', { name: '夸克网盘' })).not.toHaveAttribute('aria-current');
   expect(providerRow('夸克网盘')).toHaveTextContent('已授权');
-  expect(within(providerRow('夸克网盘')).getByRole('button', { name: '管理' })).toBeVisible();
+  expect(within(providerRow('夸克网盘')).getByRole('button', { name: '刷新' })).toBeVisible();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
   await user.click(screen.getByRole('button', { name: '夸克网盘' }));
@@ -643,9 +641,8 @@ it('logs out from management, removes the provider submenu, and stays on managem
   render(<CloudWorkspace client={client} />);
 
   await screen.findByRole('button', { name: '夸克网盘' });
-  await openAccount('夸克网盘');
-  await user.click(screen.getByRole('button', { name: '退出授权' }));
-  await user.click(screen.getByRole('button', { name: '确认退出授权' }));
+  await user.click(within(providerRow('夸克网盘')).getByRole('button', { name: '登出' }));
+  await user.click(screen.getByRole('button', { name: '确认登出' }));
 
   await waitFor(() => expect(screen.queryByRole('button', { name: '夸克网盘' })).not.toBeInTheDocument());
   expect(screen.getByRole('button', { name: '我的网盘' })).toHaveAttribute('aria-current', 'page');
@@ -660,9 +657,8 @@ it('returns to management if the removed provider is selected while logout is pe
   client.logoutCloud.mockReturnValue(new Promise<void>(resolve => { finishLogout = resolve; }));
   render(<CloudWorkspace client={client} />);
   const submenu = await screen.findByRole('button', { name: '夸克网盘' });
-  await openAccount('夸克网盘');
-  await user.click(screen.getByRole('button', { name: '退出授权' }));
-  await user.click(screen.getByRole('button', { name: '确认退出授权' }));
+  await user.click(within(providerRow('夸克网盘')).getByRole('button', { name: '登出' }));
+  await user.click(screen.getByRole('button', { name: '确认登出' }));
   await user.click(submenu);
   expect(await screen.findByRole('tree', { name: '夸克网盘文件' })).toBeVisible();
   await act(async () => { finishLogout(); });

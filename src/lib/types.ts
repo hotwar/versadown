@@ -41,6 +41,7 @@ export interface QueueTask {
   p2p_sharing?: boolean;
   is_private?: boolean;
   post_processing_note?: string;
+  output_directory?: string;
   network?: TaskNetwork;
   files?: readonly DownloadFile[];
   file_index?: number;
