@@ -1339,6 +1339,7 @@ fn modern_xunlei_fixture() -> XunleiSession {
             client_version: "1.92.98".into(),
             package_name: "pan.xunlei.com".into(),
             user_agent: "Mozilla/5.0 fixture-browser".into(),
+            signing_recipe: None,
         },
         u64::MAX,
     )

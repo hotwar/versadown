@@ -86,6 +86,7 @@ fn profile() -> XunleiClientProfile {
         client_version: "1.0.0".into(),
         package_name: "com.xunlei.pan.web".into(),
         user_agent: "Mozilla/5.0 XunleiBrowser/1.0".into(),
+        signing_recipe: None,
     }
 }
 
@@ -248,10 +249,32 @@ fn modern_signed_session(token: &str, expires_at: u64) -> XunleiSession {
         "expires_at": expires_at,
         "captcha_sign": "official-signature",
         "timestamp": timestamp,
-        "client_version": "1.92.98",
+        "client_version": "1.0.0",
         "package_name": "pan.xunlei.com"
     });
     serde_json::from_value(value).unwrap()
+}
+
+// Historical public-page vectors are test data only. Supplying a version is
+// insufficient: the profile needs the same captured algorithm and proof that
+// an official authorization would provide.
+fn record_signing_recipe(profile: &mut XunleiClientProfile, timestamp: &str, signature: &str) {
+    let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+        "../../scripts/fixtures/xunlei-known-signatures.json"
+    )).unwrap();
+    let salts = fixtures[&profile.client_version].clone();
+    assert!(salts.is_array());
+    profile.signing_recipe = Some(serde_json::from_value(serde_json::json!({
+        "salts": salts, "timestamp": timestamp, "signature": signature,
+    })).unwrap());
+}
+
+fn recorded_signing_profile() -> XunleiClientProfile {
+    let mut profile = modern_session().profile;
+    profile.client_version = "1.92.98".into();
+    profile.device_id = "synthetic-device".into();
+    record_signing_recipe(&mut profile, "1788975001000", "1.124ca821e508ff39cb555e7012101bee");
+    profile
 }
 
 // Break caught: expired operation tokens need shield initialization with genuine metadata.
@@ -301,12 +324,12 @@ fn modern_web_requires_fresh_signature_metadata_for_captcha_renewal() {
     assert!(http.requests().is_empty());
 }
 
-// Break caught: a supported official profile must renew verification after
-// the authorization window closes, without depending on its captured timestamp.
+// A profile with a captured recipe must renew after the authorization window
+// closes, without depending on the age of its original proof timestamp.
 #[test]
-fn modern_web_supported_profile_renews_captcha_without_a_browser_signature() {
+fn modern_web_verified_recipe_renews_captcha_without_fresh_browser_metadata() {
     let mut session = modern_session();
-    session.profile.client_version = "1.92.98".into();
+    session.profile = recorded_signing_profile();
     let http = RecordingHttp::sequence(&[
         r#"{"captcha_token":"rust-shield-token","expires_in":300}"#,
         r#"{"files":[]}"#,
@@ -358,6 +381,7 @@ fn modern_web_signature_matches_official_javascript_vectors() {
         ),
     ] {
         profile.device_id = device.into();
+        record_signing_recipe(&mut profile, timestamp, expected);
         assert_eq!(
             profile.web_captcha_signature(timestamp).as_deref(),
             Some(expected)
@@ -376,6 +400,7 @@ fn modern_web_19322_signature_matches_official_javascript_vectors() {
         ("00000000000000000000000000000000", "1700000000000", "1.84292e395f0e371e1e7fdc3921ca82dd"),
     ] {
         profile.device_id = device.into();
+        record_signing_recipe(&mut profile, timestamp, expected);
         assert_eq!(profile.web_captcha_signature(timestamp).as_deref(), Some(expected));
     }
 }
@@ -402,6 +427,7 @@ fn modern_web_19324_signature_matches_official_javascript_vectors() {
         ),
     ] {
         profile.device_id = device.into();
+        record_signing_recipe(&mut profile, timestamp, expected);
         assert_eq!(
             profile.web_captcha_signature(timestamp).as_deref(),
             Some(expected)
@@ -434,6 +460,7 @@ fn modern_web_19327_signature_matches_official_javascript_vectors() {
         ),
     ] {
         profile.device_id = device.into();
+        record_signing_recipe(&mut profile, timestamp, expected);
         assert_eq!(
             profile.web_captcha_signature(timestamp).as_deref(),
             Some(expected)
@@ -441,12 +468,12 @@ fn modern_web_19327_signature_matches_official_javascript_vectors() {
     }
 }
 
-// Break caught: a supported profile must replace old captured metadata for a
+// Break caught: a verified recipe must replace old captured metadata for a
 // new action, even when the browser token itself still has time remaining.
 #[test]
-fn modern_web_supported_profile_replaces_stale_signature_for_a_new_action() {
+fn modern_web_verified_recipe_replaces_stale_signature_for_a_new_action() {
     let mut session = modern_signed_session("read-token", u64::MAX);
-    session.profile.client_version = "1.92.98".into();
+    session.profile = recorded_signing_profile();
     session.web_security.action = "GET:/drive/v1/files".into();
     session.web_security.timestamp = "1".into();
     session.web_security.captcha_sign = "stale-captured-signature".into();
@@ -463,12 +490,16 @@ fn modern_web_supported_profile_replaces_stale_signature_for_a_new_action() {
     assert_eq!(requests[1].headers["X-Captcha-Token"], "write-token");
 }
 
-// Break caught: reusing a web signature for unverified products or versions
-// mixes client identities and must fail closed instead of inventing compatibility.
+// Recipes prove a specific profile. Changing any bound identity invalidates
+// that proof; no version, old or new, gains a signer from its name alone.
 #[test]
-fn modern_web_signature_is_limited_to_verified_profile_and_version() {
-    let mut profile = modern_session().profile;
-    profile.client_version = "1.92.98".into();
+fn modern_web_signing_requires_a_verified_recipe_bound_to_the_current_profile() {
+    for version in ["1.92.98", "1.93.6", "1.93.22", "1.93.24", "1.93.27", "future-version"] {
+        let mut profile = modern_session().profile;
+        profile.client_version = version.into();
+        assert!(profile.web_captcha_signature("1788975000000").is_none());
+    }
+    let mut profile = recorded_signing_profile();
     for field in ["client_id", "package_name", "client_version", "device_id"] {
         let mut unsupported = profile.clone();
         match field {
@@ -483,6 +514,7 @@ fn modern_web_signature_is_limited_to_verified_profile_and_version() {
     assert!(profile.web_captcha_signature("invalid timestamp").is_none());
     profile.client_version = "1.93.6".into();
     profile.device_id = "synthetic-device".into();
+    record_signing_recipe(&mut profile, "1788975001000", "1.bd4592fbb60e031cab7aaf80fa4bd37c");
     assert_eq!(
         profile.web_captcha_signature("1788975001000").as_deref(),
         Some("1.bd4592fbb60e031cab7aaf80fa4bd37c")

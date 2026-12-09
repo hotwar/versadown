@@ -554,7 +554,6 @@ pub(crate) async fn begin_authorization_for(
         .inner_size(1024.0, 760.0)
         .visible(!background_ui_test)
         .incognito(false)
-        .data_directory(authorization_profile_directory(&app, provider)?)
         .on_new_window(|url, _features| {
             if allows_cloud_authorization_popup(&url) {
                 NewWindowResponse::Allow
@@ -575,8 +574,9 @@ pub(crate) async fn begin_authorization_for(
                 }
             }
         });
+        builder = with_authorization_profile(builder, authorization_profile_directory(&app, provider)?);
         if browser_login::supports_browser_password(provider) {
-            builder = builder.data_directory(password_webview_data_directory(&app, provider)?);
+            builder = with_authorization_profile(builder, password_webview_data_directory(&app, provider)?);
         }
         if ProviderRegistry::global().get(provider).browser_context {
             builder = builder.initialization_script(include_str!("../tianyi-browser-context.js"));
@@ -1202,14 +1202,13 @@ pub async fn cloud_open_operation_verification(
             let _ = window.set_focus();
             return Ok(());
         }
-        WebviewWindowBuilder::new(
+        with_authorization_profile(WebviewWindowBuilder::new(
             &window_app,
             label,
             WebviewUrl::External(url.parse().map_err(|_| QuarkError::InvalidResponse)?),
         )
         .title(title)
-        .inner_size(1024.0, 760.0)
-        .data_directory(authorization_profile_directory(&window_app, provider)?)
+        .inner_size(1024.0, 760.0), authorization_profile_directory(&window_app, provider)?)
         .on_page_load(move |window, payload| {
             if payload.event() == PageLoadEvent::Finished {
                 record_authorization_page_finished(&window, provider, payload.url());
@@ -1373,7 +1372,7 @@ pub async fn cloud_logout(app: AppHandle, provider: CloudProvider) -> Result<(),
             crate::cloud::mega::account::revoke_session(http, &s.store);
         }
         if provider_capabilities(provider).web {
-            let profile_window = WebviewWindowBuilder::new(
+            let profile_window = with_authorization_profile(WebviewWindowBuilder::new(
                 &copy,
                 format!("cloud-logout-{}", provider.key()),
                 WebviewUrl::External(
@@ -1382,8 +1381,7 @@ pub async fn cloud_logout(app: AppHandle, provider: CloudProvider) -> Result<(),
                         .map_err(|_| QuarkError::InvalidResponse)?,
                 ),
             )
-            .visible(false)
-            .data_directory(authorization_profile_directory(&copy, provider)?)
+            .visible(false), authorization_profile_directory(&copy, provider)?)
             .build()
             .map_err(|_| QuarkError::Storage)?;
             let cleared = profile_window

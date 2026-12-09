@@ -18,8 +18,8 @@ mod engine;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(target_os = "macos")]
-pub(crate) use macos::checkpoint as macos_checkpoint_path;
+#[cfg(windows)]
+pub(crate) mod windows_probe;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 use engine::native_gid;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -28,6 +28,8 @@ use engine::{
     parse_native_gid, NativeEngineSession, NativeProgress, NativeSubmission, NativeTaskHandle,
     NativeTransferMeter, NATIVE_DOWNLOADING,
 };
+#[cfg(target_os = "macos")]
+pub(crate) use macos::checkpoint as macos_checkpoint_path;
 
 #[cfg(all(test, windows))]
 #[path = "xunlei_native_live_tests.rs"]
@@ -50,6 +52,47 @@ pub(crate) const NATIVE_RESUME_BACKEND_UNAVAILABLE_MESSAGE: &str =
 
 pub(crate) fn is_native_gid(gid: Option<&str>) -> bool {
     gid.and_then(parse_native_gid).is_some()
+}
+
+/// Engine selection is sticky for native checkpoints. Disabling the preference
+/// applies to new/overwritten downloads, not to incompatible partial files.
+pub(crate) fn should_use_native(enabled: bool, options: &UriSubmissionOptions) -> bool {
+    enabled || (options.continue_download && is_native_gid(options.native_resume_gid.as_deref()))
+}
+
+fn native_proxy_policy(options: &UriSubmissionOptions) -> Result<bool, NativeSubmitError> {
+    if !crate::network_proxy::aria2_options(&options.proxy)
+        .iter()
+        .any(|(key, value)| *key != "no-proxy" && !value.is_empty())
+    {
+        return Ok(true);
+    }
+    if options.continue_download && is_native_gid(options.native_resume_gid.as_deref()) {
+        return Err(NativeSubmitError::ProxyCheckpoint);
+    }
+    Ok(false)
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct XunleiEngineStatus {
+    pub detected: bool,
+    pub available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
+}
+
+impl XunleiEngineStatus {
+    fn unavailable(detected: bool, reason: &'static str) -> Self {
+        Self {
+            detected,
+            available: false,
+            version: None,
+            reason: Some(reason),
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -90,6 +133,43 @@ impl Default for XunleiNativeBackend {
 }
 
 impl XunleiNativeBackend {
+    /// Checks installed components and adapter capabilities. Isolated probes
+    /// use disposable state and never open the user's native task database.
+    /// Download credentials and task-specific operations are checked at submission.
+    pub fn engine_status(&self) -> XunleiEngineStatus {
+        #[cfg(target_os = "macos")]
+        {
+            return macos::engine_status();
+        }
+        #[cfg(target_os = "linux")]
+        {
+            return linux::engine_status();
+        }
+        #[cfg(windows)]
+        {
+            return match configured_or_installed_plugin_config(self.plugin_config_path.as_deref()) {
+                Some(config) => {
+                    let reason = match windows_probe::check(&config) {
+                        Ok(()) => None,
+                        Err(NativeSubmitError::Incompatible) => Some("unsupported_version"),
+                        Err(_) => Some("unavailable"),
+                    };
+                    XunleiEngineStatus {
+                        detected: true,
+                        available: reason.is_none(),
+                        version: Some(config.client_version),
+                        reason,
+                    }
+                }
+                None => XunleiEngineStatus::unavailable(false, "not_installed"),
+            };
+        }
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+        {
+            XunleiEngineStatus::unavailable(false, "unsupported_platform")
+        }
+    }
+
     pub(crate) fn with_plugin_config(plugin_config_path: PathBuf) -> Self {
         Self {
             engine_session: NativeEngineSession::new(),
@@ -116,25 +196,13 @@ impl XunleiNativeBackend {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use macos::supported_versions as macos_supported_versions;
-
-#[cfg(target_os = "macos")]
 pub(crate) fn macos_fallback_notice() -> String {
-    format!(
-        "download.xunlei.unsupportedFallback:{}",
-        macos_supported_versions()
-    )
+    "download.xunlei.incompatibleFallback".into()
 }
 
 #[cfg(target_os = "macos")]
 pub(crate) fn macos_checkpoint_notice() -> &'static str {
-    static NOTICE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        format!(
-            "download.xunlei.unsupportedCheckpoint:{}",
-            macos_supported_versions()
-        )
-    });
-    NOTICE.as_str()
+    "download.xunlei.incompatibleCheckpoint"
 }
 
 #[derive(Debug)]
@@ -142,7 +210,6 @@ pub enum NativeSubmitError {
     #[cfg(target_os = "macos")]
     UnsupportedClientVersion,
     Incompatible,
-    #[cfg(target_os = "macos")]
     ProxyCheckpoint,
     #[cfg(target_os = "macos")]
     SubmitFailed,
@@ -155,7 +222,6 @@ impl NativeSubmitError {
             Self::Incompatible => PLUGIN_UPDATE_MESSAGE.into(),
             #[cfg(target_os = "macos")]
             Self::UnsupportedClientVersion => macos_fallback_notice(),
-            #[cfg(target_os = "macos")]
             Self::ProxyCheckpoint => "download.xunlei.proxyCheckpoint".into(),
             #[cfg(target_os = "macos")]
             Self::SubmitFailed => "download.xunlei.submitFailed".into(),
@@ -177,9 +243,10 @@ impl XunleiNativeBackend {
     ) -> Result<Option<DownloadTask>, NativeSubmitError> {
         // Existing aria2 checkpoints must stay with aria2 after installing or
         // upgrading the Mac native adapter. Only new tasks may select an engine.
-        #[cfg(target_os = "macos")]
-        if options.proxy.manual().is_some() && is_native_gid(options.native_resume_gid.as_deref()) {
-            return Err(NativeSubmitError::ProxyCheckpoint);
+        // Native adapters cannot honor the configured proxy. Never silently
+        // bypass the user's route, or hand a native checkpoint to aria2.
+        if !native_proxy_policy(options)? {
+            return Ok(None);
         }
         #[cfg(target_os = "macos")]
         let legacy_checkpoint = options.continue_download
@@ -327,15 +394,7 @@ impl XunleiNativeBackend {
             task.followed_by_gid = None;
             task.status = TaskStatus::Downloading;
             task.error = None;
-            task.status_message = if self
-                .vip_tokens
-                .lock()
-                .is_ok_and(|tokens| tokens.contains_key(&native_id))
-            {
-                Some("正在启用迅雷加速".into())
-            } else {
-                Some("迅雷SVIP加速凭据不可用，正在使用普通通道".into())
-            };
+            task.status_message = Some("download.xunlei.native".into());
             task.failure_code = None;
             task.aria_error_code = None;
             task.total_length = resolved.size_hint();
@@ -453,7 +512,21 @@ impl XunleiNativeBackend {
                 .macos_engine
                 .lock()
                 .map_err(|_| NativeSubmitError::Incompatible)?;
-            if !engine.as_mut().is_some_and(|engine| engine.is_alive()) {
+            let replace_idle_worker = match engine.as_mut() {
+                Some(current) => {
+                    if current.is_alive() {
+                        current.prune_removed_tasks(store);
+                        current.should_refresh_runtime()
+                    } else {
+                        true
+                    }
+                }
+                None => true,
+            };
+            if replace_idle_worker {
+                if let Some(mut previous) = engine.take() {
+                    previous.shutdown();
+                }
                 let root = self
                     .plugin_config_path
                     .as_deref()
@@ -531,22 +604,7 @@ impl XunleiNativeBackend {
         task.followed_by_gid = None;
         task.status = TaskStatus::Downloading;
         task.error = None;
-        #[cfg(target_os = "linux")]
-        {
-            task.status_message = if self
-                .vip_tokens
-                .lock()
-                .is_ok_and(|tokens| tokens.contains_key(&native_handle.task_id))
-            {
-                Some("正在启用迅雷加速".into())
-            } else {
-                Some("迅雷SVIP加速凭据不可用，正在使用普通通道".into())
-            };
-        }
-        #[cfg(target_os = "macos")]
-        {
-            task.status_message = Some("download.xunlei.native".into());
-        }
+        task.status_message = Some("download.xunlei.native".into());
         task.failure_code = None;
         task.aria_error_code = None;
         task.total_length = resolved.size_hint();
@@ -624,18 +682,7 @@ impl XunleiNativeBackend {
                 }
                 DownloadAction::Resume => {
                     updated.status = TaskStatus::Downloading;
-                    #[cfg(target_os = "linux")]
-                    {
-                        updated.status_message = self
-                            .vip_tokens
-                            .lock()
-                            .is_ok_and(|tokens| tokens.contains_key(&native_id))
-                            .then(|| "正在启用迅雷加速".into());
-                    }
-                    #[cfg(target_os = "macos")]
-                    {
-                        updated.status_message = Some("download.xunlei.native".into());
-                    }
+                    updated.status_message = Some("download.xunlei.native".into());
                 }
                 DownloadAction::Cancel => {
                     updated.status = TaskStatus::Cancelled;
@@ -717,11 +764,7 @@ impl XunleiNativeBackend {
                 }
                 DownloadAction::Resume => {
                     updated.status = TaskStatus::Downloading;
-                    updated.status_message = self
-                        .vip_tokens
-                        .lock()
-                        .is_ok_and(|tokens| tokens.contains_key(&native_id))
-                        .then(|| "正在启用迅雷加速".into());
+                    updated.status_message = Some("download.xunlei.native".into());
                 }
                 DownloadAction::Cancel => {
                     updated.status = TaskStatus::Cancelled;
@@ -1230,21 +1273,14 @@ fn update_svip_status_message(
     has_vip_token: bool,
     svip_confirmed: bool,
 ) {
-    if has_vip_token {
-        *message = Some(
-            if svip_confirmed {
-                "正在使用迅雷svip加速"
-            } else {
-                "正在启用迅雷加速"
-            }
-            .into(),
-        );
-    } else if matches!(
-        message.as_deref(),
-        Some("正在启用迅雷加速" | "正在使用迅雷svip加速")
-    ) {
-        *message = None;
-    }
+    *message = Some(
+        if has_vip_token && svip_confirmed {
+            "download.xunlei.accelerating"
+        } else {
+            "download.xunlei.native"
+        }
+        .into(),
+    );
 }
 
 const NATIVE_PROGRESS_FAILURE_LIMIT: u8 = 3;
@@ -1309,6 +1345,17 @@ impl WindowsApi {
         plugin_config_path: Option<&std::path::Path>,
         identity: Option<(&str, &str)>,
     ) -> Result<Option<Self>, NativeSubmitError> {
+        let Some(plugin) = configured_or_installed_plugin_config(plugin_config_path) else {
+            return Ok(None);
+        };
+        let plugin = isolated_plugin_config(plugin_config_path, plugin)?;
+        Self::load_runtime(&plugin, identity).map(Some)
+    }
+
+    fn load_runtime(
+        plugin: &XunleiPluginConfig,
+        identity: Option<(&str, &str)>,
+    ) -> Result<Self, NativeSubmitError> {
         use windows::{
             core::{PCSTR, PCWSTR},
             Win32::System::LibraryLoader::{
@@ -1317,10 +1364,6 @@ impl WindowsApi {
             },
         };
 
-        let Some(plugin) = configured_or_installed_plugin_config(plugin_config_path) else {
-            return Ok(None);
-        };
-        let plugin = isolated_plugin_config(plugin_config_path, plugin)?;
         let wide_path = wide_os(plugin.sdk_path.as_os_str());
         let module = unsafe {
             LoadLibraryExW(
@@ -1345,7 +1388,8 @@ impl WindowsApi {
         init_data[..4].copy_from_slice(&40u32.to_le_bytes());
         init_data[4..8].copy_from_slice(&(-1i32).to_le_bytes());
         let version = plugin.client_version.as_bytes();
-        if version.len() > 29 {
+        // XL_Init reserves 30 bytes at offset 10, including the trailing NUL.
+        if !valid_client_version(&plugin.client_version) {
             return Err(NativeSubmitError::Incompatible);
         }
         init_data[10..10 + version.len()].copy_from_slice(version);
@@ -1377,7 +1421,7 @@ impl WindowsApi {
         if let Some((user_id, peer_id)) = identity {
             api.set_identity(user_id, peer_id)?;
         }
-        Ok(Some(api))
+        Ok(api)
     }
 
     fn create_p2sp_task(
@@ -1590,6 +1634,7 @@ fn configured_or_installed_plugin_config(
             is_download_sdk(&config.sdk_path) && valid_client_version(&config.client_version)
         });
     if let Some(config) = configured {
+        let config = refresh_installed_plugin_metadata(config, discover_installed_plugin_config());
         if let Some(path) = plugin_config_path {
             let _ = write_plugin_config(path, &config);
         }
@@ -1605,7 +1650,7 @@ fn configured_or_installed_plugin_config(
     Some(discovered)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct XunleiPluginConfig {
@@ -1640,13 +1685,30 @@ fn is_download_sdk(path: &std::path::Path) -> bool {
         && path.with_file_name("DownloadSDKServer.exe").is_file()
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn valid_client_version(version: &str) -> bool {
-    !version.is_empty()
-        && version.len() <= 29
-        && version
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte == b'.')
+    // This is the fixed C-string capacity in XL_Init, not a version format or
+    // release allowlist. Let the SDK decide whether a bounded value is valid.
+    !version.trim().is_empty() && version.len() <= 29 && !version.as_bytes().contains(&0)
+}
+
+#[cfg(any(windows, test))]
+fn refresh_installed_plugin_metadata(
+    configured: XunleiPluginConfig,
+    discovered: Option<XunleiPluginConfig>,
+) -> XunleiPluginConfig {
+    if let Some(discovered) = discovered {
+        let same_path = configured.sdk_path == discovered.sdk_path
+            || std::fs::canonicalize(&configured.sdk_path)
+                .ok()
+                .zip(std::fs::canonicalize(&discovered.sdk_path).ok())
+                .is_some_and(|(configured, discovered)| configured == discovered);
+        if same_path {
+            return discovered;
+        }
+    }
+    // Preserve an explicitly configured SDK in another installation directory.
+    configured
 }
 
 #[cfg(windows)]
@@ -1708,13 +1770,13 @@ fn sdk_path_from_install_location(install_location: &std::path::Path) -> Option<
     is_download_sdk(&path).then_some(path)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 const OFFICIAL_SDK_SERVER_NAME: &str = "DownloadSDKServer.exe";
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 const ISOLATED_SDK_SERVER_NAME: &str = "AllDownSDKServer.exe";
 
-#[cfg(windows)]
-fn patch_proxy_server_name(image: &mut [u8]) -> Result<(), NativeSubmitError> {
+#[cfg(any(windows, test))]
+fn patch_proxy_server_name(image: &mut [u8], server_name: &str) -> Result<(), NativeSubmitError> {
     // The official proxy kills every process named DownloadSDKServer.exe and
     // then polls for up to five minutes before starting its broker. Thunder
     // supervises that same process, so both clients otherwise fight forever.
@@ -1726,7 +1788,7 @@ fn patch_proxy_server_name(image: &mut [u8]) -> Result<(), NativeSubmitError> {
         .chain(std::iter::once(0))
         .flat_map(u16::to_le_bytes)
         .collect::<Vec<_>>();
-    let private = ISOLATED_SDK_SERVER_NAME
+    let private = server_name
         .encode_utf16()
         .chain(std::iter::once(0))
         .flat_map(u16::to_le_bytes)
@@ -1747,10 +1809,11 @@ fn patch_proxy_server_name(image: &mut [u8]) -> Result<(), NativeSubmitError> {
     Ok(())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn materialize_isolated_sdk_runtime(
     source_directory: &std::path::Path,
     runtime_directory: &std::path::Path,
+    server_name: &str,
 ) -> Result<(), NativeSubmitError> {
     std::fs::create_dir_all(runtime_directory)
         .map_err(|_| NativeSubmitError::Failed("无法准备迅雷原生下载组件".into()))?;
@@ -1763,7 +1826,7 @@ fn materialize_isolated_sdk_runtime(
         let file_name = entry.file_name();
         let destination = runtime_directory.join(&file_name);
         if source.is_dir() {
-            materialize_isolated_sdk_runtime(&source, &destination)?;
+            materialize_isolated_sdk_runtime(&source, &destination, server_name)?;
             continue;
         }
         if !source.is_file() {
@@ -1773,12 +1836,12 @@ fn materialize_isolated_sdk_runtime(
         if name.eq_ignore_ascii_case("DownloadSDKProxy.dll") {
             let mut image = std::fs::read(&source)
                 .map_err(|_| NativeSubmitError::Failed("无法读取迅雷原生下载组件".into()))?;
-            patch_proxy_server_name(&mut image)?;
+            patch_proxy_server_name(&mut image, server_name)?;
             std::fs::write(&destination, image)
                 .map_err(|_| NativeSubmitError::Failed("无法准备迅雷原生下载组件".into()))?;
         } else {
             let destination = if name.eq_ignore_ascii_case(OFFICIAL_SDK_SERVER_NAME) {
-                runtime_directory.join(ISOLATED_SDK_SERVER_NAME)
+                runtime_directory.join(server_name)
             } else {
                 destination
             };
@@ -1789,7 +1852,7 @@ fn materialize_isolated_sdk_runtime(
     Ok(())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn isolated_plugin_config(
     plugin_config_path: Option<&std::path::Path>,
     installed: XunleiPluginConfig,
@@ -1805,17 +1868,22 @@ fn isolated_plugin_config(
         .map_err(|_| NativeSubmitError::Failed("无法读取迅雷原生下载组件".into()))?;
     let server_image = std::fs::read(source_directory.join(OFFICIAL_SDK_SERVER_NAME))
         .map_err(|_| NativeSubmitError::Failed("无法读取迅雷原生下载组件".into()))?;
-    let mut identity = Vec::with_capacity(proxy_image.len() + server_image.len());
+    let sdk_image = std::fs::read(source_directory.join("DownloadSDK.dll"))
+        .map_err(|_| NativeSubmitError::Failed("无法读取迅雷原生下载组件".into()))?;
+    let mut identity = Vec::with_capacity(proxy_image.len() + server_image.len() + sdk_image.len());
     identity.extend_from_slice(&proxy_image);
     identity.extend_from_slice(&server_image);
+    identity.extend_from_slice(&sdk_image);
+    identity.extend_from_slice(installed.client_version.as_bytes());
     let fingerprint = format!("{:x}", md5::compute(identity));
     let base_directory = plugin_config_path
         .and_then(std::path::Path::parent)
         .map(std::path::Path::to_path_buf)
         .unwrap_or_else(|| std::env::temp_dir().join("versadown-plugins"));
     let runtime_root = base_directory.join("xunlei-native-runtime");
-    let runtime_directory =
-        runtime_root.join(format!("{}-{}", installed.client_version, fingerprint));
+    // Version strings may contain suffixes or separators; never use them as
+    // paths. Content/metadata hashes invalidate only the isolated runtime cache.
+    let runtime_directory = runtime_root.join(&fingerprint);
     let runtime_proxy = runtime_directory.join("DownloadSDKProxy.dll");
     let ready = runtime_directory.join(".ready");
     if !(ready.is_file()
@@ -1830,7 +1898,7 @@ fn isolated_plugin_config(
             std::process::id(),
             Uuid::new_v4()
         ));
-        materialize_isolated_sdk_runtime(source_directory, &staging)?;
+        materialize_isolated_sdk_runtime(source_directory, &staging, ISOLATED_SDK_SERVER_NAME)?;
         std::fs::write(staging.join(".ready"), fingerprint.as_bytes())
             .map_err(|_| NativeSubmitError::Failed("无法准备迅雷原生下载组件".into()))?;
         match std::fs::rename(&staging, &runtime_directory) {
@@ -1853,6 +1921,37 @@ fn isolated_plugin_config(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_version_field_obeys_the_c_string_capacity_without_a_release_format_gate() {
+        for version in ["99.1.0", "100.0-beta.2", "new/build:preview", "版本一"] {
+            assert!(valid_client_version(version));
+        }
+        assert!(valid_client_version(&"a".repeat(29)));
+        for version in ["", " ", "99.0\0beta"] {
+            assert!(!valid_client_version(version));
+        }
+        assert!(!valid_client_version(&"a".repeat(30)));
+    }
+
+    #[test]
+    fn windows_same_installation_refreshes_its_metadata_but_keeps_explicit_sdk_paths() {
+        let config = |path: &str, version: &str| XunleiPluginConfig {
+            sdk_path: PathBuf::from(path),
+            client_version: version.into(),
+        };
+        let refreshed = refresh_installed_plugin_metadata(
+            config("installed/sdk", "1"),
+            Some(config("installed/sdk", "99-beta")),
+        );
+        assert_eq!(refreshed.client_version, "99-beta");
+        let explicit = refresh_installed_plugin_metadata(
+            config("custom/sdk", "custom"),
+            Some(config("installed/sdk", "99-beta")),
+        );
+        assert_eq!(explicit.sdk_path, PathBuf::from("custom/sdk"));
+        assert_eq!(explicit.client_version, "custom");
+    }
 
     #[cfg(windows)]
     fn process_ids(image_name: &str) -> Vec<u32> {
@@ -1881,6 +1980,42 @@ mod tests {
         )));
         assert!(!is_native_gid(Some("xunlei-native:42")));
         assert!(!is_native_gid(Some("0123456789abcdef")));
+    }
+
+    #[test]
+    fn native_preference_selects_new_tasks_but_preserves_native_checkpoints() {
+        let mut options = UriSubmissionOptions::default();
+        assert!(should_use_native(true, &options));
+        assert!(!should_use_native(false, &options));
+        options.continue_download = true;
+        options.native_resume_gid = Some("0123456789abcdef".into());
+        assert!(!should_use_native(false, &options));
+        options.native_resume_gid =
+            Some("xunlei-native:4aa8c3e7-f41d-4d2e-bbb0-21a9f87000f1:42".into());
+        assert!(should_use_native(false, &options));
+        options.continue_download = false;
+        options.allow_overwrite = true;
+        assert!(!should_use_native(false, &options));
+    }
+
+    #[test]
+    fn native_proxy_policy_preserves_routes_and_checkpoints_on_every_platform() {
+        let mut options = UriSubmissionOptions {
+            proxy: crate::ProxyRoute::Direct,
+            ..Default::default()
+        };
+        assert!(native_proxy_policy(&options).unwrap());
+        options.proxy = crate::ProxyRoute::Manual("http://localhost:8080".into());
+        assert!(!native_proxy_policy(&options).unwrap());
+        options.continue_download = true;
+        options.native_resume_gid =
+            Some("xunlei-native:4aa8c3e7-f41d-4d2e-bbb0-21a9f87000f1:42".into());
+        assert!(matches!(
+            native_proxy_policy(&options),
+            Err(NativeSubmitError::ProxyCheckpoint)
+        ));
+        options.continue_download = false;
+        assert!(!native_proxy_policy(&options).unwrap());
     }
 
     #[cfg(target_os = "macos")]
@@ -2127,16 +2262,16 @@ mod tests {
 
     #[test]
     fn svip_status_message_follows_the_current_native_task_lifecycle() {
-        let mut message = Some("正在启用迅雷加速".to_string());
+        let mut message = Some("download.xunlei.native".to_string());
 
         update_svip_status_message(&mut message, true, false);
-        assert_eq!(message.as_deref(), Some("正在启用迅雷加速"));
+        assert_eq!(message.as_deref(), Some("download.xunlei.native"));
 
         update_svip_status_message(&mut message, true, true);
-        assert_eq!(message.as_deref(), Some("正在使用迅雷svip加速"));
+        assert_eq!(message.as_deref(), Some("download.xunlei.accelerating"));
 
         update_svip_status_message(&mut message, false, false);
-        assert!(message.is_none());
+        assert_eq!(message.as_deref(), Some("download.xunlei.native"));
     }
 
     #[test]
@@ -2159,7 +2294,6 @@ mod tests {
         assert!(task.status_message.is_some());
     }
 
-    #[cfg(windows)]
     #[test]
     fn isolated_proxy_uses_a_private_server_process_name() {
         let official = "DownloadSDKServer.exe"
@@ -2174,7 +2308,7 @@ mod tests {
         ]
         .concat();
 
-        patch_proxy_server_name(&mut image).unwrap();
+        patch_proxy_server_name(&mut image, ISOLATED_SDK_SERVER_NAME).unwrap();
 
         let private = "AllDownSDKServer.exe"
             .encode_utf16()
@@ -2187,7 +2321,6 @@ mod tests {
             .any(|window| window == official));
     }
 
-    #[cfg(windows)]
     #[test]
     fn isolated_sdk_runtime_renames_only_its_server_and_keeps_dependencies() {
         let root = tempfile::tempdir().unwrap();
@@ -2208,7 +2341,7 @@ mod tests {
         std::fs::write(source.join("DownloadSDK.dll"), b"engine").unwrap();
         std::fs::write(source.join("xar").join("resource.bin"), b"resource").unwrap();
 
-        materialize_isolated_sdk_runtime(&source, &runtime).unwrap();
+        materialize_isolated_sdk_runtime(&source, &runtime, ISOLATED_SDK_SERVER_NAME).unwrap();
 
         assert!(runtime.join("DownloadSDKProxy.dll").is_file());
         assert!(runtime.join(ISOLATED_SDK_SERVER_NAME).is_file());
@@ -2219,7 +2352,6 @@ mod tests {
         );
     }
 
-    #[cfg(windows)]
     #[test]
     fn plugin_config_keeps_the_installed_source_but_loads_an_isolated_runtime() {
         let root = tempfile::tempdir().unwrap();
@@ -2253,6 +2385,44 @@ mod tests {
             .with_file_name(ISOLATED_SDK_SERVER_NAME)
             .is_file());
         assert_eq!(runtime.client_version, "25.1.13.1634");
+        std::fs::write(source.join("DownloadSDK.dll"), b"updated engine").unwrap();
+        let updated = isolated_plugin_config(
+            Some(&persisted_path),
+            XunleiPluginConfig {
+                sdk_path: source_proxy.clone(),
+                client_version: "25.1.13.1634".into(),
+            },
+        )
+        .unwrap();
+        assert_ne!(
+            runtime.sdk_path, updated.sdk_path,
+            "core SDK changes invalidate the runtime even if the version is unchanged"
+        );
+        let preview = isolated_plugin_config(
+            Some(&persisted_path),
+            XunleiPluginConfig {
+                sdk_path: source_proxy,
+                client_version: "new/build:preview".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            preview.sdk_path.parent().unwrap().parent().unwrap(),
+            persisted_path
+                .parent()
+                .unwrap()
+                .join("xunlei-native-runtime")
+        );
+        assert_eq!(
+            preview
+                .sdk_path
+                .parent()
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .len(),
+            32
+        );
     }
 
     #[tokio::test]
@@ -2447,10 +2617,7 @@ mod tests {
         use crate::cloud::CredentialStore;
         use std::io::Read as _;
 
-        assert_eq!(
-            std::env::var("VERSADOWN_LIVE_CLOUD").as_deref(),
-            Ok("1")
-        );
+        assert_eq!(std::env::var("VERSADOWN_LIVE_CLOUD").as_deref(), Ok("1"));
         let app_data = std::env::var_os("VERSADOWN_XUNLEI_SESSION_ROOT")
             .map(PathBuf::from)
             .expect("use an explicitly isolated session directory for the live test");

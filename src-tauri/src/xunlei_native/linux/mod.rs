@@ -16,8 +16,25 @@ pub(super) fn start_engine(
     session: NativeEngineSession,
 ) -> Result<LinuxWorkerEngine, NativeEngineError> {
     let runtime = runtime::discover_best_runtime().ok_or(NativeEngineError::Unavailable)?;
-    if !runtime.supports_axdl_bridge() {
-        return Err(NativeEngineError::Incompatible);
-    }
     worker_engine::LinuxWorkerEngine::start(runtime, session)
+}
+
+/// The disposable worker checks exports and initializes the SDK. Detection
+/// uses no account or download and does not depend on a release allowlist.
+pub(super) fn engine_status() -> super::XunleiEngineStatus {
+    let Some(runtime) = runtime::discover_best_runtime() else {
+        return super::XunleiEngineStatus::unavailable(false, "not_installed");
+    };
+    let version = runtime.version.clone();
+    let reason = match worker_engine::LinuxWorkerEngine::probe(runtime) {
+        Ok(()) => None,
+        Err(NativeEngineError::Incompatible) => Some("unsupported_version"),
+        Err(_) => Some("unavailable"),
+    };
+    super::XunleiEngineStatus {
+        detected: true,
+        available: reason.is_none(),
+        version: Some(version),
+        reason,
+    }
 }

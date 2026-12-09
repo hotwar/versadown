@@ -5,6 +5,7 @@ import { proxyMode, withProxyMode } from '../lib/proxyMode';
 import { effectiveDownloadDirectory } from '../lib/downloadDirectory';
 import { getThemeMode, setThemeMode, subscribeTheme, themeOptions, ThemeMode } from '../lib/theme';
 import { localeMetadata, useTranslation } from '../i18n';
+import { XunleiEngineDetection } from './XunleiEngineDetection';
 import { AgentAccessSettings } from './AgentAccessSettings';
 import { SelectField, PathField, InputPicker, PageFeedback, RadioOption, Tooltip, useFeedback } from '../ui';
 import { SettingGroup, SettingsForm, SettingsField, SettingsSaveButton } from './settings/SettingGroup';
@@ -45,6 +46,7 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
   const { feedback: notice, publish: publishLocal, clear: clearNotice } = { general, transfer, network, advanced }[active];
   const themeMode = useSyncExternalStore(subscribeTheme, getThemeMode, getThemeMode);
   const previousManualTheme = useRef<ThemeMode>(themeMode === 'auto' ? 'silver' : themeMode);
+  const [xunleiAvailable, setXunleiAvailable] = useState(false);
   const [showRpcToken, setShowRpcToken] = useState(false);
   const [rateInputs, setRateInputs] = useState({ overallDownloadLimit: rateText(initial.aria2.overallDownloadLimit), p2pUploadLimit: rateText(initial.aria2.p2pUploadLimit), cloudUploadLimit: rateText(initial.cloudUploadLimit) });
   const [ai, setAi] = useState(initial.ai);
@@ -82,17 +84,19 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
     else publishLocal(message, kind, { details, replace: kind === 'working' });
   }
   function title(group: SettingsGroupId) {
+    if (group === 'xunlei') return t('settings.xunlei.title');
     const names = { directory: 'location', desktop: 'desktop', integration: 'integration', cleanup: 'cloud', concurrency: 'concurrency', bt: 'bt', bandwidth: 'bandwidth', proxy: 'proxy', cookie: 'video', rpc: 'rpc', logging: 'diagnostics' } as const;
     return t(`ui.settings.${names[group]}`);
   }
   async function saveGroup(group: SettingsGroupId, patch?: SettingsPatch) {
+    if (group === 'xunlei' && !xunleiAvailable) return false;
     const groupTitle = title(group);
     publish(t('ui.settings.savingGroup', { group: groupTitle }), 'working');
     try { await save(group, patch); publish(t('ui.settings.savedGroup', { group: groupTitle }), 'success'); return true; }
     catch (error) { publish(t('ui.settings.failedGroup', { group: groupTitle, reason: reasonText(error) }), 'error'); if (group === 'directory') setDirectoryError(reasonText(error)); return false; }
   }
   function actions(group: SettingsGroupId) {
-    return <div className="vd-setting-actions"><SettingsSaveButton disabled={saving !== null}>{saving === group ? t('common.saving') : t('ui.settings.saveGroup', { group: title(group) })}</SettingsSaveButton>{isDirty(group) && <span className="vd-setting-draft-status">{t('ui.settings.unsaved')}</span>}</div>;
+    return <div className="vd-setting-actions"><SettingsSaveButton disabled={saving !== null || (group === 'xunlei' && !xunleiAvailable)}>{saving === group ? t('common.saving') : t('ui.settings.saveGroup', { group: title(group) })}</SettingsSaveButton>{isDirty(group) && <span className="vd-setting-draft-status">{t('ui.settings.unsaved')}</span>}</div>;
   }
   const invalidForm = (details?: readonly string[]) => publish(t('ui.settings.checkFields'), 'error', details?.join('\n'));
   const field = (label: string, value: string | number, change: (value: string) => void, props: Record<string, unknown> = {}) => <SettingsField label={label} value={value} onChange={event => change(event.target.value)} {...props} />;
@@ -226,6 +230,7 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
         </SettingsForm></SettingGroup>
       </div>
       <div hidden={active !== 'advanced'}>
+        <SettingGroup title={t('settings.xunlei.title')} disclosure><XunleiEngineDetection onAvailabilityChange={setXunleiAvailable} /><SettingsForm onSubmit={() => void saveGroup('xunlei')}><label className="vd-setting-toggle"><input type="checkbox" checked={draft.xunleiNativeEnabled ?? true} disabled={!xunleiAvailable} onChange={event => edit('xunlei', { xunleiNativeEnabled: event.target.checked })} />{t('settings.xunlei.enabled')}</label><p className="vd-setting-hint">{t('settings.xunlei.description')}</p>{actions('xunlei')}</SettingsForm></SettingGroup>
         <SettingGroup title={t('settings.agent.title')} disclosure><AgentAccessSettings initial={initial.agentAccess} onSave={configureAgentAccess} onNotice={value => publish(value.message, value.kind)} /></SettingGroup>
         <SettingGroup title={t('ui.settings.privacy')} disclosure><SettingsForm onSubmit={() => void savePrivacy()}><label className="vd-setting-toggle"><input type="checkbox" aria-label={t('settings.privacy.enabled')} aria-describedby={privacyHintId} checked={privacyEnabled} disabled={privacyBusy} onChange={event => void togglePrivacy(event.target.checked)} /><span>{t('settings.privacy.enabled')}<small id={privacyHintId}>{t('settings.privacy.description')}</small></span></label><fieldset className="vd-privacy-fields" hidden={!privacyEnabled} disabled={!privacyEnabled || privacyBusy}><div className="vd-setting-fields">
           {passwordConfigured && field(t('settings.privacy.currentPassword'), currentPassword, setCurrentPassword, { type: 'password', autoComplete: 'current-password' })}
@@ -241,7 +246,7 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
             onChange={value => changeAi({ model: value })} error={aiError.model} disabled={!ai.enabled || aiBusy}
             action={{ label: t('ui.settings.loadModels'), icon: 'refresh', showLabel: true, busy: aiLoading, disabled: !loadAiModels, onClick: () => void fetchModels() }} />
         </fieldset><div className="vd-setting-actions"><SettingsSaveButton disabled={aiBusy || !saveAiSettings}>{aiSaving ? t('common.saving') : t('ui.settings.saveGroup', { group: t('ui.settings.ai') })}</SettingsSaveButton></div></SettingsForm></SettingGroup>
-        <SettingGroup title={t('ui.settings.rpc')} disclosure><SettingsForm onSubmit={() => void saveGroup('rpc', { aria2: { rpcToken: draft.aria2.rpcToken.trim() } })} onInvalid={invalidForm}><div className="vd-setting-fields">{ariaField('rpcPort', 'rpc', t('settings.aria2.rpcPort'), { min: 1024, max: 65535 })}<label><span>{t('settings.aria2.rpcTokenOptional')}</span><span className="vd-secret-control"><input aria-label={t('settings.aria2.rpcToken')} type={showRpcToken ? 'text' : 'password'} autoComplete="new-password" value={draft.aria2.rpcToken} onChange={event => edit('rpc', { aria2: { rpcToken: event.target.value } })} /><Tooltip content={showRpcToken ? t('settings.aria2.hideToken') : t('settings.aria2.showToken')}><button type="button" aria-label={showRpcToken ? t('settings.aria2.hideToken') : t('settings.aria2.showToken')} onClick={() => setShowRpcToken(value => !value)}><Eye visible={showRpcToken} /></button></Tooltip></span></label></div>{actions('rpc')}</SettingsForm></SettingGroup>
+        <SettingGroup title={t('ui.settings.rpc')} disclosure><p className="vd-setting-hint">{t('settings.aria2.rpcHelp')}</p><SettingsForm onSubmit={() => void saveGroup('rpc', { aria2: { rpcToken: draft.aria2.rpcToken.trim() } })} onInvalid={invalidForm}><div className="vd-setting-fields">{ariaField('rpcPort', 'rpc', t('settings.aria2.rpcPort'), { min: 1024, max: 65535 })}<label><span>{t('settings.aria2.rpcTokenOptional')}</span><span className="vd-secret-control"><input aria-label={t('settings.aria2.rpcToken')} type={showRpcToken ? 'text' : 'password'} autoComplete="new-password" value={draft.aria2.rpcToken} onChange={event => edit('rpc', { aria2: { rpcToken: event.target.value } })} /><Tooltip content={showRpcToken ? t('settings.aria2.hideToken') : t('settings.aria2.showToken')}><button type="button" aria-label={showRpcToken ? t('settings.aria2.hideToken') : t('settings.aria2.showToken')} onClick={() => setShowRpcToken(value => !value)}><Eye visible={showRpcToken} /></button></Tooltip></span></label></div>{actions('rpc')}</SettingsForm></SettingGroup>
         <SettingGroup title={t('ui.settings.diagnostics')} disclosure><SettingsForm onSubmit={() => void saveGroup('logging')}><label className="vd-setting-toggle"><input type="checkbox" aria-label={t('settings.debugLogging')} aria-describedby={loggingHintId} checked={draft.aria2.debugLogging} onChange={event => edit('logging', { aria2: { debugLogging: event.target.checked } })} /><span>{t('settings.debugLogging')}<small id={loggingHintId}>{t('settings.debugLogging.description')}</small></span></label>{actions('logging')}</SettingsForm></SettingGroup>
       </div>
     </div>

@@ -1,7 +1,7 @@
 import { AgentConnectionInfo, AgentAccessSettings, AiSettings, AiSettingsInput, AppSettings, AppUpdate, CloudShareAccessCodeRequired, CloudShareBatchFailure, CloudShareBatchResult, ConfirmResource, DownloadEngineState, DownloadGlobalStat, DuplicateDownloadState, ParseDownloadResult, PrivacyTaskVisibility, QueueTask, ScanDownloadResult, TaskActionResult, TaskCommand } from './types';
 import { isWechatArticle, videoMessage } from './webVideo';
 import { shareFailureMessage } from '../i18n/shareFailureMessage';
-import type { ScanDownloadProgress, TaskNetwork, VideoPreview } from './types';
+import type { ScanDownloadProgress, TaskNetwork, VideoPreview, XunleiEngineStatus } from './types';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { ThemeId } from './theme';
 import { t, type TranslationKey } from '../i18n';
@@ -358,6 +358,7 @@ export async function getDownloadGlobalStat(): Promise<DownloadGlobalStat> {
 }
 
 export const defaultSettings: AppSettings = {
+  xunleiNativeEnabled: true,
   downloadDirectory: '',
   lastDownloadDirectory: '',
   useLastDownloadDirectory: false,
@@ -378,6 +379,11 @@ export const defaultSettings: AppSettings = {
 /** Links clicked in browsers that started or reached the app; each call takes them once. */
 export async function takeExternalLinks(): Promise<string[]> {
   return isTauriRuntime() ? invoke<string[]>('take_external_links') : [];
+}
+
+export async function getXunleiEngineStatus(): Promise<XunleiEngineStatus> {
+  return isTauriRuntime() ? invoke<XunleiEngineStatus>('get_xunlei_engine_status')
+    : { detected: false, available: false, reason: 'unsupported_platform' };
 }
 
 export async function getSettings(): Promise<AppSettings> {

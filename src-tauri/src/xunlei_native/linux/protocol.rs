@@ -117,6 +117,7 @@ pub(crate) enum WorkerAction {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "command", content = "payload", rename_all = "snake_case")]
 pub(crate) enum WorkerRequest {
+    Probe,
     Initialize(WorkerInitialization),
     Submit(WorkerSubmission),
     Poll { task_id: u32 },
@@ -128,6 +129,7 @@ pub(crate) enum WorkerRequest {
 impl fmt::Debug for WorkerRequest {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let command = match self {
+            Self::Probe => "probe",
             Self::Initialize(_) => "initialize",
             Self::Submit(_) => "submit",
             Self::Poll { .. } => "poll",

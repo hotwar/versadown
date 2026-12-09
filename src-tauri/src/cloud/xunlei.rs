@@ -98,6 +98,12 @@ mod tests {
             },
         );
         session.user_id = "user".into();
+        let fixtures: Value = serde_json::from_str(include_str!("../../../scripts/fixtures/xunlei-known-signatures.json")).unwrap();
+        let salts: Vec<String> = serde_json::from_value(fixtures[WEB_VERSION_CODE].clone()).unwrap();
+        session.profile.signing_recipe = Some(XunleiSigningRecipe {
+            signature: session.profile.signature_with_salts("1000000000000", &salts),
+            timestamp: "1000000000000".into(), salts,
+        });
         session.web_security.captcha_token = "personal-captcha".into();
         store
             .save("xunlei", &serde_json::to_vec(&session).unwrap())
@@ -457,7 +463,7 @@ mod tests {
                     .list_directory("0")
             },
             |phase| {
-                assert!(phase == auth_supervisor::RecoveryPhase::AuthFailure);
+                assert!(phase == auth_supervisor::RecoveryPhase::OperationVerification);
                 assert!(http.requests.lock().unwrap().is_empty());
                 session.web_security.expires_at = now() + 120;
                 session.web_security.captcha_token = "new-root".into();
@@ -503,7 +509,7 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_share_profile_does_not_recover_or_replace_personal_session() {
+    fn share_missing_signing_metadata_preserves_personal_session() {
         let store = credentials();
         let mut session: XunleiSession =
             serde_json::from_slice(&store.load("xunlei").unwrap().unwrap()).unwrap();
@@ -515,20 +521,12 @@ mod tests {
         store.save("xunlei", &original).unwrap();
 
         let http = Http::new(vec![json!({"files":[]})]);
-        let supervisor = auth_supervisor::AuthSupervisor::default();
-        let result = supervisor.run(
-            &store,
-            CloudProvider::Xunlei,
-            SessionWorkKind::Read,
-            |snapshot| {
-                provider_share_adapter(CloudProvider::Xunlei, snapshot, &http)?
-                    .inspect(&candidate())
-            },
-            |_| panic!("a local share compatibility error must not trigger account recovery"),
-        );
+        let result = provider_share_adapter(CloudProvider::Xunlei, &store, &http)
+            .unwrap()
+            .inspect(&candidate());
         assert!(matches!(
             result,
-            Err(QuarkError::XunleiVerificationUnavailable("xunlei_share_profile_unsupported"))
+            Err(QuarkError::XunleiVerificationUnavailable("metadata_missing"))
         ));
         assert!(http.requests.lock().unwrap().is_empty());
         assert_eq!(store.load("xunlei").unwrap().unwrap(), original);
@@ -537,52 +535,111 @@ mod tests {
     }
 
     #[test]
-    fn xunlei_share_19327_inspects_and_resolves_without_changing_personal_session() {
+    fn share_accepts_current_official_signing_metadata_without_a_version_allowlist() {
         for auth_method in [CloudAuthMethod::Web, CloudAuthMethod::Password] {
+            for version in ["1.93.27", "future-web-version", "future-recipe-version"] {
+                let credentials = credentials();
+                let mut session: XunleiSession =
+                    serde_json::from_slice(&credentials.load("xunlei").unwrap().unwrap()).unwrap();
+                session.profile.client_version = version.into();
+                session.profile.signing_recipe = None;
+                session.profile.user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)".into();
+                session.auth_method = auth_method;
+                session.web_security.captcha_sign = "official-captured-signature".into();
+                session.web_security.timestamp = (now() * 1000).to_string();
+                session.web_security.client_version = version.into();
+                session.web_security.package_name = WEB_PACKAGE.into();
+                if version == "future-recipe-version" {
+                    // A synthetic public graph and independent Python hashlib
+                    // proof exercise future versions without any version list.
+                    session.profile.signing_recipe = Some(XunleiSigningRecipe {
+                        salts: vec!["fixture-first".into(), "fixture-second".into()],
+                        timestamp: "1000000000000".into(),
+                        signature: "1.5b28152d5660ac142f60790a7bfff4f1".into(),
+                    });
+                    session.web_security.timestamp = "1".into();
+                }
+                let original = serde_json::to_vec(&session).unwrap();
+                credentials.save("xunlei", &original).unwrap();
+                let http = Http::new(vec![
+                    cap(),
+                    pass(),
+                    json!({"share_status":"OK","files":[{"id":"f1","kind":"drive#file","name":"file.txt","size":"7"}]}),
+                    cap(),
+                    json!({"share_status":"OK","file_info":{"id":"f1","kind":"drive#file","web_content_link":"https://cdn.example/original"}}),
+                ]);
+                let adapter = provider_share_adapter(CloudProvider::Xunlei, &credentials, &http).unwrap();
+                let ShareInspection::Plan(plan) = adapter.inspect(&candidate()).unwrap() else {
+                    panic!("the current official web profile must inspect shares")
+                };
+                assert_eq!(plan.entries.len(), 1);
+                assert_eq!(plan.entries[0].name, "file.txt");
+                assert_eq!(credentials.load("xunlei").unwrap().unwrap(), original);
+                let ShareResolution::Direct(direct) = adapter.resolve(&entry(plan)).unwrap() else {
+                    panic!("the inspected share must resolve with the current official web profile")
+                };
+                assert_eq!(direct.url, "https://cdn.example/original");
+                assert!(direct.headers.contains(&(
+                    "User-Agent".into(),
+                    session.profile.user_agent.clone(),
+                )));
+                assert_eq!(credentials.load("xunlei").unwrap().unwrap(), original);
+                let requests = http.requests.lock().unwrap();
+                assert_eq!(requests.len(), 5);
+                for index in [0, 3] {
+                    assert!(requests[index].url.ends_with("/v1/shield/captcha/init"));
+                    let body: Value =
+                        serde_json::from_str(requests[index].body.as_deref().unwrap()).unwrap();
+                    assert_eq!(body["action"], "GET:/drive/v1/share");
+                    assert_eq!(body["captcha_token"], "");
+                    assert_eq!(body["meta"]["client_version"], version);
+                    assert_eq!(body["meta"]["package_name"], WEB_PACKAGE);
+                    assert_eq!(body["meta"]["user_id"], "user");
+                    if version != "future-recipe-version" {
+                        assert_eq!(body["meta"]["captcha_sign"], "official-captured-signature");
+                        assert_eq!(body["meta"]["timestamp"], session.web_security.timestamp);
+                    } else {
+                        let timestamp = body["meta"]["timestamp"].as_str().unwrap();
+                        assert!(timestamp.parse::<u64>().unwrap() / 1000 >= now() - 5);
+                        assert_eq!(body["meta"]["captcha_sign"],
+                            session.profile.web_captcha_signature(timestamp).unwrap());
+                    }
+                }
+                assert!(requests[4].url.contains("pass_code_token=fresh-pass"));
+            }
+        }
+    }
+
+    #[test]
+    fn share_rejects_stale_or_mismatched_official_signing_metadata_before_network() {
+        for mismatch in ["expired", "version", "package", "timestamp"] {
             let credentials = credentials();
             let mut session: XunleiSession =
                 serde_json::from_slice(&credentials.load("xunlei").unwrap().unwrap()).unwrap();
-            session.profile.client_version = "1.93.27".into();
-            session.profile.user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)".into();
-            session.auth_method = auth_method;
+            session.profile.client_version = "future-web-version".into();
+            session.web_security.captcha_sign = "official-captured-signature".into();
+            session.web_security.timestamp = (now() * 1000).to_string();
+            session.web_security.client_version = session.profile.client_version.clone();
+            session.web_security.package_name = WEB_PACKAGE.into();
+            match mismatch {
+                "expired" => session.web_security.timestamp = ((now() - 301) * 1000).to_string(),
+                "version" => session.web_security.client_version = "other-version".into(),
+                "package" => session.web_security.package_name = "other-package".into(),
+                _ => session.web_security.timestamp = "invalid".into(),
+            }
             let original = serde_json::to_vec(&session).unwrap();
             credentials.save("xunlei", &original).unwrap();
-            let http = Http::new(vec![
-                cap(),
-                pass(),
-                json!({"share_status":"OK","files":[{"id":"f1","kind":"drive#file","name":"file.txt","size":"7"}]}),
-                cap(),
-                json!({"share_status":"OK","file_info":{"id":"f1","kind":"drive#file","web_content_link":"https://cdn.example/original"}}),
-            ]);
-            let adapter = provider_share_adapter(CloudProvider::Xunlei, &credentials, &http).unwrap();
-            let ShareInspection::Plan(plan) = adapter.inspect(&candidate()).unwrap() else {
-                panic!("the current official web profile must inspect shares")
+            let http = Http::new(vec![]);
+            let result = provider_share_adapter(CloudProvider::Xunlei, &credentials, &http)
+                .unwrap().inspect(&candidate());
+            let expected = match mismatch {
+                "expired" => "metadata_expired",
+                "timestamp" => "timestamp_invalid",
+                _ => "metadata_missing",
             };
-            assert_eq!(plan.entries.len(), 1);
-            assert_eq!(plan.entries[0].name, "file.txt");
+            assert!(matches!(result, Err(QuarkError::XunleiVerificationUnavailable(code)) if code == expected));
+            assert!(http.requests.lock().unwrap().is_empty());
             assert_eq!(credentials.load("xunlei").unwrap().unwrap(), original);
-            let ShareResolution::Direct(direct) = adapter.resolve(&entry(plan)).unwrap() else {
-                panic!("the inspected share must resolve with the current official web profile")
-            };
-            assert_eq!(direct.url, "https://cdn.example/original");
-            assert!(direct.headers.contains(&(
-                "User-Agent".into(),
-                session.profile.user_agent.clone(),
-            )));
-            assert_eq!(credentials.load("xunlei").unwrap().unwrap(), original);
-            let requests = http.requests.lock().unwrap();
-            assert_eq!(requests.len(), 5);
-            for index in [0, 3] {
-                assert!(requests[index].url.ends_with("/v1/shield/captcha/init"));
-                let body: Value =
-                    serde_json::from_str(requests[index].body.as_deref().unwrap()).unwrap();
-                assert_eq!(body["action"], "GET:/drive/v1/share");
-                assert_eq!(body["captcha_token"], "");
-                assert_eq!(body["meta"]["client_version"], "1.93.27");
-                assert_eq!(body["meta"]["package_name"], WEB_PACKAGE);
-                assert_eq!(body["meta"]["user_id"], "user");
-            }
-            assert!(requests[4].url.contains("pass_code_token=fresh-pass"));
         }
     }
 
@@ -1199,7 +1256,7 @@ impl XunleiShareAdapter<'_> {
             .credentials
             .load("xunlei")?
             .ok_or(QuarkError::NotAuthorized)?;
-        let session: XunleiSession =
+        let mut session: XunleiSession =
             serde_json::from_slice(&bytes).map_err(|_| QuarkError::Storage)?;
         if session.access_token.is_empty() {
             return Err(QuarkError::NotAuthorized);
@@ -1210,20 +1267,11 @@ impl XunleiShareAdapter<'_> {
         {
             return Err(QuarkError::WebAuthorizationRequired);
         }
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis()
-            .to_string();
-        let signature = session
-            .profile
-            .web_captcha_signature(&timestamp)
-            .ok_or(QuarkError::XunleiVerificationUnavailable(
-                "xunlei_share_profile_unsupported",
-            ))?;
         if session.expires_at <= now() {
             return Err(QuarkError::AuthorizationExpired);
         }
+        session.prepare_signing_metadata()?;
+        let security = &session.web_security;
         let mut client = XunleiShareSession {
             http: self.http,
             headers: BTreeMap::from([
@@ -1239,8 +1287,9 @@ impl XunleiShareAdapter<'_> {
             ]),
             user_agent: session.profile.user_agent.clone(),
         };
-        // A fresh share action context never reuses or persists personal CAPTCHA state.
-        let value=client.request("POST",format!("{AUTH}/v1/shield/captcha/init"),Some(json!({"client_id":session.profile.client_id,"device_id":session.profile.device_id,"captcha_token":"","action":"GET:/drive/v1/share","meta":{"package_name":session.profile.package_name,"client_version":session.profile.client_version,"captcha_sign":signature,"timestamp":timestamp,"user_id":session.user_id}})))?;
+        // Shares use the same verified signing metadata as personal operations,
+        // but request a separate ticket and never replace the personal session.
+        let value=client.request("POST",format!("{AUTH}/v1/shield/captcha/init"),Some(json!({"client_id":session.profile.client_id,"device_id":session.profile.device_id,"captcha_token":"","action":"GET:/drive/v1/share","meta":{"package_name":security.package_name,"client_version":security.client_version,"captcha_sign":security.captcha_sign,"timestamp":security.timestamp,"user_id":session.user_id}})))?;
         client
             .headers
             .insert("X-Captcha-Token".into(), required(&value, "captcha_token")?);
@@ -1859,88 +1908,6 @@ const DRIVE: &str = "https://api-pan.xunlei.com";
 const WEB_VERSION_CODE: &str = "1.92.98";
 const WEB_CLIENT_ID: &str = "Xqp0kJBXWhwaTpB6";
 const WEB_PACKAGE: &str = "pan.xunlei.com";
-// Verified 2026-09-10 against the official module1618 signer and module25's
-// pub1iwjKbiXrwP9i86t19Ao0HtnZnkjCjZk chain, using independent JS vectors.
-// Source: utils-async.413fd3b1f17c7388b322.js and
-// utils-initial.38a2added9b0686c9067.js on static-pan.xunlei.com.
-// This is the public `filters` algorithm, not the separate dynamic-salt branch.
-const WEB_SIGNATURE_SALTS: [&str; 15] = [
-    "rgui",
-    "GBbHjL+W3+IJcgUgydd8zuV2hrhnID9yPI",
-    "KRDkNzr29JqPNUq2mxw+YFtueKYZlzmWJIaHkj3NSh/ogclHVm",
-    "JMGo+UYkPo6/I4s1enZg",
-    "ZcfXzUZq+yx9VKk1fV4xAQhq+TwyE42MP7JXORDQy",
-    "Z",
-    "WCvfOrvOIFJWrKDen7WBq17dX",
-    "3J07h/7",
-    "Im3qdyHl9DZH",
-    "Jg",
-    "Y+KS",
-    "/1lcxUF8",
-    "C",
-    "GVEo",
-    "8k4v5dntCyPof87pZ0gc/EixX3qv5RxoaGzZ",
-];
-// Official pan.xunlei.com 1.93.6, utils-initial.f800c7326181a3f081fe.js:
-// filters.pubmtQgYZVqqN7uXVBgJsabTHcrjkRqS9XC. The chain's final
-// pubYvy... delegate returns its input unchanged; these are the ten MD5 rounds.
-const WEB_SIGNATURE_SALTS_1936: [&str; 10] = [
-    "hHx0aqfr+FQxmZZFd8uC",
-    "yCv9LPWcueqAqyAf0",
-    "4eXtCtkptUMWj0PHm+k6PlBQ8MLxub1yhPhhHYseH6JbG",
-    "CUO7z+eyFzwGn6yDreEVZdOTWJdInHLbLgmIyfm9YuQ8Op",
-    "NvvziNyP",
-    "tPlbjA7+D5m+Ex4A5j/r3YFzrYvS4GVyZZdObvm6v96P2qZ13Yoj",
-    "IW3GOz",
-    "86Qw6R3FFacF",
-    "/icv8Er",
-    "ydvTBcED6CZWZ/JvIA0txHGGqplHXpDKf2Oy95",
-];
-// Official pan.xunlei.com 1.93.22, verified 2026-11-03 against
-// utils-initial.f23af17a7de85831b2fa.js, module 47's
-// pubcDq1NhpQpJdHLOWFKjCkWqT5G22jzTPW. These are its eleven MD5 rounds.
-const WEB_SIGNATURE_SALTS_19322: [&str; 11] = [
-    "MPU73ZbElcZF7JedNMcGuyTMntNnS/mU2",
-    "lhQAQ0OOC24YAVLh1gypuQMq/L/Ptfpxl8",
-    "JC",
-    "Ec4WmtmExQdeUHcmad1IVqc",
-    "WDvgJcYwX8bX2/IMstopPNhLR2dN7F",
-    "kK5LVVja3fq1roF9NVBSu/Bh4dkr1wXfd2fzQ",
-    "quG9",
-    "IAIbdVy/QfeYL1jRWtH",
-    "+0chaj/F3RkLKJQoo0Ntpc8EWx6",
-    "MO4U9wvvDmigDsj3nl",
-    "jmN3FbGRU9AuQbk33mAdimq",
-];
-// Official pan.xunlei.com 1.93.24, utils-initial.ddef3a9e719ae0793f69.js,
-// module 30 (code-res), pubguaFIj6W50w0U7t6gIfxVSqP4VppjTgR.
-const WEB_SIGNATURE_SALTS_19324: [&str; 12] = [
-    "ozbRAVToaQ8Wq5DH7Jn",
-    "D3iC1",
-    "YqFjx0uc",
-    "AVYZ2uMkJa3/OuVs85/M",
-    "s690MneC4LYfrcu+",
-    "Cth/UmT76igaOhRRmMHnLSvjSeTrvi2",
-    "1DrjvWQh+l4fdKqD0/DBYbqJAeZES",
-    "PY1Z9j2rzBOb4aTfdQf/",
-    "XTBzwAlzlzNMqAbcGy5qqd8WnCZk2IP2ZVX",
-    "2BnvqFgo9MODPk8pJK97",
-    "zWH1xTadmtNTwNq",
-    "WDZ5DOCCBaLSjhtSniGaaGerOs+xx56d",
-];
-// Official pan.xunlei.com 1.93.27, verified 2026-11-12 against
-// utils-initial.1004aab905b24bdff710.js, module 19 (code-res),
-// pubr4t5YvDSgoNextgrrrqGdWSmfiobH7HW. These are its eight MD5 rounds.
-const WEB_SIGNATURE_SALTS_19327: [&str; 8] = [
-    "OTd",
-    "dpa5yu9eZozljPAxdoifKTMmIB3B7w4zeeIlOkV7O6nvTqmoUQ",
-    "Zsr/gMYbIXlesd1hgPRse",
-    "fv3z67ucieYJyQ/O1GkUO6/f7Z70F4akQI0/+3NhRJiZ",
-    "9",
-    "Mz40bQQFFdwomZ771jTbjJQRFK2oBYW1l2QG3YBImunEV1w9O3rtzt23wydwlfWSU",
-    "3oneILxV1DnwTfcZ8ADsAznWogxfAMCfr3zZxzf6ydTNDfUH7Nbqt8M",
-    "HYCilAL9kGJN",
-];
 /// Non-secret identity values captured from the official browser/QR flow.
 /// They are retained because Xunlei binds refresh and drive calls to that
 /// profile; callers must never fabricate a replacement profile.
@@ -1955,6 +1922,18 @@ pub struct XunleiClientProfile {
     pub client_version: String,
     pub package_name: String,
     pub user_agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signing_recipe: Option<XunleiSigningRecipe>,
+}
+
+/// Public signing steps read from the current official webpage, bound to its
+/// account/device profile by a server-accepted captcha exchange. This contains
+/// no executable JavaScript. Recheck the proof when loading a saved profile.
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub struct XunleiSigningRecipe {
+    salts: Vec<String>,
+    timestamp: String,
+    signature: String,
 }
 
 /// Browser-only context selected from the official Xunlei web session. These
@@ -2004,56 +1983,55 @@ impl fmt::Debug for XunleiWebContext {
 }
 
 impl XunleiClientProfile {
+    fn signature_with_salts(&self, timestamp: &str, salts: &[String]) -> String {
+        let mut value = format!("{}{}{}{}{}", self.client_id, self.client_version,
+            self.package_name, self.device_id, timestamp);
+        for salt in salts {
+            value.push_str(salt);
+            value = format!("{:x}", md5::compute(value.as_bytes()));
+        }
+        format!("1.{value}")
+    }
+
+    fn verified_signing_recipe(&self) -> Option<&XunleiSigningRecipe> {
+        let recipe = self.signing_recipe.as_ref()?;
+        (self.is_modern_web() && self.is_drive_complete()
+            && !recipe.salts.is_empty() && recipe.salts.len() <= 64
+            && recipe.salts.iter().all(|salt| !salt.is_empty() && salt.len() <= 256)
+            && !recipe.timestamp.is_empty()
+            && recipe.timestamp.bytes().all(|byte| byte.is_ascii_digit())
+            && self.signature_with_salts(&recipe.timestamp, &recipe.salts) == recipe.signature)
+            .then_some(recipe)
+    }
+
+    pub(crate) fn capture_signing_recipe(&mut self, salts: Vec<String>, security: &XunleiWebSecurity) {
+        if security.client_version != self.client_version || security.package_name != self.package_name {
+            return;
+        }
+        self.signing_recipe = Some(XunleiSigningRecipe {
+            salts, timestamp: security.timestamp.clone(), signature: security.captcha_sign.clone(),
+        });
+        if self.verified_signing_recipe().is_none() {
+            self.signing_recipe = None;
+        }
+    }
+
     pub fn is_modern_web(&self) -> bool {
         self.client_id == WEB_CLIENT_ID && self.package_name == WEB_PACKAGE
     }
 
-    /// Returns the version-pinned official webpage signature, when supported.
-    /// Unknown versions require the official bridge's fresh signing metadata.
+    /// Sign only with a graph proved by the current official authorization.
+    /// The page version is part of that proof, never a support allowlist.
     pub fn web_captcha_signature(&self, timestamp: &str) -> Option<String> {
-        if !self.supports_web_signature()
-            || timestamp.is_empty()
-            || !timestamp.bytes().all(|byte| byte.is_ascii_digit())
-        {
+        if timestamp.is_empty() || !timestamp.bytes().all(|byte| byte.is_ascii_digit()) {
             return None;
         }
-        Some(self.web_captcha_signature_with_known_salts(timestamp))
-    }
-
-    fn web_captcha_signature_with_known_salts(&self, timestamp: &str) -> String {
-        let mut current = format!(
-            "{}{}{}{}{}",
-            self.client_id, self.client_version, WEB_PACKAGE, self.device_id, timestamp
-        );
-        let salts: &[&str] = match self.client_version.as_str() {
-            "1.93.27" => &WEB_SIGNATURE_SALTS_19327,
-            "1.93.24" => &WEB_SIGNATURE_SALTS_19324,
-            "1.93.22" => &WEB_SIGNATURE_SALTS_19322,
-            "1.93.6" => &WEB_SIGNATURE_SALTS_1936,
-            _ => &WEB_SIGNATURE_SALTS,
-        };
-        for salt in salts {
-            current.push_str(salt);
-            current = format!("{:x}", md5::compute(current.as_bytes()));
-        }
-        format!("1.{current}")
-    }
-
-    #[cfg(test)]
-    pub(crate) fn captured_web_signature_matches_known_salts(
-        &self,
-        timestamp: &str,
-        signature: &str,
-    ) -> bool {
-        !timestamp.is_empty()
-            && timestamp.bytes().all(|byte| byte.is_ascii_digit())
-            && signature == self.web_captcha_signature_with_known_salts(timestamp)
+        let recipe = self.verified_signing_recipe()?;
+        Some(self.signature_with_salts(timestamp, &recipe.salts))
     }
 
     fn supports_web_signature(&self) -> bool {
-        self.is_modern_web()
-            && matches!(self.client_version.as_str(), WEB_VERSION_CODE | "1.93.6" | "1.93.22" | "1.93.24" | "1.93.27")
-            && !self.device_id.is_empty()
+        self.verified_signing_recipe().is_some()
     }
     /// Headers accepted by the drive APIs.  The official browser does not
     /// expose a client secret, but it does supply these identity fields with a
@@ -2086,8 +2064,81 @@ impl fmt::Debug for XunleiClientProfile {
     }
 }
 
+#[cfg(test)]
+mod captured_signing_tests {
+    use super::*;
+
+    fn captured_profile() -> XunleiClientProfile {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../scripts/fixtures/xunlei-signing-1.93.44.json"
+        )).unwrap();
+        let mut profile = XunleiClientProfile {
+            client_id: WEB_CLIENT_ID.into(), client_version: "1.93.44".into(),
+            package_name: WEB_PACKAGE.into(), device_id: "proof-device".into(),
+            user_agent: "fixture-browser".into(), ..Default::default()
+        };
+        profile.capture_signing_recipe(serde_json::from_value(fixture["salts"].clone()).unwrap(),
+            &XunleiWebSecurity { client_version: profile.client_version.clone(),
+                package_name: profile.package_name.clone(), timestamp: "1000000000000".into(),
+                // Independent Node crypto vector using the recorded public graph.
+                captcha_sign: "1.f1896e28341b89f53e35b0cf279138ab".into(), ..Default::default() });
+        profile
+    }
+
+    #[test]
+    fn captured_recipe_renews_after_five_minutes_and_binds_the_original_profile() {
+        let profile = captured_profile();
+        assert!(profile.signing_recipe.is_some());
+        assert_eq!(profile.web_captcha_signature("2000000000000").as_deref(),
+            Some("1.20e116700f40a32076336f8a7c58f5df"));
+        let restored: XunleiClientProfile = serde_json::from_slice(&serde_json::to_vec(&profile).unwrap()).unwrap();
+        assert_eq!(restored.web_captcha_signature("2000000000000"), profile.web_captcha_signature("2000000000000"));
+        for field in ["device", "version", "client"] {
+            let mut changed = profile.clone();
+            match field { "device" => changed.device_id.push('x'), "version" => changed.client_version.push('x'), _ => changed.client_id.push('x') }
+            assert!(changed.web_captcha_signature("2000000000000").is_none());
+        }
+        let mut bad = profile.clone();
+        bad.signing_recipe.as_mut().unwrap().salts[0].push('x');
+        assert!(bad.web_captcha_signature("2000000000000").is_none());
+    }
+
+    #[test]
+    fn expired_capture_can_obtain_a_fresh_post_files_ticket_without_relogin() {
+        struct Http(std::sync::Mutex<Vec<CloudHttpRequest>>);
+        impl CloudHttpTransport for Http {
+            fn send(&self, request: CloudHttpRequest) -> Result<CloudHttpResponse, QuarkError> {
+                let captcha = request.url.ends_with("/v1/shield/captcha/init");
+                if captcha {
+                    let body: Value = serde_json::from_str(request.body.as_deref().unwrap()).unwrap();
+                    assert_eq!(body["action"], "POST:/drive/v1/files");
+                    let timestamp = body["meta"]["timestamp"].as_str().unwrap();
+                    assert!(timestamp.parse::<u64>().unwrap() / 1000 > now() - 5);
+                    assert_eq!(body["meta"]["captcha_sign"], captured_profile().web_captcha_signature(timestamp).unwrap());
+                } else {
+                    assert_eq!(request.method, "POST");
+                    assert_eq!(request.headers["X-Captcha-Token"], "fresh-post-ticket");
+                }
+                self.0.lock().unwrap().push(request);
+                Ok(CloudHttpResponse { status: 200, body: if captcha {
+                    r#"{"captcha_token":"fresh-post-ticket","expires_in":600}"#
+                } else { r#"{"id":"created-directory"}"# }.into(), ..Default::default() })
+            }
+        }
+        let mut session = XunleiSession::refresh("", captured_profile());
+        session.access_token = "fixture-access".into(); session.user_id = "fixture-user".into();
+        session.expires_at = now() + 3600;
+        session.web_security = XunleiWebSecurity { captcha_token: "expired-root".into(),
+            expires_at: 1, action: "GET:/drive/v1/files".into(), ..Default::default() };
+        assert!(session.can_prepare_operation_verification());
+        let http = Http(Default::default());
+        XunleiClient::new(session, &http).mkdir("0", "verification-fixture").unwrap();
+        assert_eq!(http.0.lock().unwrap().len(), 2);
+    }
+}
+
 /// Captured from the official captcha service for the same account/device.
-/// Rust can renew signatures for the verified webpage version. Other versions
+/// Rust can renew signatures with a verified signing recipe. Without a recipe,
 /// retain the bridge's signature with its original timestamp for bounded reuse.
 #[derive(Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
@@ -2166,17 +2217,49 @@ impl fmt::Debug for XunleiSession {
 
 impl XunleiSession {
     pub(crate) fn can_prepare_operation_verification(&self) -> bool {
-        let at = now();
+        self.clone().prepare_signing_metadata().is_ok()
+    }
+
+    /// Personal operations and shares must use the same account/device profile
+    /// and original timestamp for a captured official signature. A verified
+    /// signing recipe can renew it without a webpage-version allowlist.
+    fn prepare_signing_metadata(&mut self) -> Result<(), QuarkError> {
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis()
+            .to_string();
+        if let Some(signature) = self.profile.web_captcha_signature(&timestamp) {
+            self.web_security.captcha_sign = signature;
+            self.web_security.timestamp = timestamp;
+            self.web_security.client_version = self.profile.client_version.clone();
+            self.web_security.package_name = self.profile.package_name.clone();
+        }
         let security = &self.web_security;
-        self.profile.supports_web_signature()
-            || (!security.captcha_sign.is_empty()
-                && !security.client_version.is_empty()
-                && security.package_name == self.profile.package_name
-                && security.timestamp.parse::<u64>().is_ok_and(|millis| {
-                    let signed_at = millis / 1000;
-                    signed_at <= at.saturating_add(30)
-                        && at.saturating_sub(signed_at) <= 300
-                }))
+        if !self.profile.is_modern_web()
+            || security.captcha_sign.is_empty()
+            || security.timestamp.is_empty()
+            || security.client_version.is_empty()
+            || security.client_version != self.profile.client_version
+            || security.package_name != self.profile.package_name
+        {
+            return Err(QuarkError::XunleiVerificationUnavailable("metadata_missing"));
+        }
+        // Profiles without a recipe retain the bridge's signature/timestamp pair for
+        // bounded reuse. Never attach a new timestamp to an observed signature.
+        let signed_at = security
+            .timestamp
+            .parse::<u64>()
+            .map(|millis| millis / 1000)
+            .map_err(|_| QuarkError::XunleiVerificationUnavailable("timestamp_invalid"))?;
+        let at = now();
+        if signed_at > at.saturating_add(30) {
+            return Err(QuarkError::XunleiVerificationUnavailable("timestamp_invalid"));
+        }
+        if at.saturating_sub(signed_at) > 300 {
+            return Err(QuarkError::XunleiVerificationUnavailable("metadata_expired"));
+        }
+        Ok(())
     }
 
     /// Background validation only probes the root directory. Keep an
@@ -2362,6 +2445,45 @@ impl<'a, T: CloudHttpTransport> XunleiClient<'a, T> {
 
     pub fn session(&self) -> XunleiSession {
         self.session.borrow().clone()
+    }
+
+    /// Prove the official page's candidate recipe with the provider. The
+    /// captcha action describes an operation but does not execute it. Keep the
+    /// candidate private until a fresh signature obtains an accepted ticket.
+    pub fn verify_web_signing_recipe(&self, salts: Vec<String>) -> Result<(), QuarkError> {
+        let previous = self.session();
+        if !previous.profile.is_modern_web() || !previous.profile.is_drive_complete()
+            || salts.is_empty() || salts.len() > 64
+            || salts.iter().any(|salt| salt.is_empty() || salt.len() > 256)
+        {
+            return Err(QuarkError::XunleiVerificationUnavailable("metadata_missing"));
+        }
+        let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default().as_millis().to_string();
+        let mut candidate = previous.clone();
+        candidate.profile.signing_recipe = Some(XunleiSigningRecipe {
+            signature: candidate.profile.signature_with_salts(&timestamp, &salts),
+            timestamp, salts,
+        });
+        // An existing root token could make the provider skip signature
+        // validation. Probe with an empty token, as the official share flow does.
+        candidate.web_security = XunleiWebSecurity::default();
+        let probe = XunleiClient::new(candidate, self.http);
+        let mut verified = probe.refresh_web_captcha("POST:/drive/v1/files")?;
+        let root = &previous.web_security;
+        if !root.action.is_empty() && !root.captcha_token.is_empty() && root.expires_at > now() {
+            verified.action_tickets.insert("POST:/drive/v1/files".into(), XunleiActionTicket {
+                token: verified.web_security.captcha_token.clone(),
+                expires_at: verified.web_security.expires_at,
+            });
+            // Keep the accepted root ticket current for reads, while the
+            // independently verified write ticket is scoped to its action.
+            verified.web_security.captcha_token = root.captcha_token.clone();
+            verified.web_security.expires_at = root.expires_at;
+            verified.web_security.action = root.action.clone();
+        }
+        *self.session.borrow_mut() = verified;
+        Ok(())
     }
 
     fn is_browser_bearer_session(session: &XunleiSession) -> bool {
@@ -2818,39 +2940,8 @@ impl<'a, T: CloudHttpTransport> XunleiClient<'a, T> {
 
     fn refresh_web_captcha(&self, action: &str) -> Result<XunleiSession, QuarkError> {
         let mut session = self.session();
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis()
-            .to_string();
-        if let Some(signature) = session.profile.web_captcha_signature(&timestamp) {
-            session.web_security.captcha_sign = signature;
-            session.web_security.timestamp = timestamp;
-            session.web_security.client_version = session.profile.client_version.clone();
-            session.web_security.package_name = session.profile.package_name.clone();
-        }
+        session.prepare_signing_metadata()?;
         let security = &session.web_security;
-        if security.captcha_sign.is_empty()
-            || security.timestamp.is_empty()
-            || security.client_version.is_empty()
-            || security.package_name != session.profile.package_name
-        {
-            return Err(QuarkError::XunleiVerificationUnavailable("metadata_missing"));
-        }
-        // A local conservative reuse bound for unknown versions, not a claim
-        // about the provider's TTL. Supported profiles just generated a fresh
-        // pair; other profiles require a recent pair from the official bridge.
-        let signed_at = security
-            .timestamp
-            .parse::<u64>()
-            .map(|millis| millis / 1000)
-            .map_err(|_| QuarkError::XunleiVerificationUnavailable("timestamp_invalid"))?;
-        if signed_at > now().saturating_add(30) {
-            return Err(QuarkError::XunleiVerificationUnavailable("timestamp_invalid"));
-        }
-        if now().saturating_sub(signed_at) > 300 {
-            return Err(QuarkError::XunleiVerificationUnavailable("metadata_expired"));
-        }
         let response = self.http.send(CloudHttpRequest {
             method: "POST",
             url: format!("{AUTH}/v1/shield/captcha/init"),

@@ -2,7 +2,10 @@
 //! validate the candidate with the drive client, then persist atomically.
 use super::*;
 
-pub(crate) const INITIALIZE: &str = include_str!("xunlei_auth/observer.js");
+pub(crate) const INITIALIZE: &str = concat!(
+    include_str!("xunlei_auth/signing.js"), "\n",
+    include_str!("xunlei_auth/observer.js")
+);
 pub(crate) const PASSWORD: &str = include_str!("xunlei_auth/password.js");
 pub(crate) const SNAPSHOT: &str = r#"(() => {
   if (location.origin !== 'https://pan.xunlei.com') return {pending:true};
@@ -32,6 +35,7 @@ pub(super) fn complete(
         package_name: field("package_name")?,
         user_agent: field("user_agent")?,
         client_secret: String::new(),
+        signing_recipe: None,
     };
     if !profile.is_modern_web() || !profile.is_drive_complete() {
         return Err(CloudError::Provider("迅雷云盘插件需要更新".into()));
@@ -48,10 +52,25 @@ pub(super) fn complete(
     )?;
     session.web_security = serde_json::from_value(value["web_security"].clone())
         .map_err(|_| CloudError::InvalidResponse)?;
+    let salts = serde_json::from_value::<Vec<String>>(value["signing_salts"].clone())
+        .unwrap_or_default();
+    diagnostics::record_note("xunlei", "authorization_capability", None, "candidate",
+        &format!("recipe_steps={} observed_signature={} snapshot_fields={} bundle_chunks={} bundle_modules={} graph_ready={}", salts.len(),
+            !session.web_security.captcha_sign.is_empty(), value.as_object().map_or(0, |map| map.len()),
+            value["signing_diagnostic"]["chunks"].as_u64().unwrap_or(0),
+            value["signing_diagnostic"]["modules"].as_u64().unwrap_or(0),
+            value["signing_diagnostic"]["stage"].as_str() == Some("ready")));
     session.auth_method = input.auth_method;
     let client = xunlei::XunleiClient::new(session, http);
+    if let Err(error) = client.verify_web_signing_recipe(salts) {
+        diagnostics::record_cloud_error("xunlei", "authorization_capability", "post_files_ticket=false", &error);
+        return Err(error);
+    }
+    // A cached browser root ticket may have exceeded our conservative local
+    // lifetime. Prove the recipe first so root validation can renew that ticket.
     client.directory("0")?;
     let account = client.web_account()?;
+    diagnostics::record_note("xunlei", "authorization_capability", None, "verified", "post_files_ticket=true");
     save_provider_session(CloudProvider::Xunlei, store, &client.session())?;
     Ok(account)
 }
@@ -64,11 +83,21 @@ mod tests {
     }
     impl CloudHttpTransport for Root {
         fn send(&self, r: CloudHttpRequest) -> Result<CloudHttpResponse, CloudError> {
+            if r.method == "POST" {
+                assert!(r.url.ends_with("/v1/shield/captcha/init"));
+                let body: serde_json::Value = serde_json::from_str(r.body.as_deref().unwrap()).unwrap();
+                assert!(matches!(body["action"].as_str(), Some("POST:/drive/v1/files" | "GET:/drive/v1/files")));
+                if body["action"] == "POST:/drive/v1/files" { assert_eq!(body["captcha_token"], ""); }
+                else { assert_eq!(body["captcha_token"], "verified-post-ticket"); }
+                assert!(!body["meta"]["captcha_sign"].as_str().unwrap().is_empty());
+                let ticket = if body["action"] == "POST:/drive/v1/files" { "verified-post-ticket" } else { "verified-root-ticket" };
+                return Ok(CloudHttpResponse { status:200, body:serde_json::json!({"captcha_token":ticket,"expires_in":600}).to_string(), ..Default::default() });
+            }
             assert_eq!(r.method, "GET");
             let shares = r.url.starts_with("https://api-pan.xunlei.com/drive/v1/share/list?");
             assert!(shares || r.url.starts_with("https://api-pan.xunlei.com/drive/v1/files?"));
             assert_eq!(r.headers["Authorization"], "Bearer official-access");
-            assert_eq!(r.headers["X-Captcha-Token"], "official-ticket");
+            assert!(matches!(r.headers["X-Captcha-Token"].as_str(), "official-ticket" | "verified-root-ticket"));
             Ok(CloudHttpResponse {
                 status: if self.reject { 401 } else { 200 },
                 body: if self.reject {
@@ -89,7 +118,7 @@ mod tests {
             storage: serde_json::json!({
                 "schema":1,"user_id":"user","access_token":"official-access","expires_at":4_000_000_000u64,
                 "client_id":"Xqp0kJBXWhwaTpB6","device_id":"official-device","client_version":"future-version",
-                "package_name":"pan.xunlei.com","user_agent":"Official browser",
+                "package_name":"pan.xunlei.com","user_agent":"Official browser", "signing_salts":["fixture-step"],
                 "web_security":{"captcha_token":"official-ticket","expires_at":4_000_000_000u64,"action":"GET:/drive/v1/files",
                     "captcha_sign":"synthetic-signature","timestamp":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis().to_string(),
                     "client_version":"future-version","package_name":"pan.xunlei.com"}
@@ -137,6 +166,50 @@ mod tests {
         )
         .is_err());
         assert_eq!(store.load("xunlei").unwrap().unwrap(), b"previous");
+    }
+    #[test]
+    fn authorization_requires_a_server_accepted_fresh_signature_even_without_observed_metadata() {
+        struct Probe { reject: bool, requests: std::sync::Mutex<Vec<String>> }
+        impl CloudHttpTransport for Probe {
+            fn send(&self, r: CloudHttpRequest) -> Result<CloudHttpResponse, CloudError> {
+                self.requests.lock().unwrap().push(if r.method == "POST" {
+                    let body: serde_json::Value = serde_json::from_str(r.body.as_deref().unwrap()).unwrap();
+                    body["action"].as_str().unwrap().into()
+                } else { "validated-root".into() });
+                if self.reject && r.method == "POST" {
+                    return Ok(CloudHttpResponse { status:403, body:r#"{"error":"captcha_invalid"}"#.into(), ..Default::default() });
+                }
+                Root { reject:false }.send(r)
+            }
+        }
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../scripts/fixtures/xunlei-signing-1.93.44.json"
+        )).unwrap();
+        for (rejected, expired_root) in [(false, false), (true, false), (false, true)] {
+            let store = MemoryCredentialStore::default();
+            let mut input = candidate(CloudAuthMethod::Web);
+            input.storage["client_version"] = "1.93.44".into();
+            input.storage["device_id"] = "proof-device".into();
+            input.storage["signing_salts"] = fixture["salts"].clone();
+            input.storage["web_security"]["client_version"] = "1.93.44".into();
+            input.storage["web_security"]["timestamp"] = "".into();
+            input.storage["web_security"]["captcha_sign"] = "".into();
+            if expired_root { input.storage["web_security"]["expires_at"] = 1.into(); }
+            let http = Probe { reject:rejected, requests:Default::default() };
+            let result = complete(&input, &store, &http);
+            if rejected {
+                assert!(result.is_err());
+                assert!(store.load("xunlei").unwrap().is_none());
+                continue;
+            }
+            result.unwrap();
+            assert_eq!(*http.requests.lock().unwrap(), if expired_root {
+                vec!["POST:/drive/v1/files", "GET:/drive/v1/files", "validated-root"]
+            } else { vec!["POST:/drive/v1/files", "validated-root"] });
+            let saved: xunlei::XunleiSession = load_provider_session(CloudProvider::Xunlei, &store).unwrap();
+            assert!(saved.profile.signing_recipe.is_some());
+            assert!(saved.profile.web_captcha_signature("2000000000000").is_some());
+        }
     }
     #[test]
     fn incompatible_capture_has_the_requested_message() {

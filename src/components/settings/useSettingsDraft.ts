@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { AppSettings, Aria2Settings } from '../../lib/types';
 
 export type SettingsPatch = Partial<Omit<AppSettings, 'aria2'>> & { aria2?: Partial<Aria2Settings> };
-export type SettingsGroupId = 'directory' | 'desktop' | 'integration' | 'cleanup' | 'concurrency' | 'bt' | 'bandwidth' | 'proxy' | 'cookie' | 'rpc' | 'logging';
+export type SettingsGroupId = 'directory' | 'desktop' | 'integration' | 'cleanup' | 'concurrency' | 'bt' | 'bandwidth' | 'proxy' | 'cookie' | 'rpc' | 'logging' | 'xunlei';
 export type SaveSettings = (settings: AppSettings, patch?: SettingsPatch) => void | AppSettings | Promise<void | AppSettings>;
 
 export function mergeSettingsPatch(settings: AppSettings, patch: SettingsPatch): AppSettings {
@@ -22,6 +22,7 @@ function groupPatch(settings: AppSettings, group: SettingsGroupId): SettingsPatc
     case 'proxy': return { proxy: settings.proxy };
     case 'cookie': return { videoCookieFile: settings.videoCookieFile ?? '' };
     case 'rpc': return { aria2: { rpcPort: aria2.rpcPort, rpcToken: aria2.rpcToken } };
+    case 'xunlei': return { xunleiNativeEnabled: settings.xunleiNativeEnabled ?? true };
     case 'logging': return { aria2: { debugLogging: aria2.debugLogging } };
   }
 }

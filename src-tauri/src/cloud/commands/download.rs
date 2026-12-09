@@ -631,12 +631,16 @@ pub async fn queue_cloud_dispatch(
                     // configured proxy intact, including authentication and routing.
                     let current = crate::commands::download_submission_options(&state)
                         .map_err(|_| QuarkError::Storage)?;
-                    let configured_connections = state
-                        .settings
-                        .lock()
-                        .map_err(|_| QuarkError::Storage)?
-                        .aria2
-                        .max_connections_per_server;
+                    let (configured_connections, xunlei_native_enabled) = {
+                        let settings = state
+                            .settings
+                            .lock()
+                            .map_err(|_| QuarkError::Storage)?;
+                        (
+                            settings.aria2.max_connections_per_server,
+                            settings.xunlei_native_enabled,
+                        )
+                    };
                     configured.proxy = current.proxy;
                     let configured = if provider == CloudProvider::Quark {
                         let connections = crate::cloud::quark_initial_connection_count(
@@ -656,7 +660,9 @@ pub async fn queue_cloud_dispatch(
                     } else {
                         apply_cloud_download_policy(provider, configured_connections, configured)
                     };
-                    let fallback_notice = if provider == CloudProvider::Xunlei {
+                    let fallback_notice = if provider == CloudProvider::Xunlei
+                        && crate::xunlei_native::should_use_native(xunlei_native_enabled, &configured)
+                    {
                         use crate::xunlei_native::NativeSubmitError;
 
                         let resume_gid = configured.native_resume_gid.as_deref();
@@ -682,7 +688,6 @@ pub async fn queue_cloud_dispatch(
                                     crate::cloud::XunleiNativeDownloadFailure::SubmitFailed,
                                 ));
                             }
-                            #[cfg(target_os = "macos")]
                             Err(NativeSubmitError::ProxyCheckpoint) => {
                                 return Err(QuarkError::XunleiNativeDownload(
                                     crate::cloud::XunleiNativeDownloadFailure::ProxyCheckpoint,
@@ -2033,10 +2038,7 @@ mod tests {
         let notice = macos_xunlei_fallback_notice(None).unwrap();
         assert_eq!(
             notice,
-            format!(
-                "download.xunlei.unsupportedFallback:{}",
-                crate::xunlei_native::macos_supported_versions()
-            )
+            "download.xunlei.incompatibleFallback"
         );
         let completed = store
             .apply_transfer_snapshot(DownloadTask {
@@ -2100,10 +2102,7 @@ mod tests {
         let message = error.to_string();
         assert_eq!(
             message,
-            format!(
-                "download.xunlei.unsupportedCheckpoint:{}",
-                crate::xunlei_native::macos_supported_versions()
-            )
+            "download.xunlei.incompatibleCheckpoint"
         );
         assert_eq!(directory_download_failure_fields(&error).1, message);
         let failed = dispatch

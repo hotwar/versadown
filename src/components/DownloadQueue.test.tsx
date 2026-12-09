@@ -673,13 +673,13 @@ it('renders silent login recovery and native SVIP acceleration as non-error stat
   rerender(<DownloadQueue
     tasks={[{
       id: 'cloud-recovering', name: 'cloud.bin', source: 'cloud://xunlei/file-1', kind: 'cloud', status: 'downloading', progress: 39,
-      statusMessage: '正在使用迅雷svip加速', aria_gid: 'xunlei-native:42', download_speed: 512_000,
+      statusMessage: 'download.xunlei.accelerating', aria_gid: 'xunlei-native:4aa8c3e7-f41d-4d2e-bbb0-21a9f87000f1:42', download_speed: 512_000,
     }]}
     selectedTaskId={null}
     onSelect={() => {}}
     onCommand={() => {}}
   />);
-  expectStateDetails('cloud.bin', '迅雷网盘 · SVIP 加速');
+  expectStateDetails('cloud.bin', '迅雷网盘任务');
   expect(taskState('cloud.bin')).not.toHaveClass('state-failed');
   expect(screen.queryByText('正在使用迅雷svip加速')).not.toBeInTheDocument();
 });
@@ -1526,8 +1526,8 @@ it('emits details only after its right-click menu item is selected', async () =>
 });
 
 it.each([
-  ['download.xunlei.native', '迅雷原生通道'],
-  ['download.xunlei.accelerating', '迅雷会员通道'],
+  ['download.xunlei.native', '迅雷网盘任务'],
+  ['download.xunlei.accelerating', '迅雷网盘任务'],
 ])('localizes the Mac native channel status %s', (statusMessage, label) => {
   render(<DownloadQueue tasks={[{ id: 'native', name: 'file.bin', source: 'cloud://xunlei/file', kind: 'cloud', status: 'downloading', progress: 20, statusMessage }]}
     selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
@@ -1543,9 +1543,9 @@ it('marks a public MEGA link download that uses the account quota', () => {
 });
 
 it('keeps the Mac native channel fallback reason available after a quick download finishes', () => {
-  const task = { id: 'file', name: 'file.bin', kind: 'cloud' as const, statusMessage: 'download.xunlei.unsupportedFallback:5.80.7 (66660)' };
+  const task = { id: 'file', name: 'file.bin', kind: 'cloud' as const, statusMessage: 'download.xunlei.incompatibleFallback' };
   const props = { selectedTaskId: null, onSelect() {}, onCommand() {} };
-  const reason = '本机迅雷版本不受支持，已改用普通下载。支持的版本为 5.80.7 (66660)。';
+  const reason = '本机迅雷引擎接口不兼容，已改用内置 aria2 下载。下载仍遵守任务的代理设置。';
   const { rerender } = render(<DownloadQueue {...props} tasks={[{ ...task, status: 'downloading', progress: 5 }]} />);
   expectStateDetails('file.bin', reason);
   rerender(<DownloadQueue {...props} tasks={[{ ...task, status: 'completed', progress: 100 }]} />);
@@ -1555,7 +1555,7 @@ it('keeps the Mac native channel fallback reason available after a quick downloa
 
 it('shows the Mac native channel failure for both the directory and its expanded file', async () => {
   const error = 'download.xunlei.proxyCheckpoint';
-  const message = '此迅雷断点需要直连。关闭代理后可继续，或新建任务通过代理下载。';
+  const message = '当前迅雷断点无法通过代理续传。可重新下载，以内置 aria2 通过代理下载；或在网络设置中选择直连后继续。';
   render(<DownloadQueue tasks={[{
     id: 'dir', name: 'files', kind: 'folder', status: 'failed', progress: 5, error,
     children: [{ id: 'leaf', name: 'video.mp4', kind: 'cloud', status: 'failed', progress: 5, error }],
@@ -1566,11 +1566,11 @@ it('shows the Mac native channel failure for both the directory and its expanded
 });
 
 it('shows a Mac native channel fallback on the affected file in an expanded directory', async () => {
-  const statusMessage = 'download.xunlei.unsupportedFallback:5.80.7 (66660)';
+  const statusMessage = 'download.xunlei.incompatibleFallback';
   render(<DownloadQueue tasks={[{
     id: 'dir', name: 'files', kind: 'folder', status: 'downloading', progress: 5,
     children: [{ id: 'leaf', name: 'video.mp4', kind: 'cloud', status: 'downloading', progress: 5, statusMessage }],
   }]} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
   await userEvent.click(screen.getByRole('button', { name: '展开 files' }));
-  expect(screen.getByText(/已改用普通下载/)).toBeVisible();
+  expect(screen.getByText(/已改用内置 aria2 下载/)).toBeVisible();
 });

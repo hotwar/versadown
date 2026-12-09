@@ -10,6 +10,7 @@ import { reorderTaskIds } from '../lib/taskOrder';
 import { networkRetryCommand } from '../lib/taskNetwork';
 import { t, useTranslation } from '../i18n';
 import { xunleiDownloadMessage, xunleiFallbackMessage } from '../i18n/xunleiDownloadMessage';
+import { hasXunleiTaskInfo, isXunleiChannelMessage, XunleiTaskInfo } from './XunleiTaskInfo';
 
 interface DownloadQueueProps {
   tasks: readonly QueueTask[];
@@ -281,9 +282,7 @@ function taskSubtitle(task: QueueTask): string | undefined {
   if (task.kind === 'web_video') return task.error ? videoMessage(task.error) : t('video.taskKind');
   if (task.error) return downloadErrorMessage(task.error);
   const cloudSubtitle = cloudTaskSubtitle(task.source);
-  if (task.source?.toLowerCase().startsWith('cloud://xunlei/') && task.statusMessage === '正在使用迅雷svip加速') {
-    return t('download.cloudTaskSvip', { name: t('cloud.provider.xunlei') });
-  }
+  if (hasXunleiTaskInfo(task) && isXunleiChannelMessage(task.statusMessage)) return cloudSubtitle;
   if (task.statusMessage) return xunleiDownloadMessage(task.statusMessage);
   const hasTransferData = task.progress > 0 || (task.completed_length ?? 0) > 0 || (task.total_length ?? 0) > 0;
   if (task.kind === 'magnet') return hasTransferData ? t('download.kind.magnet') : t('download.kind.magnetMetadata');
@@ -542,7 +541,7 @@ function QueueTreeRows({ nodes, depth, expanded, onToggle, onCommand, onFileSele
         <span role="cell" />
         <span className="child-name" role="cell" style={{ paddingLeft: `${13 + depth * 12}px` }}>
           {hasChildren && <button className="queue-tree-expand" aria-label={t(isExpanded ? 'common.collapse' : 'common.expand', { name: nodeName })} onClick={() => onToggle(node.id)}><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m7 4 6 6-6 6" /></svg></button>}
-          <Icon name={isFolder ? 'folder' : 'file'} size={14} /><b title={nodeName}>{nodeName}</b>
+          <Icon name={isFolder ? 'folder' : 'file'} size={14} /><b title={nodeName}>{nodeName}</b><XunleiTaskInfo task={node} name={nodeName} />
           {detailText && <small className={error ? 'queue-tree-error' : 'queue-tree-note'} title={detailText}>{node.status === 'completed' ? t('download.xunlei.completedFallback') : detailText}</small>}
         </span>
         <span className="task-source" role="cell">{node.source ? taskSourceLabel(node) : sourceLabel}</span>
@@ -861,7 +860,7 @@ export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, s
           <article role="row" data-task-id={task.id} className={`task-row state-${task.status} ${isCompleted ? 'completed-task' : ''} ${hasChildren ? 'has-children' : ''} ${selectedTaskIds.includes(task.id) ? 'selected' : ''}`} aria-selected={selectedTaskIds.includes(task.id)} onPointerDown={(event) => beginTaskDrag(event, task)} onClick={(event) => selectTask(event, task)} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); openContextMenu(task, event.clientX, event.clientY); }}>
             <span className="task-select" role="cell"><input type="checkbox" checked={selectedTaskIds.includes(task.id)} aria-label={translate('ui.workspace.selectTask', { name: taskName })} onClick={event => event.stopPropagation()} onChange={event => { updateSelectedTaskIds(event.target.checked ? [...selectedTaskIds.filter(id => id !== task.id), task.id] : selectedTaskIds.filter(id => id !== task.id)); selectionAnchor.current = task.id; }} /></span>
             <span className="expand-slot" role="cell">{hasChildren && <button className="expand-button" aria-expanded={isExpanded} aria-label={t(isExpanded ? 'common.collapse' : 'common.expand', { name: taskName })} onClick={(event) => { event.stopPropagation(); setExpanded((current) => ({ ...current, [task.id]: !isExpanded })); }}><Icon name="chevronRight" size={14} /></button>}</span>
-            <div className="task-name" role="cell"><span className={`kind-icon ${task.kind}`}><TaskKindIcon kind={task.kind} /></span><span className="task-copy"><button className="task-details-link" title={taskName} onClick={event => { event.stopPropagation(); selectTask(event, task); const modifiers = selectionModifiers(event); if (!modifiers.controlOrMeta && !modifiers.shift) onCommand(task.id, 'details'); }}>{taskName}</button>{isPrivateTask(task) && <Icon name="eyeOff" size={12} />}</span></div>
+            <div className="task-name" role="cell"><span className={`kind-icon ${task.kind}`}><TaskKindIcon kind={task.kind} /></span><span className="task-copy"><button className="task-details-link" title={taskName} onClick={event => { event.stopPropagation(); selectTask(event, task); const modifiers = selectionModifiers(event); if (!modifiers.controlOrMeta && !modifiers.shift) onCommand(task.id, 'details'); }}>{taskName}</button><XunleiTaskInfo task={task} name={taskName} />{isPrivateTask(task) && <Icon name="eyeOff" size={12} />}</span></div>
             <span className="task-source" role="cell" title={task.source}>{taskSourceLabel(task)}</span>
             <span className={`task-state state-${task.status}`} role="cell" title={[subtitle, completedFallback, completionTime, task.p2p_sharing && t('download.p2pSharing'), peerMetric, eta && t('download.remaining', { eta })].filter(Boolean).join(' · ')}>{isCompleted && task.p2p_sharing ? t('download.p2pSharing') : taskStateLabel(task)}{task.error && !waitingForCloudAuthorization && <span className="task-error-dot" aria-label={subtitle}>!</span>}</span>
             <div className="task-progress" role="cell"><div className={`progress-track${fetchingMetadata || task.status === 'processing' || task.status === 'parsing' ? ' indeterminate' : ''}`} role="progressbar" aria-label={t('download.progressNamed', { name: taskName })} aria-valuemin={0} aria-valuemax={100} aria-valuenow={fetchingMetadata || task.status === 'processing' || task.status === 'parsing' ? undefined : isCompleted ? 100 : task.progress}><i style={{ width: `${isCompleted ? 100 : task.progress}%` }} /></div><span className="progress-number">{fetchingMetadata || task.status === 'processing' || task.status === 'parsing' ? '—' : `${isCompleted ? 100 : Math.floor(task.progress)}%`}</span></div>

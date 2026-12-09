@@ -148,6 +148,8 @@ pub struct AppSettings {
     /// Optional, explicitly selected Netscape cookie file for webpage videos.
     pub video_cookie_file: String,
     pub aria2: Aria2Settings,
+    /// Prefer an installed Thunder engine for new Xunlei cloud downloads.
+    pub xunlei_native_enabled: bool,
     pub ai: AiSettings,
     pub magnet_metadata: MagnetMetadataSettings,
     /// Bytes per second; zero leaves cloud uploads unrestricted.
@@ -200,6 +202,7 @@ impl Default for AppSettings {
             proxy: ProxySettings::default(),
             video_cookie_file: String::new(),
             aria2: Aria2Settings::default(),
+            xunlei_native_enabled: true,
             ai: AiSettings::default(),
             magnet_metadata: MagnetMetadataSettings::default(),
             cloud_upload_limit: 0,
@@ -577,6 +580,15 @@ mod tests {
                 .effective_download_directory(),
             "/fixed"
         );
+    }
+
+    #[test]
+    fn xunlei_native_preference_defaults_on_and_persists_opt_out() {
+        let defaults: AppSettings = serde_json::from_str("{}").unwrap();
+        assert!(defaults.xunlei_native_enabled);
+        let settings: AppSettings = serde_json::from_str(r#"{"xunleiNativeEnabled":false}"#).unwrap();
+        assert!(!settings.xunlei_native_enabled);
+        assert_eq!(serde_json::to_value(settings).unwrap()["xunleiNativeEnabled"], false);
     }
 
     #[test]
