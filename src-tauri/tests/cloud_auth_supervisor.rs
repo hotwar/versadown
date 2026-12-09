@@ -1450,27 +1450,119 @@ fn cold_start_recovers_a_missing_native_session_only_for_an_existing_account() {
 
 #[test]
 fn local_xunlei_verification_expiry_does_not_exhaust_account_recovery() {
+  for reason in ["metadata_expired", "metadata_missing", "timestamp_invalid"] {
     let (supervisor, clock, store) = fixture(1000, 30);
     let provider = CloudProvider::Xunlei;
     store.save(provider.key(), b"session").unwrap();
     supervisor.ready(&store, provider, Some("owner".into()), None, None).unwrap();
     for _ in 0..4 {
         let result = supervisor.run::<()>(&store, provider, SessionWorkKind::Read,
-            |_| Err(CloudError::XunleiVerificationUnavailable("metadata_expired")),
+            |_| Err(CloudError::XunleiVerificationUnavailable(reason)),
             |phase| {
                 assert!(phase == RecoveryPhase::OperationVerification);
                 Err(CloudError::AuthorizationPending)
             },
         );
-        assert!(matches!(result, Err(CloudError::XunleiVerificationUnavailable("metadata_expired"))));
+        assert!(matches!(result, Err(CloudError::XunleiVerificationUnavailable(value)) if value == reason));
         let record = supervisor.record(&store, provider).unwrap();
         assert_eq!(record.consecutive_failures, 0);
         assert_eq!(record.health, AuthHealth::Ready);
-        let cooldown = supervisor.maintain(&store, provider, None, true, || panic!("cooldown"));
-        assert!(matches!(cooldown, Err(CloudError::XunleiVerificationUnavailable("metadata_expired"))));
+        let cooldown = supervisor.run::<()>(&store, provider, SessionWorkKind::Read,
+            |_| Err(CloudError::XunleiVerificationUnavailable(reason)),
+            |_| panic!("operation-verification cooldown"),
+        );
+        assert!(matches!(cooldown, Err(CloudError::XunleiVerificationUnavailable(value)) if value == reason));
         clock.store(record.next_allowed_attempt_at.unwrap(), Ordering::SeqCst);
     }
     supervisor.maintain(&store, provider, None, true, || Ok(())).unwrap();
+  }
+}
+
+#[test]
+fn xunlei_signing_cooldown_preserves_root_reads_and_allows_genuine_profile_recovery() {
+    use versadown_lib::{extract_cloud_share_candidate, cloud::share::ShareInspect};
+    use std::sync::atomic::AtomicBool;
+    struct RootHttp {
+        reject_original: AtomicBool,
+        calls: AtomicUsize,
+    }
+    impl CloudHttpTransport for RootHttp {
+        fn send(&self, request: CloudHttpRequest) -> Result<CloudHttpResponse, CloudError> {
+            assert_eq!(request.method, "GET", "a failed mutation must never be replayed");
+            assert!(request.url.starts_with("https://api-pan.xunlei.com/drive/v1/files?"));
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let rejected = self.reject_original.load(Ordering::SeqCst)
+                && request.headers.get("X-Captcha-Token").map(String::as_str) == Some("root-ticket");
+            Ok(CloudHttpResponse {
+                status: if rejected { 400 } else { 200 },
+                body: if rejected { r#"{"error":"captcha_invalid"}"# } else { r#"{"files":[]}"# }.into(),
+                ..Default::default()
+            })
+        }
+    }
+    for kind in [SessionWorkKind::Read, SessionWorkKind::Mutation] {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let (supervisor, _, store) = fixture(now as i64, 30);
+        let provider = CloudProvider::Xunlei;
+        let mut session: xunlei::XunleiSession = serde_json::from_slice(&xunlei_web_session("root-ticket", now + 3600)).unwrap();
+        session.expires_at = now + 3600;
+        session.web_security.action = "GET:/drive/v1/files".into();
+        store.save("xunlei", &serde_json::to_vec(&session).unwrap()).unwrap();
+        supervisor.ready(&store, provider, Some("A".into()), None, Some(session.expires_at as i64)).unwrap();
+        let http = RootHttp { reject_original: AtomicBool::new(false), calls: AtomicUsize::new(0) };
+        let candidate = extract_cloud_share_candidate("https://pan.xunlei.com/s/FixtureShare123", Some("1234")).unwrap().unwrap();
+        let share = supervisor.run(&store, provider, SessionWorkKind::Read,
+            |snapshot| xunlei::XunleiShareAdapter { credentials: snapshot, http: &http }.inspect(&candidate),
+            |phase| {
+                assert!(phase == RecoveryPhase::OperationVerification);
+                Err(CloudError::AuthorizationPending)
+            },
+        );
+        assert!(matches!(share, Err(CloudError::XunleiVerificationUnavailable("metadata_missing"))));
+        let mutations = AtomicUsize::new(0);
+        let rename = supervisor.run(&store, provider, SessionWorkKind::Mutation,
+            |snapshot| {
+                mutations.fetch_add(1, Ordering::SeqCst);
+                ProviderRegistry::global().driver(provider, snapshot, &http).rename("fixture-file", "renamed")
+            }, |_| panic!("another signing operation must respect its cooldown"),
+        );
+        assert!(matches!(rename, Err(CloudError::XunleiVerificationUnavailable("metadata_missing"))));
+        assert_eq!(mutations.load(Ordering::SeqCst), 1);
+        assert_eq!(http.calls.load(Ordering::SeqCst), 0);
+        supervisor.run(&store, provider, SessionWorkKind::Read,
+            |snapshot| ProviderRegistry::global().driver(provider, snapshot, &http).list_directory("0"),
+            |_| panic!("valid root reads do not require signing recovery"),
+        ).unwrap();
+        assert_eq!(http.calls.load(Ordering::SeqCst), 1);
+
+        // The persisted action failure must not mask a later server rejection
+        // of the root ticket, including after the application restarts.
+        let restarted = AuthSupervisor::new(move || now as i64 + 1, || 30);
+        restarted.restore(&store, provider).unwrap();
+        http.reject_original.store(true, Ordering::SeqCst);
+        let recoveries = AtomicUsize::new(0);
+        let outcome = restarted.run(&store, provider, kind,
+            |snapshot| {
+                let mut driver = ProviderRegistry::global().driver(provider, snapshot, &http);
+                if kind == SessionWorkKind::Read { driver.list_directory("0").map(|_| ()) }
+                else { driver.create_directory("0", "fixture-directory").map(|_| ()) }
+            },
+            |phase| {
+                assert!(phase == RecoveryPhase::ProfileOnly);
+                recoveries.fetch_add(1, Ordering::SeqCst);
+                session.web_security.captcha_token = "fresh-root-ticket".into();
+                store.save("xunlei", &serde_json::to_vec(&session).unwrap())
+            },
+        );
+        assert_eq!(recoveries.load(Ordering::SeqCst), 1);
+        if kind == SessionWorkKind::Read {
+            outcome.unwrap();
+            assert_eq!(http.calls.load(Ordering::SeqCst), 3);
+        } else {
+            assert!(matches!(outcome, Err(CloudError::SessionRenewedRetryOperation)));
+            assert_eq!(http.calls.load(Ordering::SeqCst), 2);
+        }
+    }
 }
 
 #[test]

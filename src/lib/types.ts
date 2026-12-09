@@ -96,6 +96,13 @@ export interface DownloadGlobalStat {
   num_stopped_total?: number;
 }
 
+export interface XunleiEngineStatus {
+  detected: boolean;
+  available: boolean;
+  version?: string;
+  reason?: 'not_installed' | 'unsupported_version' | 'unavailable' | 'unsupported_platform';
+}
+
 export interface DownloadEngineState {
   available: boolean;
   retrying: boolean;
@@ -252,6 +259,7 @@ export interface AgentAccessSettings {
 }
 
 export interface AppSettings {
+  xunleiNativeEnabled?: boolean;
   /** Fixed default; creating a task never overwrites this value. */
   downloadDirectory: string;
   lastDownloadDirectory?: string;

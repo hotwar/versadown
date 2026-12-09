@@ -3957,6 +3957,16 @@ pub async fn get_download_global_stat(
 }
 
 #[tauri::command]
+pub async fn get_xunlei_engine_status(
+    state: State<'_, AppState>,
+) -> Result<crate::xunlei_native::XunleiEngineStatus, String> {
+    let backend = std::sync::Arc::clone(&state.xunlei_native_backend);
+    tauri::async_runtime::spawn_blocking(move || backend.engine_status())
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 pub fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
     state
         .settings

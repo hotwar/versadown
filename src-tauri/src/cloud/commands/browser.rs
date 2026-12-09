@@ -88,6 +88,45 @@ pub(crate) fn password_webview_data_directory(
     password_webview_data_directory_from_root(&root, provider)
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn authorization_data_store_identifier(directory: &Path) -> [u8; 16] {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(directory.as_os_str().as_encoded_bytes());
+    let mut identifier = [0_u8; 16];
+    identifier.copy_from_slice(&digest[..16]);
+    identifier
+}
+
+/// Login, silent recovery and logout must address the same persistent profile.
+/// WKWebView ignores data_directory; macOS 14+ selects its persistent store by
+/// identifier instead. Other platforms keep using the provider directory.
+pub(crate) fn with_authorization_profile<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
+    builder: WebviewWindowBuilder<'a, R, M>,
+    directory: PathBuf,
+) -> WebviewWindowBuilder<'a, R, M> {
+    #[cfg(target_os = "macos")]
+    let identifier = authorization_data_store_identifier(&directory);
+    let builder = builder.data_directory(directory);
+    #[cfg(target_os = "macos")]
+    let builder = builder.data_store_identifier(identifier);
+    builder
+}
+
+#[cfg(test)]
+mod authorization_profile_tests {
+    use super::*;
+
+    #[test]
+    fn persistent_store_identifier_is_stable_and_isolates_provider_and_profile() {
+        let directory = Path::new("/profiles/first/web-auth/xunlei");
+        let identifier = authorization_data_store_identifier(directory);
+        assert_eq!(identifier, [49, 19, 179, 89, 184, 26, 147, 225, 64, 52, 100, 88, 45, 139, 148, 145]);
+        assert_eq!(identifier, authorization_data_store_identifier(&directory.to_path_buf()));
+        assert_ne!(identifier, authorization_data_store_identifier(Path::new("/profiles/first/web-auth/baidu")));
+        assert_ne!(identifier, authorization_data_store_identifier(Path::new("/profiles/second/web-auth/xunlei")));
+    }
+}
+
 pub(crate) fn password_login_url(provider: CloudProvider) -> &'static str {
     ProviderRegistry::global().get(provider).authorization_url
 }
@@ -133,7 +172,7 @@ pub(crate) fn clear_password_webview_profile(
     if let Some(window) = app.get_webview_window(&label) {
         let _ = window.close();
     }
-    let window = WebviewWindowBuilder::new(
+    let window = with_authorization_profile(WebviewWindowBuilder::new(
         app,
         label,
         WebviewUrl::External(
@@ -142,8 +181,7 @@ pub(crate) fn clear_password_webview_profile(
                 .map_err(|_| QuarkError::InvalidResponse)?,
         ),
     )
-    .visible(false)
-    .data_directory(password_webview_data_directory(app, provider)?)
+    .visible(false), password_webview_data_directory(app, provider)?)
     .build()
     .map_err(|_| QuarkError::Storage)?;
     let result = window
@@ -338,13 +376,13 @@ fn capture_persistent_authorization(
         ),
     )
     .visible(false)
-    .data_directory(authorization_profile_directory(app, provider)?)
     .on_page_load(move |window, payload| {
         if payload.event() == PageLoadEvent::Finished
             && record_authorization_page_finished(&window, provider, payload.url()) {
             let _ = loaded.try_send(());
         }
     });
+    builder = with_authorization_profile(builder, authorization_profile_directory(app, provider)?);
     if ProviderRegistry::global().get(provider).browser_context {
         builder = builder.initialization_script(include_str!("../tianyi-browser-context.js"));
     }
@@ -555,7 +593,7 @@ pub(crate) fn browser_password_login(
     if background_ui_test_visible {
         builder = builder.skip_taskbar(true).position(-10_000.0, -10_000.0);
     }
-    builder = builder.data_directory(password_webview_data_directory(app, provider)?);
+    builder = with_authorization_profile(builder, password_webview_data_directory(app, provider)?);
     if ProviderRegistry::global().get(provider).browser_context {
         builder = builder.initialization_script(include_str!("../tianyi-browser-context.js"));
     }

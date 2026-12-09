@@ -229,6 +229,12 @@ fn supervised_write_renews_a_server_rejected_ticket_and_finishes_without_user_re
             };
             let mut state = session(None);
             state.profile.client_version = "1.93.6".into();
+            let fixtures: Value = serde_json::from_str(include_str!("../../../scripts/fixtures/xunlei-known-signatures.json")).unwrap();
+            let salts: Vec<String> = serde_json::from_value(fixtures["1.93.6"].clone()).unwrap();
+            state.profile.signing_recipe = Some(XunleiSigningRecipe {
+                signature: state.profile.signature_with_salts("1000000000000", &salts),
+                timestamp: "1000000000000".into(), salts,
+            });
             let client = XunleiClient::new(state, &http).supervised();
             let temp = tempfile::tempdir().unwrap();
             let file = temp.path().join("fixture.txt");
@@ -311,6 +317,12 @@ fn supervised_write_never_retries_ordinary_ambiguous_or_interactive_failures() {
             };
             let mut state = session(None);
             state.profile.client_version = "1.93.6".into();
+            let fixtures: Value = serde_json::from_str(include_str!("../../../scripts/fixtures/xunlei-known-signatures.json")).unwrap();
+            let salts: Vec<String> = serde_json::from_value(fixtures["1.93.6"].clone()).unwrap();
+            state.profile.signing_recipe = Some(XunleiSigningRecipe {
+                signature: state.profile.signature_with_salts("1000000000000", &salts),
+                timestamp: "1000000000000".into(), salts,
+            });
             let client = XunleiClient::new(state, &http).supervised();
             let result = if operation == "mkdir" {
                 client.mkdir("0", "fixture")
@@ -431,6 +443,12 @@ fn supervised_upload_later_failure_never_repeats_initialization_or_transfer() {
         };
         let mut state = session(None);
         state.profile.client_version = "1.93.6".into();
+            let fixtures: Value = serde_json::from_str(include_str!("../../../scripts/fixtures/xunlei-known-signatures.json")).unwrap();
+            let salts: Vec<String> = serde_json::from_value(fixtures["1.93.6"].clone()).unwrap();
+            state.profile.signing_recipe = Some(XunleiSigningRecipe {
+                signature: state.profile.signature_with_salts("1000000000000", &salts),
+                timestamp: "1000000000000".into(), salts,
+            });
         let result = XunleiClient::new(state, &http)
             .supervised()
             .upload_file("0", &file);

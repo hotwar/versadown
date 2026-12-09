@@ -3,7 +3,10 @@ import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import { SettingsPanel } from './SettingsPanel';
 import { defaultSettings } from '../lib/api';
+import * as api from '../lib/api';
 import { t } from '../i18n';
+
+afterEach(() => vi.restoreAllMocks());
 
 const initial = { ...defaultSettings, downloadDirectory: '/Downloads', lastDownloadDirectory: '/Last', proxy: { ...defaultSettings.proxy, host: 'proxy.test' }, aria2: { ...defaultSettings.aria2, p2pUploadLimit: 1048576 } };
 const saveButton = (group: string) => screen.getByRole('button', { name: t('ui.settings.saveGroup', { group }) });
@@ -218,4 +221,93 @@ it('requires matching confirmation when replacing an already configured privacy 
   await user.clear(confirmation); await user.type(confirmation, 'replacement-password');
   await user.click(screen.getByRole('button', { name: t('settings.privacy.savePassword') }));
   expect(configurePrivacyDownload).toHaveBeenCalledWith(true, 'old-password', 'replacement-password');
+});
+
+it('keeps the Xunlei draft separate from RPC saves and commits it explicitly', async () => {
+  vi.spyOn(api, 'getXunleiEngineStatus').mockResolvedValue({ detected: true, available: true });
+  const user = userEvent.setup(), onChange = vi.fn().mockResolvedValue(undefined);
+  render(<SettingsPanel initial={initial} category="advanced" onChange={onChange} />);
+  await openGroup(user, t('settings.xunlei.title'));
+  const toggle = screen.getByRole('checkbox', { name: t('settings.xunlei.enabled') });
+  expect(toggle).toBeChecked();
+  await user.click(toggle);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(screen.getByText(/内置 aria2 通过代理下载/)).toBeVisible();
+  await openGroup(user, t('ui.settings.rpc'));
+  await user.click(saveButton(t('ui.settings.rpc')));
+  expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ xunleiNativeEnabled: true }), { aria2: { rpcPort: initial.aria2.rpcPort, rpcToken: initial.aria2.rpcToken } });
+  expect(toggle).not.toBeChecked();
+  await user.click(saveButton(t('settings.xunlei.title')));
+  expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ xunleiNativeEnabled: false }), { xunleiNativeEnabled: false });
+});
+
+it('preserves a failed Xunlei setting draft for retry and uses shared feedback', async () => {
+  vi.spyOn(api, 'getXunleiEngineStatus').mockResolvedValue({ detected: true, available: true });
+  const user = userEvent.setup(), onChange = vi.fn().mockRejectedValueOnce(new Error('磁盘不可写')).mockResolvedValueOnce(undefined);
+  render(<SettingsPanel initial={initial} category="advanced" onChange={onChange} />);
+  await openGroup(user, t('settings.xunlei.title'));
+  const toggle = screen.getByRole('checkbox', { name: t('settings.xunlei.enabled') });
+  await user.click(toggle);
+  await user.click(saveButton(t('settings.xunlei.title')));
+  expect(await screen.findByText(/磁盘不可写/)).toBeVisible();
+  expect(toggle).not.toBeChecked();
+  expect(screen.getByText(t('ui.settings.unsaved'))).toBeVisible();
+  await user.click(saveButton(t('settings.xunlei.title')));
+  await waitFor(() => expect(screen.queryByText(t('ui.settings.unsaved'))).not.toBeInTheDocument());
+});
+
+it.each(['not_installed', 'unsupported_version', 'unavailable', 'unsupported_platform'] as const)('disables Xunlei controls for %s while retaining the stored preference', async reason => {
+  vi.spyOn(api, 'getXunleiEngineStatus').mockResolvedValue({ detected: reason !== 'not_installed', available: false, reason });
+  const user = userEvent.setup(), onChange = vi.fn();
+  render(<SettingsPanel initial={{ ...initial, xunleiNativeEnabled: true }} category="advanced" onChange={onChange} />);
+  await openGroup(user, t('settings.xunlei.title'));
+  await waitFor(() => expect(screen.getByRole('button', { name: t('settings.xunlei.refresh') })).toBeEnabled());
+  const toggle = screen.getByRole('checkbox', { name: t('settings.xunlei.enabled') });
+  expect(toggle).toBeDisabled();
+  expect(toggle).toBeChecked();
+  expect(saveButton(t('settings.xunlei.title'))).toBeDisabled();
+  fireEvent.submit(toggle.closest('form')!);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it('disables pending and failed detection, then enables controls after a successful retry', async () => {
+  let reject!: (error: Error) => void;
+  const getStatus = vi.spyOn(api, 'getXunleiEngineStatus').mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }))
+    .mockResolvedValueOnce({ detected: true, available: true });
+  const user = userEvent.setup(), onChange = vi.fn();
+  render(<SettingsPanel initial={{ ...initial, xunleiNativeEnabled: false }} category="advanced" onChange={onChange} />);
+  await openGroup(user, t('settings.xunlei.title'));
+  await waitFor(() => expect(getStatus).toHaveBeenCalledTimes(1));
+  const toggle = screen.getByRole('checkbox', { name: t('settings.xunlei.enabled') });
+  expect(toggle).toBeDisabled();
+  expect(toggle).not.toBeChecked();
+  expect(saveButton(t('settings.xunlei.title'))).toBeDisabled();
+  reject(new Error('检测失败'));
+  expect(await screen.findByText(t('settings.xunlei.checkFailed'))).toBeVisible();
+  expect(toggle).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: t('settings.xunlei.refresh') }));
+  await waitFor(() => expect(toggle).toBeEnabled());
+  expect(saveButton(t('settings.xunlei.title'))).toBeEnabled();
+  expect(toggle).not.toBeChecked();
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it('retains an edited Xunlei draft without saving if rechecking loses engine availability', async () => {
+  vi.spyOn(api, 'getXunleiEngineStatus').mockResolvedValueOnce({ detected: true, available: true })
+    .mockResolvedValueOnce({ detected: false, available: false, reason: 'not_installed' });
+  const user = userEvent.setup(), onChange = vi.fn();
+  render(<SettingsPanel initial={initial} category="advanced" onChange={onChange} />);
+  await openGroup(user, t('settings.xunlei.title'));
+  const toggle = screen.getByRole('checkbox', { name: t('settings.xunlei.enabled') });
+  await waitFor(() => expect(toggle).toBeEnabled());
+  await user.click(toggle);
+  expect(toggle).not.toBeChecked();
+  await user.click(screen.getByRole('button', { name: t('settings.xunlei.refresh') }));
+  expect(await screen.findByText(t('settings.xunlei.notInstalled'))).toBeVisible();
+  expect(toggle).toBeDisabled();
+  expect(toggle).not.toBeChecked();
+  expect(screen.getByText(t('ui.settings.unsaved'))).toBeVisible();
+  expect(saveButton(t('settings.xunlei.title'))).toBeDisabled();
+  fireEvent.submit(toggle.closest('form')!);
+  expect(onChange).not.toHaveBeenCalled();
 });

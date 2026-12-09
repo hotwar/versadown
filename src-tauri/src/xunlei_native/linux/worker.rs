@@ -1,5 +1,5 @@
 use super::{
-    axdl::AxdlRuntime,
+    axdl::{AxdlRuntime, INCOMPATIBLE_TASK_INFO},
     peer_id::local_client_peer_id,
     protocol::{
         read_frame, write_frame, WorkerErrorCode, WorkerHello, WorkerInitialization, WorkerRequest,
@@ -244,7 +244,13 @@ fn run_stream_with_axdl(
                             }
                         }
                     }
-                    WorkerResponse::Progress(progress_with_axdl_info(task, info.as_ref()))
+                    if matches!(info.as_ref(), Some((INCOMPATIBLE_TASK_INFO, _))) {
+                        WorkerResponse::Error {
+                            code: WorkerErrorCode::Incompatible,
+                        }
+                    } else {
+                        WorkerResponse::Progress(progress_with_axdl_info(task, info.as_ref()))
+                    }
                 }
                 None => WorkerResponse::Error {
                     code: WorkerErrorCode::TaskUnknown,

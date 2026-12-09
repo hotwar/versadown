@@ -1211,6 +1211,7 @@ fn restore_account_dispatches_each_new_provider_without_falling_back_to_unsuppor
             client_version: "1.0".into(),
             package_name: "package".into(),
             user_agent: "agent".into(),
+            signing_recipe: None,
         },
     );
     xunlei

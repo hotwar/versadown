@@ -746,6 +746,7 @@ pub fn run() -> i32 {
             commands::retry_download_engine,
             commands::get_download_global_stat,
             commands::get_settings,
+            commands::get_xunlei_engine_status,
             commands::get_privacy_task_visibility,
             commands::configure_privacy_download,
             commands::unlock_privacy_tasks,

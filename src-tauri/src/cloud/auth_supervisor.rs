@@ -38,15 +38,23 @@ enum DeferredMaintenanceFailure {
     InvalidResponse,
     Service,
     XunleiMetadataExpired,
+    XunleiMetadataMissing,
+    XunleiTimestampInvalid,
     ProfilePending,
 }
 
 impl DeferredMaintenanceFailure {
+    fn is_xunlei_operation_verification(self) -> bool {
+        matches!(self, Self::XunleiMetadataExpired | Self::XunleiMetadataMissing | Self::XunleiTimestampInvalid)
+    }
+
     fn from_error(error: &CloudError) -> Option<Self> {
         match error {
             CloudError::Transport(_) => Some(Self::Network),
             CloudError::Storage => Some(Self::Store),
             CloudError::XunleiVerificationUnavailable("metadata_expired") => Some(Self::XunleiMetadataExpired),
+            CloudError::XunleiVerificationUnavailable("metadata_missing") => Some(Self::XunleiMetadataMissing),
+            CloudError::XunleiVerificationUnavailable("timestamp_invalid") => Some(Self::XunleiTimestampInvalid),
             CloudError::InvalidResponse => Some(Self::InvalidResponse),
             CloudError::Provider(_) | CloudError::InvalidInput(_) => Some(Self::Service),
             _ => None,
@@ -60,6 +68,8 @@ impl DeferredMaintenanceFailure {
             Self::InvalidResponse => "invalid_response",
             Self::Service => "service",
             Self::XunleiMetadataExpired => "xunlei_metadata_expired",
+            Self::XunleiMetadataMissing => "xunlei_metadata_missing",
+            Self::XunleiTimestampInvalid => "xunlei_timestamp_invalid",
             Self::ProfilePending => "profile_pending",
         }
     }
@@ -69,10 +79,18 @@ impl DeferredMaintenanceFailure {
             Self::Network => CloudError::Transport("连接失败".into()),
             Self::Store => CloudError::Storage,
             Self::XunleiMetadataExpired => CloudError::XunleiVerificationUnavailable("metadata_expired"),
+            Self::XunleiMetadataMissing => CloudError::XunleiVerificationUnavailable("metadata_missing"),
+            Self::XunleiTimestampInvalid => CloudError::XunleiVerificationUnavailable("timestamp_invalid"),
             Self::InvalidResponse => CloudError::InvalidResponse,
             Self::Service | Self::ProfilePending => CloudError::Provider("cloud.session.maintenanceDeferred".into()),
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MaintenanceScope {
+    Account,
+    OperationVerification,
 }
 
 /// Only an explicitly persisted disconnect blocks automatic recovery. A missing
@@ -573,9 +591,8 @@ impl AuthSupervisor {
             record.health,
             AuthHealth::Disconnected | AuthHealth::RiskBlocked | AuthHealth::NeedsInteractiveAuth
         ) && record.consecutive_failures < 3
-            && record
-                .next_allowed_attempt_at
-                .is_none_or(|next| next <= (self.clock)())
+            && (Self::has_operation_verification_failure(&record)
+                || record.next_allowed_attempt_at.is_none_or(|next| next <= (self.clock)()))
             && record
                 .next_refresh_at
                 .is_some_and(|next| next <= (self.clock)()))
@@ -586,6 +603,23 @@ impl AuthSupervisor {
         provider: CloudProvider,
         revision: Option<u64>,
         auth_error: bool,
+        work: impl FnOnce() -> Result<(), CloudError>,
+    ) -> Result<(), CloudError> {
+        self.maintain_scoped(store, provider, revision, auth_error, MaintenanceScope::Account, work)
+    }
+
+    fn has_operation_verification_failure(record: &AuthMaintenanceRecord) -> bool {
+        record.provider == CloudProvider::Xunlei
+            && record.deferred_failure.is_some_and(DeferredMaintenanceFailure::is_xunlei_operation_verification)
+    }
+
+    fn maintain_scoped(
+        &self,
+        store: &impl CredentialStore,
+        provider: CloudProvider,
+        revision: Option<u64>,
+        auth_error: bool,
+        scope: MaintenanceScope,
         work: impl FnOnce() -> Result<(), CloudError>,
     ) -> Result<(), CloudError> {
         self.with_provider(provider, || {
@@ -602,7 +636,13 @@ impl AuthSupervisor {
             if record.consecutive_failures >= 3 || record.health == AuthHealth::RiskBlocked {
                 return Err(CloudError::WebAuthorizationRequired);
             }
-            if record.next_allowed_attempt_at.is_some_and(|next| next > (self.clock)()) {
+            // Missing action-signing metadata does not reject the account's
+            // bearer or root ticket. Its cooldown applies to another signing
+            // recovery, not to a later genuine account/root-ticket failure.
+            let unrelated_operation_failure = scope == MaintenanceScope::Account
+                && Self::has_operation_verification_failure(&record);
+            if !unrelated_operation_failure
+                && record.next_allowed_attempt_at.is_some_and(|next| next > (self.clock)()) {
                 return Err(self.replay_deferred(&record));
             }
             if !auth_error && !self.is_due(store, provider)? {
@@ -690,7 +730,7 @@ impl AuthSupervisor {
         if record.deferred_failure.is_none() {
             record.consecutive_failures = record.consecutive_failures.saturating_add(1);
         }
-        record.health = if matches!(error, CloudError::XunleiVerificationUnavailable("metadata_expired")) {
+        record.health = if matches!(error, CloudError::XunleiVerificationUnavailable("metadata_expired" | "metadata_missing" | "timestamp_invalid")) {
             previous_health
         } else if matches!(error, CloudError::CaptchaRequired) {
             AuthHealth::RiskBlocked
@@ -913,13 +953,17 @@ impl AuthSupervisor {
                         CloudError::BaiduUploadWebSessionRequired,
                     (_, other) => other,
                 };
-                if matches!(error, CloudError::XunleiVerificationUnavailable("metadata_expired")) {
-                    let recovery = self.maintain(store, provider, Some(revision), true, || {
+                if matches!(error, CloudError::XunleiVerificationUnavailable("metadata_expired" | "metadata_missing" | "timestamp_invalid")) {
+                    let reason = match &error {
+                        CloudError::XunleiVerificationUnavailable(reason) => *reason,
+                        _ => unreachable!(),
+                    };
+                    let recovery = self.maintain_scoped(store, provider, Some(revision), true, MaintenanceScope::OperationVerification, || {
                         check()?;
                         recover(RecoveryPhase::OperationVerification).map_err(|failure| {
                             match failure {
                                 CloudError::WebAuthorizationRequired | CloudError::AuthorizationPending =>
-                                    CloudError::XunleiVerificationUnavailable("metadata_expired"),
+                                    CloudError::XunleiVerificationUnavailable(reason),
                                 other => other,
                             }
                         })

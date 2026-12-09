@@ -448,3 +448,15 @@ it('returns structured provider authorization requirements without treating them
     shareAuthorizationRequired: { provider: 'quark', reason: 'credentials_expired' },
   });
 });
+
+it('queries the native Xunlei capability status and persists the disabled preference', async () => {
+  const { defaultSettings, getXunleiEngineStatus, updateSettings } = await import('./api');
+  const status = { detected: true, available: true, version: '9.0.0' };
+  native.invoke.mockResolvedValueOnce(status);
+  await expect(getXunleiEngineStatus()).resolves.toEqual(status);
+  expect(native.invoke).toHaveBeenLastCalledWith('get_xunlei_engine_status');
+  const settings = { ...defaultSettings, xunleiNativeEnabled: false };
+  native.invoke.mockResolvedValueOnce(settings);
+  await expect(updateSettings(settings)).resolves.toEqual(settings);
+  expect(native.invoke).toHaveBeenLastCalledWith('update_settings', { settings });
+});

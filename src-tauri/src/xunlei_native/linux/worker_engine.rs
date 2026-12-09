@@ -39,6 +39,14 @@ pub(crate) struct LinuxWorkerEngine<T = SocketWorkerTransport> {
 }
 
 impl LinuxWorkerEngine<SocketWorkerTransport> {
+    pub(super) fn probe(runtime: LinuxXunleiRuntime) -> Result<(), NativeEngineError> {
+        // The worker sends Hello only after resolving every required symbol.
+        // Its private temporary directory is removed when the transport drops.
+        let mut transport = SocketWorkerTransport::start(runtime)?;
+        transport.shutdown();
+        Ok(())
+    }
+
     pub(super) fn start(
         runtime: LinuxXunleiRuntime,
         session: NativeEngineSession,
@@ -263,6 +271,14 @@ impl SocketWorkerTransport {
                 return Err(error);
             }
         };
+        // A vendor update can hang during a native call as well as crash.
+        // Bound replies so an isolated worker can never freeze VD indefinitely.
+        if stream.set_read_timeout(Some(Duration::from_secs(15))).is_err()
+            || stream.set_write_timeout(Some(Duration::from_secs(15))).is_err()
+        {
+            cleanup_failed_start(&mut child, &runtime_directory);
+            return Err(NativeEngineError::Unavailable);
+        }
         let hello: WorkerHello = match read_frame(&mut stream) {
             Ok(hello) => hello,
             Err(_) => {
@@ -287,8 +303,17 @@ impl WorkerTransport for SocketWorkerTransport {
         if !self.is_alive() {
             return Err(NativeEngineError::WorkerStopped);
         }
-        write_frame(&mut self.stream, &request).map_err(|_| NativeEngineError::WorkerStopped)?;
-        read_frame(&mut self.stream).map_err(|_| NativeEngineError::WorkerStopped)
+        let response = write_frame(&mut self.stream, &request)
+            .and_then(|()| read_frame(&mut self.stream));
+        match response {
+            Ok(response) => Ok(response),
+            Err(_) => {
+                // A timed-out reply may arrive later. Retire this stream and
+                // worker rather than misreading it as the next task's reply.
+                self.shutdown();
+                Err(NativeEngineError::WorkerStopped)
+            }
+        }
     }
 
     fn is_alive(&mut self) -> bool {

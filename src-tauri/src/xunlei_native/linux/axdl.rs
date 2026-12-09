@@ -1,4 +1,4 @@
-use super::runtime::{is_supported_axdl_fingerprint, sha256_file, LinuxXunleiRuntime};
+use super::runtime::{sha256_file, LinuxXunleiRuntime};
 use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_LAZY};
 use std::{
     ffi::{c_char, c_void, CString},
@@ -183,6 +183,7 @@ unsafe extern "C" fn on_initialized(result: i32, context: *mut c_void) -> i32 {
 }
 
 const AXDL_TASK_INFO_BYTES: usize = 200;
+pub(super) const INCOMPATIBLE_TASK_INFO: i32 = i32::MIN;
 
 struct QueryCallbackState {
     pending: AtomicBool,
@@ -198,9 +199,21 @@ unsafe extern "C" fn on_task_info(
 ) -> i32 {
     let state = unsafe { &*context.cast::<QueryCallbackState>() };
     let mut bytes = [0_u8; AXDL_TASK_INFO_BYTES];
-    if !info.is_null() {
-        unsafe { std::ptr::copy_nonoverlapping(info, bytes.as_mut_ptr(), bytes.len()) };
-    }
+    // The SDK includes the structure byte size as its first field. An updated
+    // ABI must never be read as the old 200-byte layout (or accepted as a
+    // completed download merely because it preallocated an output file).
+    let result = if result == 0 {
+        if info.is_null()
+            || unsafe { std::ptr::read_unaligned(info.cast::<u32>()) } as usize != AXDL_TASK_INFO_BYTES
+        {
+            INCOMPATIBLE_TASK_INFO
+        } else {
+            unsafe { std::ptr::copy_nonoverlapping(info, bytes.as_mut_ptr(), bytes.len()) };
+            result
+        }
+    } else {
+        result
+    };
     if let Ok(mut slot) = state.result.lock() {
         *slot = Some((task_id, result, bytes));
     }
@@ -210,7 +223,6 @@ unsafe extern "C" fn on_task_info(
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum AxdlLoadError {
-    UnsupportedFingerprint,
     FileFingerprintChanged,
     NodeLibrary,
     StatLibrary,
@@ -248,9 +260,6 @@ pub(super) struct AxdlRuntime {
 
 impl AxdlRuntime {
     pub(super) fn load(runtime: &LinuxXunleiRuntime) -> Result<Self, AxdlLoadError> {
-        if !runtime.supports_axdl_bridge() {
-            return Err(AxdlLoadError::UnsupportedFingerprint);
-        }
         Self::load_verified(
             &runtime.stat_library,
             &runtime.sdk_library,
@@ -273,9 +282,6 @@ impl AxdlRuntime {
         sdk_sha256: &str,
         addon_sha256: &str,
     ) -> Result<Self, AxdlLoadError> {
-        if !is_supported_axdl_fingerprint(node_sha256, stat_sha256, sdk_sha256, addon_sha256) {
-            return Err(AxdlLoadError::UnsupportedFingerprint);
-        }
         if sha256_file(node).as_deref() != Some(node_sha256)
             || sha256_file(stat).as_deref() != Some(stat_sha256)
             || sha256_file(sdk).as_deref() != Some(sdk_sha256)
@@ -586,6 +592,48 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_task_info_layout_is_rejected_before_reading_its_payload() {
+        let state = super::QueryCallbackState {
+            pending: super::AtomicBool::new(true),
+            result: Mutex::new(None),
+        };
+        // Four bytes are enough to reject this incompatible struct; reading
+        // the previous fixed 200 bytes would access beyond this allocation.
+        let changed_layout = 4_u32.to_le_bytes();
+        unsafe {
+            super::on_task_info(
+                7,
+                0,
+                0,
+                changed_layout.as_ptr(),
+                (&state as *const super::QueryCallbackState).cast_mut().cast(),
+            );
+        }
+        assert_eq!(
+            state.result.lock().unwrap().as_ref().unwrap().1,
+            super::INCOMPATIBLE_TASK_INFO
+        );
+        assert!(!state.pending.load(super::Ordering::Acquire));
+    }
+
+    #[test]
+    fn arbitrary_fresh_fingerprints_reach_the_library_loader_but_changed_files_do_not() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("library.so");
+        std::fs::write(&file, b"not a shared library").unwrap();
+        let digest = super::sha256_file(&file).unwrap();
+        assert!(matches!(
+            AxdlRuntime::load_verified(&file, &file, &file, &file, &digest, &digest, &digest, &digest),
+            Err(super::AxdlLoadError::NodeLibrary)
+        ));
+        std::fs::write(&file, b"replaced during an upgrade").unwrap();
+        assert!(matches!(
+            AxdlRuntime::load_verified(&file, &file, &file, &file, &digest, &digest, &digest, &digest),
+            Err(super::AxdlLoadError::FileFingerprintChanged)
+        ));
+    }
+
+    #[test]
     fn acceleration_certificate_is_queued_after_starting_the_native_task() {
         TASK_CALLS.lock().unwrap().clear();
         let token = CString::new("certificate").unwrap();
@@ -643,7 +691,7 @@ mod tests {
             "isolated AXDL initializer failed: {status}"
         );
         assert!(output.path().join("CidStore.DB").exists());
-        assert!(runtime.supports_axdl_bridge());
+        assert!(!runtime.version.is_empty());
     }
 
     #[test]

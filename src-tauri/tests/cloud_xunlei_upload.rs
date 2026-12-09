@@ -76,6 +76,7 @@ fn session() -> XunleiSession {
             client_version: "1.0.0".into(),
             package_name: "pan.xunlei.com".into(),
             user_agent: "Synthetic Browser".into(),
+            signing_recipe: None,
         },
     );
     session.user_id = "synthetic-user".into();
