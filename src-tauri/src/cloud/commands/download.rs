@@ -1280,6 +1280,7 @@ pub(crate) fn cloud_directory_group_task_outcome(
                 post_processing_note: None,
                 network: Default::default(),
             },
+            output_directory: queue_task.output_directory.clone(),
             files: Vec::new(),
             cleanup_pending: false,
             reauthorization_required: false,

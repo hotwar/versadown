@@ -515,10 +515,12 @@ export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, s
         const status = deleting ? translate('download.deleting') : actions.notice === translate('download.selectFilesToResume') ? translate('download.status.excluded') : undefined;
         const subtitle = taskSubtitle(task);
         const gettingMetadata = isFetchingTaskMetadata(task, subtitle);
-        const extra = task.error || task.statusMessage || gettingMetadata ? subtitle
-          : task.status === 'downloading' && (task.download_speed !== undefined || task.speed) ? task.speed ?? formatSpeed(task.download_speed) : undefined;
+        const feedback = task.error || task.statusMessage || gettingMetadata ? subtitle : undefined;
+        const speed = task.status === 'downloading' && !gettingMetadata && (task.download_speed !== undefined || task.speed)
+          ? task.speed ?? formatSpeed(task.download_speed) : undefined;
+        const extra = speed ?? feedback;
         const eta = task.status === 'downloading' ? task.eta ?? (task.eta_seconds !== undefined ? formatEta(task.eta_seconds) : undefined) : undefined;
-        const tooltip = [extra, actions.notice, eta && translate('download.remaining', { eta }),
+        const tooltip = [feedback ?? speed, actions.notice, eta && translate('download.remaining', { eta }),
           task.status === 'completed' && completedAt(task.completed_at), task.p2p_sharing && translate('download.p2pSharing')].filter(Boolean).join(' · ');
         const dropPosition = dragState?.targetId === task.id ? (dragState.placeAfter ? ' drop-after' : ' drop-before') : '';
         return <div data-task-id={task.id} className={`task-group${dragState?.movingIds.includes(task.id) ? ' is-dragging' : ''}${dropPosition}`} key={task.id}>

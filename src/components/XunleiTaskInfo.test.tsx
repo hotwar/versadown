@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { vi } from 'vitest';
 import { QueueTask } from '../lib/types';
 import { DownloadQueue } from './DownloadQueue';
+import { TaskDetails } from './TaskDetails';
 import { XunleiTaskInfo } from './XunleiTaskInfo';
 
 const task: QueueTask = {
@@ -11,26 +11,15 @@ const task: QueueTask = {
   aria_gid: 'xunlei-native:4aa8c3e7-f41d-4d2e-bbb0-21a9f87000f1:42', statusMessage: 'download.xunlei.accelerating',
 };
 
-it('puts engine details beside the filename without replacing progress, size, or speed', async () => {
-  const onSelect = vi.fn();
-  const { container } = render(<DownloadQueue tasks={[task]} privacyEnabled={false} selectedTaskId={null} onSelect={onSelect} onCommand={() => {}} />);
-  const button = screen.getByRole('button', { name: '下载引擎信息：movie.mp4' });
-  expect(button.closest('.task-copy')).not.toBeNull();
-  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
-  expect(container.querySelector('.task-source')).toHaveTextContent('迅雷');
-  expect(container.querySelector('.task-speed')).toHaveTextContent('1 KB/s');
-  expect(container.querySelector('.task-downloaded')).toHaveTextContent('200 B');
-  expect(container.querySelector('.task-total')).toHaveTextContent('1000 B');
-  expect(container.querySelector('.task-state')).not.toHaveTextContent('加速');
+it('keeps engine details in the queue status without replacing progress, size, or speed', () => {
+  const { container } = render(<DownloadQueue tasks={[task]} privacyEnabled={false} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
+  const state = container.querySelector('.task-status-cell .task-state');
+  expect(state).toHaveTextContent('下载中');
+  expect(state).toHaveAttribute('title', '已检测到加速通道流量');
+  expect(container.querySelector('.task-status-extra')).toHaveTextContent('1 KB/s');
+  expect(container.querySelector('.task-size-value')).toHaveTextContent('200 B');
+  expect(container.querySelector('.task-size-value')).toHaveTextContent('1000 B');
   expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '20');
-
-  await userEvent.click(button);
-  const tooltip = screen.getByRole('tooltip');
-  expect(tooltip).toHaveTextContent('迅雷引擎');
-  expect(tooltip).toHaveTextContent('下载中');
-  expect(tooltip).toHaveTextContent('已检测到加速通道流量');
-  expect(onSelect).not.toHaveBeenCalled();
-  expect(container.querySelector('[role="tooltip"]')).toBeNull();
 });
 
 it('opens on keyboard focus and closes with Escape or blur', async () => {
@@ -85,15 +74,16 @@ it('does not infer an assigned engine from a status message without a task handl
   expect(screen.getByRole('tooltip')).not.toHaveTextContent('迅雷引擎');
 });
 
-it('shows per-file info in expanded cloud directories but not on the aggregate folder', async () => {
-  render(<DownloadQueue tasks={[{ id: 'folder', name: 'files', source: 'cloud-directory://xunlei/dir', kind: 'folder', status: 'downloading', progress: 20, children: [task] }]}
-    privacyEnabled={false} selectedTaskId={null} onSelect={() => {}} onCommand={() => {}} />);
-  expect(screen.queryByRole('button', { name: /下载引擎信息/ })).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: '展开 files' }));
-  const button = screen.getByRole('button', { name: '下载引擎信息：movie.mp4' });
-  expect(button.closest('.child-name')).not.toBeNull();
-  fireEvent.mouseEnter(button);
-  expect(screen.getByRole('tooltip')).toHaveTextContent('迅雷引擎');
+it('shows the engine state on the file in the directory details', () => {
+  const folder: QueueTask = {
+    id: 'folder', name: 'files', source: 'cloud-directory://xunlei/dir', kind: 'folder',
+    status: 'downloading', progress: 20, children: [task],
+  };
+  const { container } = render(<TaskDetails task={folder} />);
+  const file = screen.getByRole('listitem');
+  expect(within(file).getByText('movie.mp4')).toBeInTheDocument();
+  expect(within(file).getByText('下载中')).toHaveAttribute('title', '已检测到加速通道流量');
+  expect(container.querySelector('.task-detail-file .task-state')).not.toHaveAttribute('title');
 });
 
 it('does not add a Xunlei info control to other providers', () => {

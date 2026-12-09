@@ -577,13 +577,14 @@ pub(crate) fn cloud_share_task_outcome(tasks: &TaskStore, task: DownloadTask) ->
 }
 
 fn cloud_share_leaf_outcome(tasks: &TaskStore, task: DownloadTask) -> TaskActionOutcome {
-    let files = crate::task_paths::queue_file_payloads(tasks, task.id).unwrap_or_default();
+    let paths = crate::task_paths::queue_task_paths(tasks, &task).unwrap_or_default();
     let reauthorization_required =
         requires_cloud_reauthorization_failure(task.failure_code.as_deref());
     TaskActionOutcome {
         payload: crate::commands::DownloadTaskPayload {
             task,
-            files,
+            output_directory: paths.output_directory,
+            files: paths.files,
             cleanup_pending: false,
             reauthorization_required,
         },
