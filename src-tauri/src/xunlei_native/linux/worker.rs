@@ -825,11 +825,10 @@ mod tests {
             .expect("saved Xunlei session");
         let session: XunleiSession = serde_json::from_slice(&saved).expect("valid Xunlei session");
         eprintln!(
-            "Xunlei saved session: modern={}, version={}, web_version_supported={}, captured_signature_matches_known_salts={}, access_present={}, access_fresh={}, refresh_present={}, ticket_present={}, ticket_fresh={}",
+            "Xunlei saved session: modern={}, version={}, web_signer_ready={}, access_present={}, access_fresh={}, refresh_present={}, ticket_present={}, ticket_fresh={}",
             session.profile.is_modern_web(),
             session.profile.client_version,
             session.profile.web_captcha_signature("1234567890000").is_some(),
-            session.profile.captured_web_signature_matches_known_salts(&session.web_security.timestamp, &session.web_security.captcha_sign),
             !session.access_token.is_empty(),
             session.expires_at > std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(),
             !session.refresh_token.is_empty(),

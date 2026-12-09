@@ -55,8 +55,8 @@ it('translates a native submit failure in the OS notification', () => {
     .toContain('迅雷原生任务无法启动或恢复');
 });
 
-it('includes the supported builds in a Mac native channel resume failure', () => {
-  const error = 'download.xunlei.unsupportedCheckpoint:5.80.7 (66660), 6.0.0 (70000)';
+it('explains how to recover a Mac native channel resume failure', () => {
+  const error = 'download.xunlei.incompatibleCheckpoint';
   expect(notificationForTask(task({ status: 'failed', error }))?.body)
-    .toContain('请安装受支持的迅雷客户端后继续下载。支持的版本为 5.80.7 (66660), 6.0.0 (70000)。');
+    .toContain('当前迅雷引擎无法恢复此断点，请恢复兼容的迅雷引擎，或重新下载。');
 });
