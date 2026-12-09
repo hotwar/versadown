@@ -871,6 +871,11 @@ pub fn run_xunlei_native_worker() -> Result<(), ()> {
     Err(())
 }
 
+#[cfg(windows)]
+pub fn run_windows_xunlei_engine_probe() -> i32 {
+    xunlei_native::windows_probe::run_from_args()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{should_enable_peer_discovery, should_show_windows};

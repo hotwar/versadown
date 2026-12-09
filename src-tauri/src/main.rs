@@ -4,6 +4,10 @@
 )]
 
 fn main() {
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--xunlei-engine-probe")) {
+        std::process::exit(versadown_lib::run_windows_xunlei_engine_probe());
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--xunlei-native-worker"))
     {
         if versadown_lib::run_xunlei_native_worker().is_err() {

@@ -18,6 +18,8 @@ mod engine;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(windows)]
+pub(crate) mod windows_probe;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 use engine::native_gid;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -147,10 +149,9 @@ impl XunleiNativeBackend {
         {
             return match configured_or_installed_plugin_config(self.plugin_config_path.as_deref()) {
                 Some(config) => {
-                    let reason = match std::fs::read(&config.sdk_path) {
-                        Ok(mut image) => patch_proxy_server_name(&mut image)
-                            .err()
-                            .map(|_| "unsupported_version"),
+                    let reason = match windows_probe::check(&config) {
+                        Ok(()) => None,
+                        Err(NativeSubmitError::Incompatible) => Some("unsupported_version"),
                         Err(_) => Some("unavailable"),
                     };
                     XunleiEngineStatus {
@@ -1344,6 +1345,17 @@ impl WindowsApi {
         plugin_config_path: Option<&std::path::Path>,
         identity: Option<(&str, &str)>,
     ) -> Result<Option<Self>, NativeSubmitError> {
+        let Some(plugin) = configured_or_installed_plugin_config(plugin_config_path) else {
+            return Ok(None);
+        };
+        let plugin = isolated_plugin_config(plugin_config_path, plugin)?;
+        Self::load_runtime(&plugin, identity).map(Some)
+    }
+
+    fn load_runtime(
+        plugin: &XunleiPluginConfig,
+        identity: Option<(&str, &str)>,
+    ) -> Result<Self, NativeSubmitError> {
         use windows::{
             core::{PCSTR, PCWSTR},
             Win32::System::LibraryLoader::{
@@ -1352,10 +1364,6 @@ impl WindowsApi {
             },
         };
 
-        let Some(plugin) = configured_or_installed_plugin_config(plugin_config_path) else {
-            return Ok(None);
-        };
-        let plugin = isolated_plugin_config(plugin_config_path, plugin)?;
         let wide_path = wide_os(plugin.sdk_path.as_os_str());
         let module = unsafe {
             LoadLibraryExW(
@@ -1413,7 +1421,7 @@ impl WindowsApi {
         if let Some((user_id, peer_id)) = identity {
             api.set_identity(user_id, peer_id)?;
         }
-        Ok(Some(api))
+        Ok(api)
     }
 
     fn create_p2sp_task(
@@ -1768,7 +1776,7 @@ const OFFICIAL_SDK_SERVER_NAME: &str = "DownloadSDKServer.exe";
 const ISOLATED_SDK_SERVER_NAME: &str = "AllDownSDKServer.exe";
 
 #[cfg(any(windows, test))]
-fn patch_proxy_server_name(image: &mut [u8]) -> Result<(), NativeSubmitError> {
+fn patch_proxy_server_name(image: &mut [u8], server_name: &str) -> Result<(), NativeSubmitError> {
     // The official proxy kills every process named DownloadSDKServer.exe and
     // then polls for up to five minutes before starting its broker. Thunder
     // supervises that same process, so both clients otherwise fight forever.
@@ -1780,7 +1788,7 @@ fn patch_proxy_server_name(image: &mut [u8]) -> Result<(), NativeSubmitError> {
         .chain(std::iter::once(0))
         .flat_map(u16::to_le_bytes)
         .collect::<Vec<_>>();
-    let private = ISOLATED_SDK_SERVER_NAME
+    let private = server_name
         .encode_utf16()
         .chain(std::iter::once(0))
         .flat_map(u16::to_le_bytes)
@@ -1805,6 +1813,7 @@ fn patch_proxy_server_name(image: &mut [u8]) -> Result<(), NativeSubmitError> {
 fn materialize_isolated_sdk_runtime(
     source_directory: &std::path::Path,
     runtime_directory: &std::path::Path,
+    server_name: &str,
 ) -> Result<(), NativeSubmitError> {
     std::fs::create_dir_all(runtime_directory)
         .map_err(|_| NativeSubmitError::Failed("无法准备迅雷原生下载组件".into()))?;
@@ -1817,7 +1826,7 @@ fn materialize_isolated_sdk_runtime(
         let file_name = entry.file_name();
         let destination = runtime_directory.join(&file_name);
         if source.is_dir() {
-            materialize_isolated_sdk_runtime(&source, &destination)?;
+            materialize_isolated_sdk_runtime(&source, &destination, server_name)?;
             continue;
         }
         if !source.is_file() {
@@ -1827,12 +1836,12 @@ fn materialize_isolated_sdk_runtime(
         if name.eq_ignore_ascii_case("DownloadSDKProxy.dll") {
             let mut image = std::fs::read(&source)
                 .map_err(|_| NativeSubmitError::Failed("无法读取迅雷原生下载组件".into()))?;
-            patch_proxy_server_name(&mut image)?;
+            patch_proxy_server_name(&mut image, server_name)?;
             std::fs::write(&destination, image)
                 .map_err(|_| NativeSubmitError::Failed("无法准备迅雷原生下载组件".into()))?;
         } else {
             let destination = if name.eq_ignore_ascii_case(OFFICIAL_SDK_SERVER_NAME) {
-                runtime_directory.join(ISOLATED_SDK_SERVER_NAME)
+                runtime_directory.join(server_name)
             } else {
                 destination
             };
@@ -1889,7 +1898,7 @@ fn isolated_plugin_config(
             std::process::id(),
             Uuid::new_v4()
         ));
-        materialize_isolated_sdk_runtime(source_directory, &staging)?;
+        materialize_isolated_sdk_runtime(source_directory, &staging, ISOLATED_SDK_SERVER_NAME)?;
         std::fs::write(staging.join(".ready"), fingerprint.as_bytes())
             .map_err(|_| NativeSubmitError::Failed("无法准备迅雷原生下载组件".into()))?;
         match std::fs::rename(&staging, &runtime_directory) {
@@ -2299,7 +2308,7 @@ mod tests {
         ]
         .concat();
 
-        patch_proxy_server_name(&mut image).unwrap();
+        patch_proxy_server_name(&mut image, ISOLATED_SDK_SERVER_NAME).unwrap();
 
         let private = "AllDownSDKServer.exe"
             .encode_utf16()
@@ -2332,7 +2341,7 @@ mod tests {
         std::fs::write(source.join("DownloadSDK.dll"), b"engine").unwrap();
         std::fs::write(source.join("xar").join("resource.bin"), b"resource").unwrap();
 
-        materialize_isolated_sdk_runtime(&source, &runtime).unwrap();
+        materialize_isolated_sdk_runtime(&source, &runtime, ISOLATED_SDK_SERVER_NAME).unwrap();
 
         assert!(runtime.join("DownloadSDKProxy.dll").is_file());
         assert!(runtime.join(ISOLATED_SDK_SERVER_NAME).is_file());

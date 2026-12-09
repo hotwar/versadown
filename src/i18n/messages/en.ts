@@ -17,7 +17,7 @@ const messages = {
   "settings.xunlei.unsupportedPlatform": "Xunlei engine detection is unavailable in this environment",
   "settings.xunlei.refresh": "Check again",
   "settings.xunlei.enabled": "Use the Xunlei engine for Xunlei Drive downloads",
-  "settings.xunlei.description": "Prefer the local Xunlei engine. When a proxy is enabled, built-in aria2 downloads through that proxy. Existing Xunlei checkpoints continue with their original engine. Acceleration depends on the Xunlei account signed in to VD, its benefits, the resource, and channel status.",
+  "settings.xunlei.description": "Prefer the local Xunlei engine on direct connections. When a proxy is configured, new tasks use built-in aria2 through that proxy. Existing Xunlei checkpoints resume on a direct connection. Acceleration depends on the Xunlei account signed in to VD, its benefits, the resource, and channel status.",
   "settings.aria2.rpcHelp": "RPC lets VD control local aria2. Defaults usually work. Change the port if it is occupied; the token is an access secret. Saving these settings restarts the built-in engine.",
   "download.engineInfo.label": "Download engine information: {name}",
   "download.engineInfo.title": "Download engine",

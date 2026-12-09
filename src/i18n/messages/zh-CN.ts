@@ -17,7 +17,7 @@ const messages = {
   "settings.xunlei.unsupportedPlatform": "当前环境不支持检测迅雷引擎",
   "settings.xunlei.refresh": "重新检测",
   "settings.xunlei.enabled": "使用迅雷引擎下载迅雷网盘资源",
-  "settings.xunlei.description": "优先使用本机迅雷引擎。启用代理时，由内置 aria2 通过代理下载；已有迅雷断点继续由原引擎续传。加速取决于 VD 中登录的迅雷账号权益、资源和通道状态。",
+  "settings.xunlei.description": "直连时优先使用本机迅雷引擎。需要代理时，新任务由内置 aria2 通过代理下载。已有迅雷断点需在直连模式下续传。加速取决于 VD 中登录的迅雷账号权益、资源和通道状态。",
   "settings.aria2.rpcHelp": "RPC 用于 VD 控制本机 aria2，通常保留默认值即可。端口冲突时可更换端口；Token 是访问口令。保存这些设置会重启内置引擎。",
   "download.engineInfo.label": "下载引擎信息：{name}",
   "download.engineInfo.title": "下载引擎",

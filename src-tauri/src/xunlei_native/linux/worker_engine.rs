@@ -40,11 +40,10 @@ pub(crate) struct LinuxWorkerEngine<T = SocketWorkerTransport> {
 
 impl LinuxWorkerEngine<SocketWorkerTransport> {
     pub(super) fn probe(runtime: LinuxXunleiRuntime) -> Result<(), NativeEngineError> {
-        // The worker sends Hello only after resolving every required symbol.
-        // Its private temporary directory is removed when the transport drops.
-        let mut transport = SocketWorkerTransport::start(runtime)?;
-        transport.shutdown();
-        Ok(())
+        // Hello checks the required exports. Probe also waits for the SDK's
+        // initialization callback in disposable state, without an account.
+        let mut engine = Self::start(runtime, NativeEngineSession::new())?;
+        engine.response_acknowledged(WorkerRequest::Probe)
     }
 
     pub(super) fn start(

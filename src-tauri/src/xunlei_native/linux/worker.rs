@@ -90,15 +90,19 @@ struct WorkerTask {
 static LIVE_EXPECTED_GCID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 impl WorkerAxdlBridge {
-    fn initialize(&mut self, initialization: &WorkerInitialization) -> Result<(), ()> {
+    fn initialize_engine(&mut self) -> Result<(), ()> {
         // The cloud web Peer-Id identifies the login session. The Linux SDK
         // uses a different, MAC-derived 16-character device Peer ID for P2P
         // resource queries; passing the web value yields no peer resources.
         let native_peer_id = local_client_peer_id().ok_or(())?;
         self.axdl
             .initialize(&self.client_version, &native_peer_id, &self.state_directory)
-            .and_then(|()| self.axdl.set_user_identity(&initialization.user_id))
             .map_err(|_| ())
+    }
+
+    fn initialize(&mut self, initialization: &WorkerInitialization) -> Result<(), ()> {
+        self.initialize_engine()?;
+        self.axdl.set_user_identity(&initialization.user_id).map_err(|_| ())
     }
 
     fn submit(&mut self, submission: WorkerSubmission) -> Result<u32, ()> {
@@ -152,6 +156,10 @@ fn run_stream_with_axdl(
         let request = read_frame::<WorkerRequest>(&mut stream).map_err(|_| ())?;
         let should_exit = matches!(request, WorkerRequest::Shutdown);
         let response = match request {
+            WorkerRequest::Probe => match axdl.as_mut().map(WorkerAxdlBridge::initialize_engine) {
+                Some(Ok(())) => WorkerResponse::Acknowledged,
+                _ => WorkerResponse::Error { code: WorkerErrorCode::Incompatible },
+            },
             WorkerRequest::Initialize(initialization) => {
                 let result = match axdl.as_mut() {
                     Some(bridge) => bridge.initialize(&initialization),
