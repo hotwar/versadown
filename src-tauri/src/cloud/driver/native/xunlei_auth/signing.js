@@ -70,7 +70,9 @@
           if (/(?:\}:|\}return |:)[a-zA-Z_$][\w$]*;?$/.test(tail)) return [];
           throw Error('unsupported signing terminal');
         }
-        if (!salt || salt.length > 256 || salt === 'undefined') throw Error('invalid signing salt');
+        // An empty suffix still performs MD5(input); it is a real signing
+        // step, not a missing node or the terminal branch above.
+        if (salt.length > 256 || salt === 'undefined') throw Error('invalid signing salt');
         const next = new RegExp(escape(head[2]) + '\\((\\d+)\\)\\.(pub\\w+)').exec(tail);
         // Official nodes either directly call the next node or choose its
         // nonempty digest before an alternate. Rust must obtain a provider-

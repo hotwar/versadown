@@ -168,6 +168,29 @@ mod tests {
         assert_eq!(store.load("xunlei").unwrap().unwrap(), b"previous");
     }
     #[test]
+    fn absent_or_oversized_signing_graph_never_sends_a_request_or_replaces_the_account() {
+        struct NoRequest;
+        impl CloudHttpTransport for NoRequest {
+            fn send(&self, _: CloudHttpRequest) -> Result<CloudHttpResponse, CloudError> {
+                panic!("invalid signing graph must be rejected before contacting Xunlei");
+            }
+        }
+        for salts in [
+            serde_json::Value::Null,
+            serde_json::json!([]),
+            serde_json::json!(vec![""; 65]),
+            serde_json::json!(["x".repeat(257)]),
+        ] {
+            let store = MemoryCredentialStore::default();
+            store.save("xunlei", b"previous").unwrap();
+            let mut input = candidate(CloudAuthMethod::Web);
+            input.storage["signing_salts"] = salts;
+            assert!(matches!(complete(&input, &store, &NoRequest),
+                Err(CloudError::XunleiVerificationUnavailable("metadata_missing"))));
+            assert_eq!(store.load("xunlei").unwrap().unwrap(), b"previous");
+        }
+    }
+    #[test]
     fn authorization_requires_a_server_accepted_fresh_signature_even_without_observed_metadata() {
         struct Probe { reject: bool, requests: std::sync::Mutex<Vec<String>> }
         impl CloudHttpTransport for Probe {
@@ -182,33 +205,41 @@ mod tests {
                 Root { reject:false }.send(r)
             }
         }
-        let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../../scripts/fixtures/xunlei-signing-1.93.44.json"
-        )).unwrap();
-        for (rejected, expired_root) in [(false, false), (true, false), (false, true)] {
-            let store = MemoryCredentialStore::default();
-            let mut input = candidate(CloudAuthMethod::Web);
-            input.storage["client_version"] = "1.93.44".into();
-            input.storage["device_id"] = "proof-device".into();
-            input.storage["signing_salts"] = fixture["salts"].clone();
-            input.storage["web_security"]["client_version"] = "1.93.44".into();
-            input.storage["web_security"]["timestamp"] = "".into();
-            input.storage["web_security"]["captcha_sign"] = "".into();
-            if expired_root { input.storage["web_security"]["expires_at"] = 1.into(); }
-            let http = Probe { reject:rejected, requests:Default::default() };
-            let result = complete(&input, &store, &http);
-            if rejected {
-                assert!(result.is_err());
-                assert!(store.load("xunlei").unwrap().is_none());
-                continue;
+        for fixture_source in [
+            include_str!("../../../../../scripts/fixtures/xunlei-signing-1.93.44.json"),
+            include_str!("../../../../../scripts/fixtures/xunlei-signing-1.93.49.json"),
+        ] {
+            let fixture: serde_json::Value = serde_json::from_str(fixture_source).unwrap();
+            for method in [CloudAuthMethod::Web, CloudAuthMethod::Password] {
+                for (rejected, expired_root) in [(false, false), (true, false), (false, true)] {
+                    let store = MemoryCredentialStore::default();
+                    store.save("xunlei", b"previous").unwrap();
+                    let mut input = candidate(method);
+                    input.storage["client_version"] = fixture["version"].clone();
+                    input.storage["device_id"] = "proof-device".into();
+                    input.storage["signing_salts"] = fixture["salts"].clone();
+                    input.storage["web_security"]["client_version"] = fixture["version"].clone();
+                    input.storage["web_security"]["timestamp"] = "".into();
+                    input.storage["web_security"]["captcha_sign"] = "".into();
+                    if expired_root { input.storage["web_security"]["expires_at"] = 1.into(); }
+                    let http = Probe { reject:rejected, requests:Default::default() };
+                    let result = complete(&input, &store, &http);
+                    if rejected {
+                        assert!(result.is_err());
+                        assert_eq!(*http.requests.lock().unwrap(), vec!["POST:/drive/v1/files"]);
+                        assert_eq!(store.load("xunlei").unwrap().unwrap(), b"previous");
+                        continue;
+                    }
+                    assert_eq!(result.unwrap().auth_method, method);
+                    assert_eq!(*http.requests.lock().unwrap(), if expired_root {
+                        vec!["POST:/drive/v1/files", "GET:/drive/v1/files", "validated-root"]
+                    } else { vec!["POST:/drive/v1/files", "validated-root"] });
+                    let saved: xunlei::XunleiSession = load_provider_session(CloudProvider::Xunlei, &store).unwrap();
+                    assert!(saved.profile.signing_recipe.is_some());
+                    assert_eq!(saved.profile.web_captcha_signature("2000000000000").as_deref(),
+                        Some(fixture["vector"]["signature"].as_str().unwrap_or("1.20e116700f40a32076336f8a7c58f5df")));
+                }
             }
-            result.unwrap();
-            assert_eq!(*http.requests.lock().unwrap(), if expired_root {
-                vec!["POST:/drive/v1/files", "GET:/drive/v1/files", "validated-root"]
-            } else { vec!["POST:/drive/v1/files", "validated-root"] });
-            let saved: xunlei::XunleiSession = load_provider_session(CloudProvider::Xunlei, &store).unwrap();
-            assert!(saved.profile.signing_recipe.is_some());
-            assert!(saved.profile.web_captcha_signature("2000000000000").is_some());
         }
     }
     #[test]

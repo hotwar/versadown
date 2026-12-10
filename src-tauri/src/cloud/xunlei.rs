@@ -1997,7 +1997,9 @@ impl XunleiClientProfile {
         let recipe = self.signing_recipe.as_ref()?;
         (self.is_modern_web() && self.is_drive_complete()
             && !recipe.salts.is_empty() && recipe.salts.len() <= 64
-            && recipe.salts.iter().all(|salt| !salt.is_empty() && salt.len() <= 256)
+            // An empty suffix still performs one MD5 round in the official
+            // graph. Preserve it; only an empty graph is missing metadata.
+            && recipe.salts.iter().all(|salt| salt.len() <= 256)
             && !recipe.timestamp.is_empty()
             && recipe.timestamp.bytes().all(|byte| byte.is_ascii_digit())
             && self.signature_with_salts(&recipe.timestamp, &recipe.salts) == recipe.signature)
@@ -2101,6 +2103,42 @@ mod captured_signing_tests {
         let mut bad = profile.clone();
         bad.signing_recipe.as_mut().unwrap().salts[0].push('x');
         assert!(bad.web_captcha_signature("2000000000000").is_none());
+    }
+
+    #[test]
+    fn official_empty_salt_round_survives_persistence_and_cannot_be_dropped_or_reordered() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../scripts/fixtures/xunlei-signing-1.93.49.json"
+        )).unwrap();
+        let vector = &fixture["vector"];
+        let mut profile = XunleiClientProfile {
+            client_id: vector["client_id"].as_str().unwrap().into(),
+            client_version: vector["client_version"].as_str().unwrap().into(),
+            package_name: vector["package_name"].as_str().unwrap().into(),
+            device_id: vector["device_id"].as_str().unwrap().into(),
+            user_agent: "fixture-browser".into(), ..Default::default()
+        };
+        profile.capture_signing_recipe(serde_json::from_value(fixture["salts"].clone()).unwrap(),
+            &XunleiWebSecurity {
+                client_version: profile.client_version.clone(),
+                package_name: profile.package_name.clone(),
+                timestamp: vector["timestamp"].as_str().unwrap().into(),
+                captcha_sign: vector["signature"].as_str().unwrap().into(),
+                ..Default::default()
+            });
+        let restored: XunleiClientProfile = serde_json::from_slice(&serde_json::to_vec(&profile).unwrap()).unwrap();
+        let recipe = restored.signing_recipe.as_ref().expect("official empty salt is a valid MD5 round");
+        assert_eq!(serde_json::to_value(&recipe.salts).unwrap(), fixture["salts"]);
+        assert_eq!(recipe.salts[3], "");
+        // Independent Node crypto vector at a different timestamp from the proof.
+        assert_eq!(restored.web_captcha_signature("3000000000000").as_deref(),
+            Some("1.1f193eb1c6d85e95631df230b3b10cae"));
+        for reorder in [false, true] {
+            let mut changed = restored.clone();
+            let salts = &mut changed.signing_recipe.as_mut().unwrap().salts;
+            if reorder { salts.swap(2, 3); } else { salts.remove(3); }
+            assert!(changed.web_captcha_signature("3000000000000").is_none());
+        }
     }
 
     #[test]
@@ -2454,7 +2492,7 @@ impl<'a, T: CloudHttpTransport> XunleiClient<'a, T> {
         let previous = self.session();
         if !previous.profile.is_modern_web() || !previous.profile.is_drive_complete()
             || salts.is_empty() || salts.len() > 64
-            || salts.iter().any(|salt| salt.is_empty() || salt.len() > 256)
+            || salts.iter().any(|salt| salt.len() > 256)
         {
             return Err(QuarkError::XunleiVerificationUnavailable("metadata_missing"));
         }
