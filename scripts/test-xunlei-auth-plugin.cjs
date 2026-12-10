@@ -74,8 +74,8 @@ test('binds an anonymous Request-body captcha only after matching device root su
   await f.request(root,h('b'));
   assert.equal(f.snapshot().web_security.captcha_sign,undefined);
 });
-test('reads the current official signing graph without executing factories or pinning version or names',async()=>{
-  const recorded=require('./fixtures/xunlei-signing-1.93.44.json');
+for(const version of ['1.93.44','1.93.49']) test(`reads the official ${version} signing graph without executing factories or pinning version or names`,async()=>{
+  const recorded=require(`./fixtures/xunlei-signing-${version}.json`);
   for(const rename of [false,true]){
     const f=fixture();
     f.window.PAN_VERSION=rename?'future-version':recorded.version;
@@ -86,9 +86,29 @@ test('reads the current official signing graph without executing factories or pi
     await f.request(root);
     assert.deepEqual(f.snapshot().signing_salts,recorded.salts);
     // A changed/unrecognized graph must leave no guessed recipe.
-    delete modules[9];
+    delete modules[Object.keys(modules)[0]];
     assert.deepEqual(f.snapshot().signing_salts,[]);
   }
+});
+test('retains the empty suffix hashing step from the official 1.93.49 graph',async()=>{
+  const {createHash}=require('node:crypto');
+  const recorded=require('./fixtures/xunlei-signing-1.93.49.json');
+  const f=fixture();
+  f.window.PAN_VERSION=recorded.version;
+  f.window.webpackJsonp=[[[105],Object.fromEntries(Object.entries(recorded.modules).map(([id,source])=>[
+    id,vm.runInNewContext('('+source+')')
+  ]))]];
+  await f.request(root);
+  const salts=f.snapshot().signing_salts;
+  assert.equal(salts.length,15);
+  assert.equal(salts[3],'');
+  const v=recorded.vector;
+  const initial=v.client_id+v.client_version+v.package_name+v.device_id+v.timestamp;
+  const digest=steps=>'1.'+steps.reduce((input,salt)=>createHash('md5').update(input+salt).digest('hex'),initial);
+  // The fixture vector was checked independently against the captured pure
+  // official graph. Omitting the empty suffix removes a required MD5 round.
+  assert.equal(digest(salts),v.signature);
+  assert.notEqual(digest(salts.filter(Boolean)),v.signature);
 });
 test('does not install on a foreign or non-HTTPS origin',()=>{
   for(const origin of ['http://pan.xunlei.com','https://i.xunlei.com','https://pan.xunlei.com.evil.test'])assert.equal(fixture(origin).window.__versadownXunleiAuth,undefined);
