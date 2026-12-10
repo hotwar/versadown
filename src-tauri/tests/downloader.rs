@@ -77,6 +77,7 @@ impl RecordingAria2 {
             connections: "2".to_string(),
             files: vec![],
             bittorrent: None,
+            dir: None,
             followed_by: vec![],
             error_code: None,
             error_message: None,

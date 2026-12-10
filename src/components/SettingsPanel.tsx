@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
-import type { AiSettings, AiSettingsInput, AppSettings, Aria2Settings, LauncherVisibility, ProxyMode, ProxyProtocol, AgentAccessSettings as AgentConfiguration } from '../lib/types';
+import type { AiSettings, AiSettingsInput, AppSettings, Aria2Settings, LauncherVisibility, ProxyMode, AgentAccessSettings as AgentConfiguration } from '../lib/types';
 import { videoMessage } from '../lib/webVideo';
 import { proxyMode, withProxyMode } from '../lib/proxyMode';
 import { effectiveDownloadDirectory } from '../lib/downloadDirectory';
@@ -7,7 +7,7 @@ import { getThemeMode, setThemeMode, subscribeTheme, themeOptions, ThemeMode } f
 import { localeMetadata, useTranslation } from '../i18n';
 import { XunleiEngineDetection } from './XunleiEngineDetection';
 import { AgentAccessSettings } from './AgentAccessSettings';
-import { SelectField, PathField, InputPicker, PageFeedback, RadioOption, Tooltip, useFeedback } from '../ui';
+import { Icon, SelectField, PathField, InputPicker, PageFeedback, RadioOption, Tooltip, useFeedback, type FieldOption } from '../ui';
 import { SettingGroup, SettingsForm, SettingsField, SettingsSaveButton } from './settings/SettingGroup';
 import { useSettingsDraft, type SaveSettings, type SettingsGroupId, type SettingsPatch } from './settings/useSettingsDraft';
 
@@ -20,6 +20,7 @@ interface SettingsPanelProps {
   category?: SettingsCategory;
   onCategoryChange?(category: SettingsCategory): void;
   hideNavigation?: boolean;
+  directoryOptions?: readonly FieldOption[];
   browseDirectory?(currentDirectory: string): Promise<string | null>;
   browseVideoCookieFile?(currentFile: string): Promise<string | null>;
   saveAiSettings?(settings: AiSettingsInput): Promise<AiSettings>;
@@ -33,11 +34,7 @@ const MB = 1024 * 1024;
 const reasonText = videoMessage;
 const rateText = (bytes?: number) => ((bytes ?? 0) / MB).toFixed(1);
 
-function Eye({ visible }: { visible: boolean }) {
-  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12s3-7 9-7 9 7 9 7-3 7-9 7-9-7-9-7Z" /><circle cx="12" cy="12" r="3" />{visible && <path d="m3 3 18 18" />}</svg>;
-}
-
-export function SettingsPanel({ initial, onChange, category, onCategoryChange, hideNavigation, browseDirectory, browseVideoCookieFile, saveAiSettings, loadAiModels, onNotice, feedbackHost, configurePrivacyDownload, configureAgentAccess }: SettingsPanelProps) {
+export function SettingsPanel({ initial, onChange, category, onCategoryChange, hideNavigation, directoryOptions, browseDirectory, browseVideoCookieFile, saveAiSettings, loadAiModels, onNotice, feedbackHost, configurePrivacyDownload, configureAgentAccess }: SettingsPanelProps) {
   const { t, localePreference, setLocalePreference } = useTranslation();
   const { draft, edit, save, saving, isDirty } = useSettingsDraft(initial, onChange);
   const [localCategory, setLocalCategory] = useState<SettingsCategory>('general');
@@ -198,7 +195,7 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
         <SettingGroup title={t('ui.settings.appearance')}>
           <div className="vd-setting-row"><SelectField label={t('settings.language.label')} value={localePreference} options={[{ value: 'auto', label: t('common.automatic') }, ...localeMetadata.map(locale => ({ value: locale.id, label: locale.label }))]} onChange={value => void setLocalePreference(value as typeof localePreference).catch(error => publish(t('ui.settings.chooseLanguageFailed', { reason: reasonText(error) }), 'error'))} /></div>
           <div className="vd-setting-row"><span>{t('ui.settings.themeMode')}</span><div className="vd-setting-options" role="radiogroup" aria-label={t('ui.settings.themeMode')}><RadioOption name={themeModeName} value="auto" checked={themeMode === 'auto'} onChange={() => selectTheme('auto')}>{t('settings.theme.followSystem')}</RadioOption><RadioOption name={themeModeName} value="manual" checked={themeMode !== 'auto'} onChange={() => selectTheme(previousManualTheme.current)}>{t('ui.settings.manualTheme')}</RadioOption></div></div>
-          <div className="vd-setting-row"><span>{t('ui.settings.palette')}</span><div><div className="vd-theme-swatches" role="radiogroup" aria-label={t('settings.appearance')}>{themeOptions.map((theme, index) => <Tooltip key={theme.id} content={t(theme.labelKey)}><button type="button" role="radio" aria-label={t(theme.labelKey)} aria-checked={themeMode === theme.id} tabIndex={themeMode === theme.id || (themeMode === 'auto' && index === 0) ? 0 : -1} onClick={() => selectTheme(theme.id)} onKeyDown={event => { if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? themeOptions.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + themeOptions.length) % themeOptions.length; selectTheme(themeOptions[nextIndex].id); const buttons = event.currentTarget.closest('[role="radiogroup"]')?.querySelectorAll<HTMLButtonElement>('[role="radio"]'); buttons?.[nextIndex]?.focus(); }} data-theme-value={theme.id} style={{ '--swatch': theme.preview[2] } as React.CSSProperties}><span />{themeMode === theme.id && <i aria-hidden="true">✓</i>}</button></Tooltip>)}</div><small className="vd-palette-name">{themeMode === 'auto' ? t('settings.theme.followSystem') : t(themeOptions.find(theme => theme.id === themeMode)!.labelKey)}</small></div></div>
+          <div className="vd-setting-row"><span>{t('ui.settings.palette')}</span><div className="vd-color-control"><div className="vd-theme-swatches" role="radiogroup" aria-label={t('settings.appearance')}>{themeOptions.map((theme, index) => <Tooltip key={theme.id} content={t(theme.labelKey)}><button type="button" role="radio" aria-label={t(theme.labelKey)} aria-checked={themeMode === theme.id} tabIndex={themeMode === theme.id || (themeMode === 'auto' && index === 0) ? 0 : -1} onClick={() => selectTheme(theme.id)} onKeyDown={event => { if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? themeOptions.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + themeOptions.length) % themeOptions.length; selectTheme(themeOptions[nextIndex].id); const buttons = event.currentTarget.closest('[role="radiogroup"]')?.querySelectorAll<HTMLButtonElement>('[role="radio"]'); buttons?.[nextIndex]?.focus(); }} data-theme-value={theme.id} style={{ '--swatch': theme.preview[2] } as React.CSSProperties}><span />{themeMode === theme.id && <Icon name="check" size={12} />}</button></Tooltip>)}</div><small className="vd-palette-name">{themeMode === 'auto' ? t('settings.theme.followSystem') : t(themeOptions.find(theme => theme.id === themeMode)!.labelKey)}</small></div></div>
         </SettingGroup>
         <SettingGroup title={t('ui.settings.desktop')}><SettingsForm onSubmit={() => void saveGroup('desktop')} onInvalid={invalidForm}>
           <div className="vd-setting-row"><span>{t('settings.launcher.visibility')}</span><div className="vd-setting-options" role="radiogroup" aria-label={t('settings.launcher.visibility')}>{(['always', 'downloading', 'hidden'] as LauncherVisibility[]).map(value => <RadioOption key={value} name={launcherVisibilityName} value={value} checked={draft.launcherVisibility === value} onChange={() => edit('desktop', { launcherVisibility: value })}>{t(`settings.launcher.${value}`)}</RadioOption>)}</div></div>
@@ -208,7 +205,11 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
       </div>
       <div hidden={active !== 'transfer'}>
         <SettingGroup title={t('ui.settings.location')}>
-          <PathField label={t('settings.directory.label')} value={draft.useLastDownloadDirectory ? effectiveDownloadDirectory(draft) : draft.downloadDirectory} disabled={draft.useLastDownloadDirectory || saving === 'directory'} onChange={value => { setDirectoryError(undefined); edit('directory', { downloadDirectory: value }); }} onCommit={value => { if (isDirty('directory')) void commitDirectory(value); }} error={directoryError} onBrowse={browseDirectory ? chooseDirectory : undefined} options={[{ label: t('ui.settings.defaultDirectory'), value: initial.downloadDirectory }, ...(initial.lastDownloadDirectory ? [{ label: t('ui.settings.lastDirectory'), value: initial.lastDownloadDirectory }] : [])]} />
+          <PathField label={t('settings.directory.label')} value={draft.useLastDownloadDirectory ? effectiveDownloadDirectory(draft) : draft.downloadDirectory}
+            disabled={draft.useLastDownloadDirectory || saving === 'directory'}
+            onChange={value => { setDirectoryError(undefined); edit('directory', { downloadDirectory: value }); }}
+            onCommit={value => { if (isDirty('directory')) void commitDirectory(value); }}
+            error={directoryError} onBrowse={browseDirectory ? chooseDirectory : undefined} options={directoryOptions} />
           <label className="vd-setting-toggle"><input type="checkbox" checked={draft.useLastDownloadDirectory ?? false} onChange={event => void saveGroup('directory', { useLastDownloadDirectory: event.target.checked })} />{t('ui.settings.useLast')}</label>
           <p className="vd-setting-hint">{t(draft.useLastDownloadDirectory ? 'ui.settings.lastHint' : 'ui.settings.fixedHint')}</p>
         </SettingGroup>
@@ -219,9 +220,14 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
       <div hidden={active !== 'network'}>
         <SettingGroup title={t('ui.settings.bandwidth')}><p className="vd-setting-hint">{t('settings.unlimitedHint')}</p><SettingsForm onSubmit={() => void saveGroup('bandwidth')} onInvalid={invalidForm}><div className="vd-setting-fields vd-bandwidth-fields">{(['overallDownloadLimit', 'p2pUploadLimit', 'cloudUploadLimit'] as const).map(key => <SettingsField key={key} label={t(`settings.${key}`)} type="number" min="0" step="0.1" required value={rateInputs[key]} onChange={event => rateChange(key, event.target.value)} onBlur={() => setRateInputs(current => ({ ...current, [key]: Number(current[key] || 0).toFixed(1) }))} />)}</div>{actions('bandwidth')}</SettingsForm></SettingGroup>
         <SettingGroup title={t('ui.settings.proxy')}><SettingsForm onSubmit={() => void saveGroup('proxy', { proxy: { ...draft.proxy, host: draft.proxy.host.trim(), username: draft.proxy.username.trim() } })} onInvalid={invalidForm}>
-          <div className="vd-setting-choice"><span id={proxyModeLabelId}>{t('ui.settings.connectionMode')}</span><div className="vd-setting-options" role="radiogroup" aria-labelledby={proxyModeLabelId}>{(['system', 'manual', 'direct'] as ProxyMode[]).map(mode => <RadioOption key={mode} name={proxyModeName} value={mode} checked={proxyMode(draft.proxy) === mode} onChange={() => edit('proxy', { proxy: withProxyMode(draft.proxy, mode) })}>{t(`settings.proxy.mode.${mode}`)}</RadioOption>)}</div></div><p className="vd-setting-hint">{t(`settings.proxy.mode.${proxyMode(draft.proxy)}Hint`)}</p>
+          <div className="vd-setting-choice vd-setting-row"><span id={proxyModeLabelId}>{t('ui.settings.connectionMode')}</span><div className="vd-setting-options" role="radiogroup" aria-labelledby={proxyModeLabelId}>{(['system', 'manual', 'direct'] as ProxyMode[]).map(mode => <RadioOption key={mode} name={proxyModeName} value={mode} checked={proxyMode(draft.proxy) === mode} onChange={() => edit('proxy', { proxy: withProxyMode(draft.proxy, mode) })}>{t(`settings.proxy.mode.${mode}`)}</RadioOption>)}</div></div>
           <fieldset className="vd-setting-fields" disabled={proxyMode(draft.proxy) !== 'manual'} hidden={proxyMode(draft.proxy) !== 'manual'}>
-            <SelectField label={t('settings.proxy.protocol')} value={draft.proxy.protocol} options={[{ value: 'http', label: 'HTTP' }, { value: 'https', label: 'HTTPS' }]} onChange={value => edit('proxy', { proxy: { ...draft.proxy, protocol: value as ProxyProtocol } })} />
+            <div className="vd-setting-field"><span>{t('settings.proxy.protocol')}</span>
+              <div className="vd-setting-options" role="radiogroup" aria-label={t('settings.proxy.protocol')}>
+                {(['http', 'https'] as const).map(protocol => <RadioOption key={protocol} name="proxy-protocol" value={protocol}
+                  checked={draft.proxy.protocol === protocol} onChange={() => edit('proxy', { proxy: { ...draft.proxy, protocol } })}>{protocol.toUpperCase()}</RadioOption>)}
+              </div>
+            </div>
             {field(t('settings.proxy.server'), draft.proxy.host, value => edit('proxy', { proxy: { ...draft.proxy, host: value } }), { required: true, placeholder: '127.0.0.1' })}
             {field(t('settings.proxy.port'), draft.proxy.port, value => edit('proxy', { proxy: { ...draft.proxy, port: Number(value) } }), { type: 'number', min: 1, max: 65535, required: true })}
             {field(t('settings.proxy.usernameOptional'), draft.proxy.username, value => edit('proxy', { proxy: { ...draft.proxy, username: value } }), { autoComplete: 'off' })}
@@ -246,7 +252,7 @@ export function SettingsPanel({ initial, onChange, category, onCategoryChange, h
             onChange={value => changeAi({ model: value })} error={aiError.model} disabled={!ai.enabled || aiBusy}
             action={{ label: t('ui.settings.loadModels'), icon: 'refresh', showLabel: true, busy: aiLoading, disabled: !loadAiModels, onClick: () => void fetchModels() }} />
         </fieldset><div className="vd-setting-actions"><SettingsSaveButton disabled={aiBusy || !saveAiSettings}>{aiSaving ? t('common.saving') : t('ui.settings.saveGroup', { group: t('ui.settings.ai') })}</SettingsSaveButton></div></SettingsForm></SettingGroup>
-        <SettingGroup title={t('ui.settings.rpc')} disclosure><p className="vd-setting-hint">{t('settings.aria2.rpcHelp')}</p><SettingsForm onSubmit={() => void saveGroup('rpc', { aria2: { rpcToken: draft.aria2.rpcToken.trim() } })} onInvalid={invalidForm}><div className="vd-setting-fields">{ariaField('rpcPort', 'rpc', t('settings.aria2.rpcPort'), { min: 1024, max: 65535 })}<label><span>{t('settings.aria2.rpcTokenOptional')}</span><span className="vd-secret-control"><input aria-label={t('settings.aria2.rpcToken')} type={showRpcToken ? 'text' : 'password'} autoComplete="new-password" value={draft.aria2.rpcToken} onChange={event => edit('rpc', { aria2: { rpcToken: event.target.value } })} /><Tooltip content={showRpcToken ? t('settings.aria2.hideToken') : t('settings.aria2.showToken')}><button type="button" aria-label={showRpcToken ? t('settings.aria2.hideToken') : t('settings.aria2.showToken')} onClick={() => setShowRpcToken(value => !value)}><Eye visible={showRpcToken} /></button></Tooltip></span></label></div>{actions('rpc')}</SettingsForm></SettingGroup>
+        <SettingGroup title={t('ui.settings.rpc')} disclosure><p className="vd-setting-hint">{t('settings.aria2.rpcHelp')}</p><SettingsForm onSubmit={() => void saveGroup('rpc', { aria2: { rpcToken: draft.aria2.rpcToken.trim() } })} onInvalid={invalidForm}><div className="vd-setting-fields">{ariaField('rpcPort', 'rpc', t('settings.aria2.rpcPort'), { min: 1024, max: 65535 })}<label><span>{t('settings.aria2.rpcTokenOptional')}</span><span className="vd-secret-control"><input aria-label={t('settings.aria2.rpcToken')} type={showRpcToken ? 'text' : 'password'} autoComplete="new-password" value={draft.aria2.rpcToken} onChange={event => edit('rpc', { aria2: { rpcToken: event.target.value } })} /><Tooltip content={showRpcToken ? t('settings.aria2.hideToken') : t('settings.aria2.showToken')}><button type="button" aria-label={showRpcToken ? t('settings.aria2.hideToken') : t('settings.aria2.showToken')} onClick={() => setShowRpcToken(value => !value)}><Icon name={showRpcToken ? 'eyeOff' : 'eye'} size={15} /></button></Tooltip></span></label></div>{actions('rpc')}</SettingsForm></SettingGroup>
         <SettingGroup title={t('ui.settings.diagnostics')} disclosure><SettingsForm onSubmit={() => void saveGroup('logging')}><label className="vd-setting-toggle"><input type="checkbox" aria-label={t('settings.debugLogging')} aria-describedby={loggingHintId} checked={draft.aria2.debugLogging} onChange={event => edit('logging', { aria2: { debugLogging: event.target.checked } })} /><span>{t('settings.debugLogging')}<small id={loggingHintId}>{t('settings.debugLogging.description')}</small></span></label>{actions('logging')}</SettingsForm></SettingGroup>
       </div>
     </div>

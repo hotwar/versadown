@@ -45,6 +45,19 @@ describe('adjacent picker actions', () => {
     expect(trigger).toHaveFocus();
   });
 
+  it('retains the highlighted folder when system locations arrive while the menu is open', async () => {
+    const onChange = vi.fn();
+    const previous = { value: '/Previous', label: 'Previous folder' };
+    const props = { label: 'Destination', value: previous.value, onChange };
+    const { rerender } = render(<PathField {...props} options={[previous]} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('combobox'));
+    rerender(<PathField {...props} options={[{ value: '/Downloads', label: 'Downloads' }, previous]} />);
+    await user.keyboard('{Enter}');
+    expect(onChange).toHaveBeenCalledOnce();
+    expect(onChange).toHaveBeenCalledWith('/Previous');
+  });
+
   it('closes an open path menu and disables both editing and browsing when the field becomes disabled', async () => {
     const onChange = vi.fn(), onBrowse = vi.fn();
     const props = { label: 'Destination', value: '/Downloads', onChange, onBrowse, options: [{ value: '/Archives', label: 'Archives' }] };

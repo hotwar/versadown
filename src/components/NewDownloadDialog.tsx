@@ -2,6 +2,7 @@ import { FormEvent, ReactNode, useEffect, useLayoutEffect, useRef, useState } fr
 import { isTauriRuntime, listPersistedTasks, openWechatArticle } from '../lib/api';
 import { isWechatArticle } from '../lib/webVideo';
 import { formatBytes } from '../lib/downloadEvents';
+import { taskFileResourcePath } from '../lib/taskFileTree';
 import { CloudShareProvider, ConfirmResource, ParseDownloadResult, ScanDownloadProgress, ScanDownloadResult, TaskNetwork, VideoPreview } from '../lib/types';
 import { ResourceFileRow } from './ResourceFileRow';
 import { VideoFormatCard } from './VideoFormatCard';
@@ -10,6 +11,7 @@ import { MagnetMetadataHint } from './MagnetMetadataHint';
 import { t, useTranslation } from '../i18n';
 import { cloudProviderLabel } from '../i18n/cloudProviderLabel';
 import { Icon, PathField, StatusRegion, useDialogFocus } from '../ui';
+import { OptionPopover, useOptionPopover } from '../ui/OptionPopover';
 import type { BrowserShareSignal } from '../lib/browserShare';
 
 export type NewDownloadDialogPlacement = 'launcher' | 'modal' | 'header';
@@ -34,6 +36,7 @@ export interface NewDownloadDialogProps {
   onDiscardPrepared?(reference: string): Promise<void>;
   onSubmitBatch?(items: DownloadDraftItem[], destinationDirectory?: string, privateDownload?: boolean, postProcessingNote?: string, network?: TaskNetwork): void | Promise<void | DraftSubmissionFailure[]>;
   downloadDirectory?: string;
+  directoryOptions?: readonly { label: string; value: string }[];
   browseDirectory?(currentDirectory: string): Promise<string | null | undefined>;
   privacyEnabled?: boolean;
   /** What a Gofile-style share window last reported; the matching draft reacts to it. */
@@ -91,7 +94,7 @@ function batchItemResources(item: DownloadDraftItem): readonly ConfirmResource[]
   return task?.files?.map((file) => ({
     id: String(file.index),
     index: file.index,
-    name: file.path,
+    name: taskFileResourcePath(file),
     size: `${file.length} B`,
     selected: file.selected,
   })) ?? [];
@@ -143,7 +146,7 @@ function BatchSelectionCheckbox({ ariaLabel, checked, indeterminate, disabled, o
   return <input ref={input} type="checkbox" aria-label={ariaLabel} checked={checked} disabled={disabled} onChange={onChange} />;
 }
 
-function batchResourceRootPrefixLength(resources: readonly ConfirmResource[], rootName: string): number {
+function shareResourceRootPrefixLength(resources: readonly ConfirmResource[], rootName: string): number {
   const paths = resources.map(resource => resource.name.split(/[\\/]/).filter(Boolean));
   if (!paths.length) return 0;
   const rootPositions = paths.map(parts => parts.findIndex(part => part === rootName));
@@ -154,8 +157,10 @@ function batchResourceRootPrefixLength(resources: readonly ConfirmResource[], ro
   return first && paths.every(parts => parts.length > 1 && parts[0] === first) ? 1 : 0;
 }
 
-function buildBatchResourceTree(resources: readonly ConfirmResource[], rootName: string, sortMode?: BatchResourceSortMode): readonly BatchResourceTreeNode[] {
-  const prefixLength = batchResourceRootPrefixLength(resources, rootName);
+function buildBatchResourceTree(resources: readonly ConfirmResource[], rootName: string | undefined, sortMode?: BatchResourceSortMode): readonly BatchResourceTreeNode[] {
+  // BT resources are already relative to their resource root. Only share
+  // previews still include a presentation root in their resource names.
+  const prefixLength = rootName === undefined ? 0 : shareResourceRootPrefixLength(resources, rootName);
   const entries = resources.map(resource => {
     const original = resource.name.split(/[\\/]/).filter(Boolean);
     const parts = original.slice(prefixLength);
@@ -214,8 +219,8 @@ function BatchResourceTree({ nodes, disabled, expandedDirectories, depth = 0, on
     return <div key={node.key} className="batch-directory-branch">
       <div className="batch-directory-row" style={{ paddingLeft: `${depth * 18 + 8}px` }}>
         <BatchSelectionCheckbox ariaLabel={t('batch.selectDirectory', { name: node.name })} checked={allSelected} indeterminate={selectedCount > 0 && !allSelected} disabled={disabled} onChange={toggleSelection} />
-        <button type="button" className="batch-expand" aria-label={t(expanded ? 'batch.collapseDirectory' : 'batch.expandDirectory', { name: node.name })} aria-expanded={expanded} onClick={() => onToggleDirectory(node.key)}><svg className={expanded ? 'expanded' : ''} aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg></button>
-        <span className="batch-directory-icon" aria-hidden="true">▰</span>
+        <button type="button" className="batch-expand" aria-label={t(expanded ? 'batch.collapseDirectory' : 'batch.expandDirectory', { name: node.name })} aria-expanded={expanded} onClick={() => onToggleDirectory(node.key)}><Icon name="chevronRight" size={14} className={expanded ? 'expanded' : undefined} /></button>
+        <span className="batch-directory-icon" aria-hidden="true"><Icon name="folder" size={14} /></span>
         <strong title={node.name}>{node.name}</strong>
         <small>{t('batch.itemsCount', { count: node.resources.length })}</small>
         <small>{formatBytes(node.bytes)}</small>
@@ -258,7 +263,7 @@ function BatchResourceSortControl({ value, onChange }: { value?: BatchResourceSo
   }, [open]);
   return <div className="task-sort-control batch-resource-sort-control" ref={rootRef}>
     <button type="button" className="task-sort-trigger" aria-label={translate('batch.sort.files')} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(current => !current)}>
-      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M10 6h9M10 12h6M10 18h3" /><path d="M5 5v14m-3-3 3 3 3-3" /></svg>
+      <Icon name="sort" size={16} />
     </button>
     {open && <div className="task-sort-menu" role="menu" aria-label={translate('batch.sort.menu')}>
       {batchResourceSortGroups.map(group => <section key={group.label}><p>{translate(group.label)}</p><div>{group.options.map(option => <button type="button" key={option.mode} role="menuitemradio" aria-checked={value === option.mode} aria-label={translate(option.ariaLabel)} className={value === option.mode ? 'selected' : ''} onClick={() => { onChange(option.mode); setOpen(false); }}>{translate(option.label)}</button>)}</div></section>)}
@@ -266,7 +271,7 @@ function BatchResourceSortControl({ value, onChange }: { value?: BatchResourceSo
   </div>;
 }
 
-function BatchResourceList({ resources, disabled, rootName, rootRow, onToggle }: { resources: readonly ConfirmResource[]; disabled: boolean; rootName: string; rootRow: ReactNode; onToggle(resourceId: string): void }) {
+function BatchResourceList({ resources, disabled, rootName, rootRow, onToggle }: { resources: readonly ConfirmResource[]; disabled: boolean; rootName?: string; rootRow: ReactNode; onToggle(resourceId: string): void }) {
   const [filter, setFilter] = useState<BatchResourceFilter>('all');
   const [sortMode, setSortMode] = useState<BatchResourceSortMode>();
   const [expandedDirectories, setExpandedDirectories] = useState<Set<string>>(() => new Set());
@@ -319,6 +324,7 @@ function BatchNewDownloadDialog({
   onSubmitBatch,
   onClose,
   downloadDirectory,
+  directoryOptions,
   browseDirectory,
   privacyEnabled = false,
   browserShareSignals,
@@ -346,8 +352,9 @@ function BatchNewDownloadDialog({
   const [destination, setDestination] = useState<string | undefined>();
   const [submitting, setSubmitting] = useState(false);
   const closing = false;
-  const [privateDownload, setPrivateDownload] = useState(false);
+  const splitRef = useRef<HTMLDivElement>(null);
   const [authorizing, setAuthorizing] = useState<CloudShareProvider | null>(null);
+  const continuationId = useRef<string>();
   const consumedInputRef = useRef<{ input: string; request?: number; videos?: VideoPreview[] }>();
   const lastScannedInputRef = useRef('');
   const scanGenerationRef = useRef(0);
@@ -386,6 +393,17 @@ function BatchNewDownloadDialog({
     setManualInput(source);
     void parseSource(initialInput, initialVideos, append, source);
   }, [open, initialInput, initialVideos, inputRequestId]);
+
+  useEffect(() => {
+    if (!open || initialInput.trim() || manualInput || !isTauriRuntime()) return;
+    let cancelled = false;
+    void import('@tauri-apps/plugin-clipboard-manager').then(module => module.readText()).then(value => {
+      if (!cancelled && value && /(?:https?|ftp):\/\/|magnet:\?|ed2k:\/\/|thunder:\/\/|flashget:\/\/|cloud-share:\/\//i.test(value)) {
+        setManualInput(current => current || value.trim());
+      }
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [open, initialInput]);
 
   // Debounce edits while keeping both the source and results visible. A scan
   // generation prevents an older request from clearing the newer busy state.
@@ -431,7 +449,7 @@ function BatchNewDownloadDialog({
           const files = task?.files;
           if (!task || !files?.length) return;
           batch.updateResources(item.id, files.map(file => ({
-            id: String(file.index), index: file.index, name: file.path,
+            id: String(file.index), index: file.index, name: taskFileResourcePath(file),
             size: `${file.completed_length} B / ${file.length} B`, selected: file.selected,
           })), task.name);
         });
@@ -486,27 +504,46 @@ function BatchNewDownloadDialog({
     if (!submitting) onClose();
   }
 
-  async function authorize(provider: CloudShareProvider) {
+  function continueDraft(id: string) {
+    continuationId.current = id;
+    batch.retry(id);
+  }
+
+  useEffect(() => {
+    const id = continuationId.current;
+    if (!open || !id || authorizing) return;
+    const item = batch.items.find(item => item.id === id);
+    if (!item || item.status === 'parsing') return;
+    const row = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('[data-draft-row]') ?? []).find(element => element.dataset.draftRow === id);
+    row?.querySelector<HTMLElement>('input:not([disabled]), button:not([disabled])')?.focus();
+    continuationId.current = undefined;
+  }, [batch.items, open, authorizing]);
+
+  async function authorize(itemId: string, provider: CloudShareProvider) {
     if (!onAuthorize || authorizing) return;
     setAuthorizing(provider);
     setSubmitError(null);
     try {
       await onAuthorize(provider);
-      batch.reparse(item => item.result?.shareAuthorizationRequired?.provider === provider);
+      continueDraft(itemId);
     } catch (reason) {
       setSubmitError(reason instanceof Error ? reason.message : String(reason));
     } finally { setAuthorizing(null); }
   }
 
-  async function submit() {
+  async function submit(privateDownload = false) {
     if (!canSubmit || submitting || !onSubmitBatch) return;
+    if (destination !== undefined && !destination.trim()) {
+      setSubmitError(t('composer.destinationRequired'));
+      return;
+    }
     const selected = batch.selectedReadyItems;
     const ids = selected.map(item => item.id);
     batch.markSubmitted(ids);
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const failures = await onSubmitBatch(selected, destination, privacyEnabled && privateDownload, postProcessingNote, networkRef.current);
+      const failures = await onSubmitBatch(selected, destination?.trim(), privacyEnabled && privateDownload, postProcessingNote, networkRef.current);
       const result = batch.applySubmissionFailures(selected, failures ?? []);
       // Remove only accepted source entries; leave unresolved rows and their
       // selections intact instead of reparsing the whole batch on reopening.
@@ -529,12 +566,14 @@ function BatchNewDownloadDialog({
   }
 
 
-  if (!open) return null;
   const selectedCount = batch.selectedReadyItems.reduce((count, item) =>
     count + (item.result?.confirmation?.video ? item.result.confirmation.resources.filter(r => r.selected).length : 1), 0);
   const canSubmit = batch.canSubmit && manualInput === lastScannedInputRef.current;
+  const choices = privacyEnabled ? [{ value: 'private', label: t('composer.privacy') }] : [];
+  const startMenu = useOptionPopover({ options: choices, value: '', onChange: () => void submit(true), disabled: !open || !canSubmit || submitting });
+  if (!open) return null;
   const readyItems = batch.items.filter(isDraftReady);
-  const allReadySelected = readyItems.length > 0 && readyItems.every(item => item.selected);
+  const allReadySelected = readyItems.length > 0 && readyItems.every(item => item.selected && !batchItemResources(item).some(resource => !resource.selected));
   const guideStep = !batch.items.length ? 1 : guideLocationVisited && selectedCount > 0 ? 3 : 2;
   const guideBlocked = batch.items.some(item => item.status === 'access_code_required' || item.status === 'authorization_required');
   const guideMessage = guideStep === 1 ? t('composer.guide.pasteHint')
@@ -547,7 +586,7 @@ function BatchNewDownloadDialog({
       <div className="composer-guide-topline">
         <ol aria-label={t('composer.guide.steps')}>
           {(['paste', 'check', 'save'] as const).map((step, index) => <li key={step} aria-current={guideStep === index + 1 ? 'step' : undefined} data-done={index + 1 < guideStep || undefined}>
-            <span aria-hidden="true">{index + 1 < guideStep ? '✓' : index + 1}</span>{t(`composer.guide.${step}`)}
+            <span aria-hidden="true">{index + 1 < guideStep ? <Icon name="check" size={13} /> : index + 1}</span>{t(`composer.guide.${step}`)}
           </li>)}
         </ol>
         <button type="button" onClick={() => { dismissGuide(); inputRef.current?.focus(); }}>{t('composer.guide.dismiss')}</button>
@@ -557,21 +596,25 @@ function BatchNewDownloadDialog({
     <div className="composer-columns">
       <section className="composer-source">
         <div className="composer-column-heading"><label htmlFor="batch-download-input">{t('composer.source')}</label><button type="button" disabled={submitting || (!manualInput && !batch.items.length)} onClick={clearSource}>{t('composer.clear')}</button></div>
-        <textarea ref={inputRef} id="batch-download-input" aria-label={t('download.content')} aria-describedby="composer-source-hint" value={manualInput} disabled={submitting} onChange={event => setManualInput(event.target.value)} placeholder={t('download.inputPlaceholder')} />
-        <p id="composer-source-hint" className="composer-source-hint">{t('composer.sourceHint')}</p>
+        <textarea ref={inputRef} id="batch-download-input" aria-label={t('download.content')} value={manualInput} disabled={submitting} onChange={event => setManualInput(event.target.value)} placeholder={t('composer.pasteLinks')} spellCheck={false} />
     <button type="button" className="disclosure batch-processing-disclosure" aria-label={t('download.postProcessingAndPassword')} aria-expanded={showPostProcessing} onClick={() => setShowPostProcessing(value => !value)}>
       <span>{t('download.postProcessingAndPassword')}</span>
-      <svg className={showPostProcessing ? 'expanded' : ''} aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
+      <Icon name="chevronDown" size={14} className={showPostProcessing ? 'expanded' : undefined} />
     </button>
     {showPostProcessing && <textarea className="batch-processing-input" aria-label={t('download.postProcessingAndPassword')} value={postProcessingNote} onChange={event => setPostProcessingNote(event.target.value)} placeholder={t('download.postProcessingPlaceholder')} />}
       </section>
       <section className="composer-results" aria-label={t('composer.results')}>
-        <div className="composer-column-heading"><strong>{t('composer.results')}</strong><label><input type="checkbox" checked={allReadySelected} disabled={submitting || !batch.items.some(item => !item.submitted && (item.status === 'ready' || item.status === 'browser_share'))} onChange={event => batch.selectReadyItems(event.target.checked)} />{t('composer.selectReady')}</label></div>
+        <div className="composer-column-heading"><strong>{t('composer.results')}</strong></div>
+        {batch.items.length > 0 && <label className="composer-select-ready"><BatchSelectionCheckbox ariaLabel={t('composer.selectReady')} checked={allReadySelected}
+          indeterminate={!allReadySelected && readyItems.some(item => item.selected)} disabled={submitting || readyItems.length === 0}
+          onChange={() => batch.selectReadyItems(!allReadySelected)} />{t('composer.selectReady')}</label>}
         <section className="batch-download-list" aria-label={t('download.pendingTasks')}>
       {batch.items.map(item => {
         const title = batchItemTitle(item);
         const wechatArticle = isWechatArticle(item.input);
         const resources = batchItemResources(item);
+        const resourceRelativePaths = Boolean(item.result?.confirmation?.isBitTorrent
+          || (!item.result?.confirmation && (item.result?.task?.files || item.result?.duplicate?.task.files)));
         const video = item.result?.confirmation?.video;
         if (video && item.status === 'ready') return <VideoFormatCard key={item.id} video={video} selected={item.selected} formatIds={resources.filter(r => r.selected).map(r => r.id)}
           onSelectVideo={() => batch.toggleItem(item.id)} onSelectFormat={id => batch.toggleResource(item.id, id)} onRemove={() => removeDraft(item.id)} disabled={submitting || closing} submissionError={item.error} onReparse={() => batch.retry(item.id)} />;
@@ -586,7 +629,7 @@ function BatchNewDownloadDialog({
             ? t('download.retrievingInfo')
             : undefined;
         const itemStatus = item.status === 'browser_share' ? item.note : item.status === 'ready'
-          ? existingTask ? t('download.existingFiles', { count: resources.length }) : loadingStatus ?? t('download.availableItems', { count: resources.length || 1 })
+          ? existingTask ? t('download.existingFiles', { count: resources.length }) : loadingStatus ?? t('composer.downloadable')
           : item.status === 'authorization_required' ? t(item.result?.shareAuthorizationRequired?.reason === 'credentials_expired' ? 'composer.authorizationExpired' : 'composer.authorizationRequired', { provider: cloudProviderLabel(item.result!.shareAuthorizationRequired!.provider, t) })
           : item.status === 'access_code_required' ? t('composer.accessCodeRequired') : item.status === 'failed' ? t('composer.parseFailed') : item.error;
         const canExpand = item.result ? canExpandDownloadDraft(item.result) : false;
@@ -594,17 +637,18 @@ function BatchNewDownloadDialog({
         const partiallySelected = item.selected && resources.some(resource => !resource.selected);
         const rootRow = <div className="batch-download-row batch-tree-root">
             <BatchSelectionCheckbox ariaLabel={t('batch.selectNamed', { name: item.input })} checked={isDraftReady(item) && item.selected && !partiallySelected} indeterminate={isDraftReady(item) && partiallySelected} disabled={existingTask || busy || !isDraftReady(item)} onChange={() => batch.toggleItem(item.id)} />
-            {canExpand ? <button type="button" className="batch-expand" aria-label={t(item.expanded ? 'batch.collapseNamed' : 'batch.expandNamed', { name: title })} aria-expanded={item.expanded} onClick={() => batch.toggleExpanded(item.id)}><svg className={item.expanded ? 'expanded' : ''} aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg></button> : <span className="batch-expand-placeholder" />}
-            <span className={`batch-root-icon${item.result?.confirmation?.isBitTorrent ? ' torrent' : ''}`} aria-hidden="true">{item.result?.confirmation?.isBitTorrent ? 'BT' : resources.length > 1 ? '▱' : '↓'}</span>
-            <div className="batch-download-name">{wechatArticle && <span className="video-site">{t('video.wechatArticle')}</span>}<strong data-tooltip={title}>{title}</strong><small>{loadingStatus ? <BatchLoadingStatus>{loadingStatus}</BatchLoadingStatus> : itemStatus}</small></div>
+            {canExpand ? <button type="button" className="batch-expand" aria-label={t(item.expanded ? 'batch.collapseNamed' : 'batch.expandNamed', { name: title })} aria-expanded={item.expanded} onClick={() => batch.toggleExpanded(item.id)}><Icon name="chevronRight" size={14} className={item.expanded ? 'expanded' : undefined} /></button> : <span className="batch-expand-placeholder" />}
+            <span className={`batch-root-icon${item.result?.confirmation?.isBitTorrent ? ' torrent' : ''}`} aria-hidden="true"><Icon name={item.result?.confirmation?.isBitTorrent ? 'magnet' : resources.length > 1 ? 'files' : 'download'} size={15} /></span>
+            <div className="batch-download-name"><strong data-tooltip={title}>{title}</strong>{wechatArticle && <span className="video-site">{t('video.wechatArticle')}</span>}</div>
+            <span className="composer-draft-state">{loadingStatus ? <BatchLoadingStatus>{loadingStatus}</BatchLoadingStatus> : itemStatus}</span>
             {resources.length > 0 && <small className="batch-root-size">{formatBytes(resourceBytes)}</small>}
-            {item.status === 'authorization_required' && onAuthorize && <button type="button" className="batch-retry-button" disabled={busy || !!authorizing} onClick={() => void authorize(item.result!.shareAuthorizationRequired!.provider)}>{authorizing === item.result?.shareAuthorizationRequired?.provider ? t('composer.authorizing') : t('composer.authorize')}</button>}
+            {item.status === 'authorization_required' && onAuthorize && <button type="button" className="batch-retry-button" disabled={busy || !!authorizing} onClick={() => void authorize(item.id, item.result!.shareAuthorizationRequired!.provider)}>{authorizing === item.result?.shareAuthorizationRequired?.provider ? t('composer.authorizing') : t('composer.authorize')}</button>}
             {item.status === 'failed' && <button type="button" className="batch-retry-button" disabled={busy} onClick={() => batch.retry(item.id)}>{t('common.retryAction')}</button>}
             {item.status === 'failed' && item.errorCode === 'video.error.accessDeniedProxy' && <button type="button" className="batch-retry-button" disabled={busy} onClick={() => retryDirectly(item.id)}>{t('download.action.retryDirect')}</button>}
-            <button type="button" data-tooltip={t('batch.removeNamed', { name: title })} aria-label={t('batch.removeNamed', { name: title })} disabled={busy} onClick={() => removeDraft(item.id)}>×</button>
+            <button type="button" data-tooltip={t('batch.removeNamed', { name: title })} aria-label={t('batch.removeNamed', { name: title })} disabled={busy} onClick={() => removeDraft(item.id)}><Icon name="close" size={15} /></button>
           </div>;
-        return <article key={item.id} className={`batch-download-item ${item.status}${item.expanded && canExpand ? ' expanded' : ''}`}>
-          {item.expanded && canExpand ? <BatchResourceList resources={resources} disabled={existingTask || busy} rootName={title} rootRow={rootRow} onToggle={resourceId => batch.toggleResource(item.id, resourceId)} /> : rootRow}
+        return <article key={item.id} data-draft-row={item.id} className={`batch-download-item ${item.status}${item.expanded && canExpand ? ' expanded' : ''}`}>
+          {item.expanded && canExpand ? <BatchResourceList resources={resources} disabled={existingTask || busy} rootName={resourceRelativePaths ? undefined : title} rootRow={rootRow} onToggle={resourceId => batch.toggleResource(item.id, resourceId)} /> : rootRow}
           {((item.status === 'parsing' && item.kind === 'magnet') || waitingForBitTorrentFileList) && <MagnetMetadataHint key={item.generation} />}
           {wechatArticle && item.status === 'failed' && <div className="wechat-recovery">
             <p>{t('video.wechatBrowserHint')}</p>
@@ -617,7 +661,12 @@ function BatchNewDownloadDialog({
           </div>}
           {item.status !== 'access_code_required' && item.error && <p className="parse-failure" role="alert">{item.error}</p>}
           {item.status === 'access_code_required' && <div className="batch-access-code">
-            <span id={`code-message-${item.id}`}>{item.error}</span><input aria-describedby={`code-message-${item.id}`} type="password" aria-label={t('batch.accessCodeFor', { name: title })} autoComplete="off" disabled={busy} value={item.accessCode} onChange={event => batch.setAccessCode(item.id, event.target.value)} /><button type="button" className="batch-retry-button" disabled={busy || !item.accessCode.trim()} onClick={() => batch.retry(item.id)}>{t('download.parseAgain')}</button>
+            <span id={`code-message-${item.id}`}>{item.error}</span><input aria-describedby={`code-message-${item.id}`} type="password" aria-label={t('batch.accessCodeFor', { name: title })} autoComplete="off" disabled={busy} value={item.accessCode} onChange={event => batch.setAccessCode(item.id, event.target.value)} onKeyDown={event => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing && item.accessCode.trim() && !busy) {
+                event.preventDefault();
+                continueDraft(item.id);
+              }
+            }} /><button type="button" className="batch-retry-button" disabled={busy || !item.accessCode.trim()} onClick={() => continueDraft(item.id)}>{t('composer.verifyCode')}</button>
           </div>}
         </article>;
       })}
@@ -626,12 +675,24 @@ function BatchNewDownloadDialog({
       </section>
     </div>
     <footer className="batch-download-footer" onFocusCapture={() => setGuideLocationVisited(true)}>
-      <PathField className="composer-destination" label={t('composer.destination')} value={destination ?? downloadDirectory ?? ''} onChange={setDestination} onBrowse={browseDirectory ? () => void chooseDirectory() : undefined} disabled={submitting} />
-      {privacyEnabled && <label className="composer-privacy" data-tooltip={t('composer.privacyHint')}><input type="checkbox" checked={privateDownload} disabled={submitting} onChange={event => setPrivateDownload(event.target.checked)} /><Icon name="eyeOff" size={15} />{t('composer.privacy')}</label>}
-      <div className="composer-submit-bar">
-        <StatusRegion scope="dialog" message={submitError ?? (scanning ? t('composer.scanning') : selectedCount ? t('composer.ready', { count: selectedCount }) : t('composer.idle'))} kind={submitError ? 'error' : scanning ? 'working' : 'info'} />
-        <div className="composer-actions"><button type="button" disabled={submitting} onClick={requestClose}>{t('dialog.cancel')}</button><button type="button" className="primary" disabled={!canSubmit || submitting} onClick={() => void submit()}>{submitting ? t('download.submitting') : t('composer.create')}{!submitting && selectedCount > 0 && <span className="composer-submit-count" aria-hidden="true">{selectedCount}</span>}</button></div>
+      {submitError && <StatusRegion scope="dialog" message={submitError} kind="error" />}
+      <div className="composer-footer-row">
+        <PathField className="composer-destination" label={t('composer.destination')} options={directoryOptions} value={destination ?? downloadDirectory ?? ''}
+          onChange={setDestination} onBrowse={browseDirectory ? () => void chooseDirectory() : undefined} disabled={submitting} />
+        <div className="composer-actions">
+          <button type="button" className="vd-secondary" disabled={submitting} onClick={requestClose}>{t('dialog.cancel')}</button>
+          <div className="composer-start-split" ref={splitRef} data-split={privacyEnabled || undefined}>
+            <button type="button" className="vd-primary" disabled={!canSubmit || submitting} onClick={() => void submit()}>
+              {submitting ? t('download.submitting') : t('composer.start')}
+            </button>
+            {privacyEnabled && <button type="button" className="vd-primary composer-start-options" ref={startMenu.triggerRef}
+              disabled={!canSubmit || submitting} aria-label={t('composer.startOptions')} aria-haspopup="menu"
+              aria-expanded={startMenu.open} aria-controls={startMenu.open ? startMenu.id : undefined}
+              onClick={startMenu.toggle} onKeyDown={startMenu.onKeyDown}><Icon name="chevronDown" size={14} /></button>}
+          </div>
+        </div>
       </div>
+      <OptionPopover controller={startMenu} options={choices} value="" label={t('composer.startOptions')} anchorRef={splitRef} actionMenu />
     </footer>
   </aside>;
   if (placement !== 'modal') return dialog;
@@ -814,7 +875,7 @@ function LegacyNewDownloadDialog({ open, placement = 'launcher', onParse, onScan
 
   const dialog = (
     <aside ref={dialogRef} className={placement === 'launcher' ? 'launcher-panel new-download-dialog' : placement === 'header' ? 'new-download-dialog header-download-dialog' : 'new-download-dialog modal'} role="dialog" aria-modal={placement === 'modal' || undefined} aria-label={t('download.new')} onKeyDown={trapModalFocus}>
-      <div className="launcher-title"><span>{t('download.new')}</span><button aria-label={placement === 'modal' ? t('download.closeNew') : t('download.collapseInput')} disabled={isSubmitting} onClick={requestClose}>×</button></div>
+      <div className="launcher-title"><span>{t('download.new')}</span><button aria-label={placement === 'modal' ? t('download.closeNew') : t('download.collapseInput')} disabled={isSubmitting} onClick={requestClose}><Icon name="close" size={15} /></button></div>
       <form onSubmit={submit} aria-busy={isSubmitting}>
         {placement !== 'launcher' && <label htmlFor="download-input">{t('download.content')}</label>}
         <textarea ref={inputRef} id="download-input" aria-label={t('download.content')} value={input} disabled={isSubmitting || !!batch} onChange={(event) => {

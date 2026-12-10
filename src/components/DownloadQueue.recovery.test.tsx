@@ -5,8 +5,8 @@ import { DownloadQueue } from './DownloadQueue';
 import type { QueueTask, TaskStatus } from '../lib/types';
 
 it('resumes the recovered directory root without issuing actions for completed descendants', async () => {
-  const onCommand = vi.fn();
-  render(<DownloadQueue selectedTaskId={null} onSelect={() => {}} onCommand={onCommand} tasks={[{
+  const onAction = vi.fn();
+  render(<DownloadQueue privacyEnabled={false} selectedTaskId={null} onSelect={() => {}} onAction={onAction} tasks={[{
     id: 'recovered-root', name: 'Recovered directory', kind: 'folder', status: 'paused', progress: 40,
     children: [
       { id: 'done', name: 'done.txt', kind: 'file', status: 'completed', progress: 100 },
@@ -14,8 +14,8 @@ it('resumes the recovered directory root without issuing actions for completed d
     ],
   }]} />);
   await userEvent.setup().click(screen.getByRole('button', { name: /继续|恢复|开始/ }));
-  expect(onCommand).toHaveBeenCalledTimes(1);
-  expect(onCommand).toHaveBeenCalledWith('recovered-root', 'resume');
+  expect(onAction).toHaveBeenCalledTimes(1);
+  expect(onAction).toHaveBeenCalledWith({ command: 'resume', targets: [{ kind: 'task', taskId: 'recovered-root' }] });
 });
 
 it('keeps one directory row with aggregate progress and speed as a child is resubmitted', () => {
@@ -24,7 +24,7 @@ it('keeps one directory row with aggregate progress and speed as a child is resu
     completed_length: 900, total_length: 2000, download_speed: 128,
     children: [{ id: 'child', name: 'Preparing file', kind: 'file', status: 'parsing', progress: 0, download_speed: 0 }],
   };
-  const props = { selectedTaskId: null, onSelect: vi.fn(), onCommand: vi.fn() };
+  const props = { privacyEnabled: false, selectedTaskId: null, onSelect: vi.fn(), onAction: vi.fn() };
   const { container, rerender } = render(<DownloadQueue {...props} tasks={[task]} />);
   const originalRow = container.querySelector('[data-task-id="directory"]');
   for (const status of ['parsing', 'queued', 'downloading'] as TaskStatus[]) {

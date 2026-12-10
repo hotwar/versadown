@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ParseConfirmDialog } from './ParseConfirmDialog';
 import { cloudCatalog } from '../test/cloudCatalog';
+import { t } from '../i18n';
 
 const cloudApi = vi.hoisted(() => ({ getCloudProviderCatalog: vi.fn() }));
 vi.mock('../lib/cloudApi', () => cloudApi);
@@ -43,8 +44,8 @@ it('offers a private download action only while privacy download is enabled', as
   const onConfirm = vi.fn();
   render(<ParseConfirmDialog result={result} privacyEnabled onConfirm={onConfirm} onSelectionChange={() => {}} onClose={() => {}} />);
 
-  expect(screen.getByRole('checkbox', { name: '隐藏这些任务' })).toBeVisible();
-  await user.click(screen.getByRole('checkbox', { name: '隐藏这些任务' }));
+  expect(screen.getByRole('checkbox', { name: t('composer.privacy') })).toBeVisible();
+  await user.click(screen.getByRole('checkbox', { name: t('composer.privacy') }));
   await user.click(screen.getByRole('button', { name: /立即下载 2/ }));
   expect(onConfirm).toHaveBeenCalledWith(['a', 'b'], undefined, true);
 });
@@ -60,16 +61,26 @@ it('allows a direct single-file confirmation without parsed file metadata', asyn
     onClose={() => {}}
   />);
 
-  await user.click(screen.getByRole('checkbox', { name: '隐藏这些任务' }));
+  await user.click(screen.getByRole('checkbox', { name: t('composer.privacy') }));
   await user.click(screen.getByRole('button', { name: /立即下载 1/ }));
 
   expect(onConfirm).toHaveBeenCalledWith([], undefined, true);
 });
 
-it('offers an editable destination using the shared path field', () => {
-  render(<ParseConfirmDialog result={result} downloadDirectory="/Downloads" onConfirm={() => {}} onSelectionChange={() => {}} onClose={() => {}} />);
-  expect(screen.getByRole('textbox', { name: '下载到' })).toHaveValue('/Downloads');
-  expect(screen.getByRole('textbox', { name: '下载到' }).closest('.vd-path-field')).not.toBeNull();
+it('offers an editable destination and commits a folder selected from the shared list', async () => {
+  const user = userEvent.setup();
+  const onConfirm = vi.fn();
+  render(<ParseConfirmDialog result={result} downloadDirectory="/Downloads"
+    directoryOptions={[{ value: '/Documents', label: t('ui.directory.documents') }]}
+    onConfirm={onConfirm} onSelectionChange={() => {}} onClose={() => {}} />);
+  const destination = screen.getByRole('textbox', { name: t('composer.destination') });
+  expect(destination).toHaveValue('/Downloads');
+  expect(destination.closest('.vd-path-field')).not.toBeNull();
+  await user.click(screen.getByRole('combobox', { name: t('ui.directoryOptions') }));
+  await user.click(screen.getByRole('option', { name: t('ui.directory.documents') }));
+  expect(destination).toHaveValue('/Documents');
+  await user.click(screen.getByRole('button', { name: /立即下载 2/ }));
+  expect(onConfirm).toHaveBeenCalledWith(expect.any(Array), '/Documents');
 });
 
 it('offers a compact file-selection toolbar with select-all controls', async () => {
@@ -122,14 +133,14 @@ it('removes expanded processing content when the next result has none', async ()
   expect(screen.getByRole('dialog').querySelector('.processing-summary')).toBeNull();
 });
 
-it('uses the torrent root as the title, hides the local path, formats byte sizes, and lets the user choose this task destination', async () => {
+it('uses the resolved torrent title and relative paths, formats byte sizes, and lets the user choose this task destination', async () => {
   const user = userEvent.setup();
   const onConfirm = vi.fn();
   const browseDirectory = vi.fn().mockResolvedValue('E:\\Media');
   render(<ParseConfirmDialog
-    result={{ ...result, title: 'magnet:?xt=urn:btih:fixture', resources: [
-      { id: 'a', name: 'D://合集/episode.mp4', size: '0 B / 168996012 B', selected: true },
-      { id: 'b', name: 'D://合集/readme.txt', size: '136 B', selected: true }
+    result={{ ...result, title: '合集', resources: [
+      { id: 'a', name: 'episode.mp4', size: '0 B / 168996012 B', selected: true },
+      { id: 'b', name: 'readme.txt', size: '136 B', selected: true }
     ], isBitTorrent: true }}
     downloadDirectory={'D:\\'}
     browseDirectory={browseDirectory}
@@ -145,11 +156,27 @@ it('uses the torrent root as the title, hides the local path, formats byte sizes
 
   await user.click(screen.getByRole('button', { name: '选择目录' }));
   expect(browseDirectory).toHaveBeenCalledWith('D:\\');
-  expect(screen.getByRole('textbox', { name: '下载到' })).toHaveValue('E:\\Media');
+  expect(screen.getByRole('textbox', { name: t('composer.destination') })).toHaveValue('E:\\Media');
   await user.click(screen.getByRole('button', { name: /立即下载 2/ }));
   expect(onConfirm).toHaveBeenCalledWith(['a', 'b'], 'E:\\Media');
 });
 
+
+it.each(['合集', 'Season 1', 'weiran/download'])('preserves canonical BT resource paths under %s without deriving a title or removing a destination prefix', async directory => {
+  const onSelectionChange = vi.fn();
+  render(<ParseConfirmDialog
+    result={{ ...result, title: '合集', isBitTorrent: true, resources: [
+      { id: '7', name: `${directory}/episode.mp4`, size: '10 MB', selected: true },
+      { id: '12', name: `${directory}/readme.txt`, size: '1 KB', selected: false },
+    ] }}
+    downloadDirectory="/weiran/download" onConfirm={vi.fn()} onSelectionChange={onSelectionChange} onClose={vi.fn()}
+  />);
+
+  expect(screen.getByText('合集')).toBeVisible();
+  expect(screen.getByRole('checkbox', { name: `选择 ${directory}/episode.mp4` })).toBeChecked();
+  await userEvent.click(screen.getByRole('checkbox', { name: `选择 ${directory}/readme.txt` }));
+  expect(onSelectionChange).toHaveBeenCalledWith(['7', '12']);
+});
 
 it('keeps the real prepared selection and displays submission failure in its fixed feedback slot', async () => {
   const onConfirm = vi.fn().mockRejectedValueOnce(new Error('Destination unavailable')).mockResolvedValueOnce(undefined);
@@ -171,7 +198,7 @@ it('submits once and keeps fields fixed while allowing the window to close', asy
   await userEvent.dblClick(screen.getByRole('button', { name: /立即下载 2/ }));
   expect(onConfirm).toHaveBeenCalledTimes(1);
   expect(screen.getByRole('checkbox', { name: '选择 part-01.zip' })).toBeDisabled();
-  expect(screen.getByRole('textbox', { name: '下载到' })).toBeDisabled();
+  expect(screen.getByRole('textbox', { name: t('composer.destination') })).toBeDisabled();
   expect(screen.getByRole('button', { name: '关闭确认窗口' })).toBeEnabled();
   await userEvent.keyboard('{Escape}');
   expect(onClose).toHaveBeenCalledOnce();

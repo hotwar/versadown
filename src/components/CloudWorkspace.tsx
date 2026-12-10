@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type PointerEvent as ReactPointerEvent, type SetStateAction } from 'react';
-import type { CloudAccount, CloudProvider, ProviderDescriptor } from '../lib/cloudTypes';
+import type { CloudAccount, CloudProvider, ProviderDescriptor, XunleiAccountProfile } from '../lib/cloudTypes';
 import { accountRecoveryAction, CloudManager, CloudManagerClient, errorMessage } from './CloudManager';
 import { useTranslation } from '../i18n';
 import { cloudProviderLabel } from '../i18n/cloudProviderLabel';
@@ -98,6 +98,17 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
   const authorizedProviders = useMemo(() => catalog.filter(descriptor => accounts.some(account => account.provider === descriptor.provider)), [catalog, accounts]);
   const managementCatalog = useMemo(() => orderedProviders(catalog, providerCardPreviewOrder ?? providerCardOrder), [catalog, providerCardOrder, providerCardPreviewOrder]);
 
+  const xunleiAccount = accounts.find(account => account.provider === 'xunlei');
+  const [xunleiProfile, setXunleiProfile] = useState<XunleiAccountProfile>();
+  useEffect(() => {
+    if (!visible || activePage !== 'management' || !xunleiAccount || !client.getXunleiAccountProfile) return;
+    let current = true;
+    void client.getXunleiAccountProfile().then(profile => {
+      if (current && profile.accountId === xunleiAccount.id) setXunleiProfile(profile);
+    }).catch(() => { if (current) setXunleiProfile(undefined); });
+    return () => { current = false; };
+  }, [visible, activePage, xunleiAccount, client]);
+
   useEffect(() => { onProvidersChange(authorizedProviders); }, [authorizedProviders, onProvidersChange]);
 
   useEffect(() => {
@@ -181,6 +192,11 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
         else next[provider] = { action, message, network };
         return next;
       });
+      if (action === 'authorize') {
+        setAccounts(current => current.filter(account => account.provider !== provider));
+        onPageChange(current => current === provider ? 'management' : current);
+      }
+      if (reportResult && action !== 'authorize' && action !== 'retry') publish(message, 'error', { replace: true });
       if (reportResult && action === 'retry') {
         const name = cloudProviderLabel(provider, t);
         publish(t(network ? 'ui.cloud.accountNetworkRetryFailed' : 'ui.cloud.accountRetryFailed', { name }), 'error', {
@@ -254,7 +270,7 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
     const bounds = card.getBoundingClientRect();
     const preview = card.cloneNode(true) as HTMLElement;
     preview.classList.add('cloud-provider-drag-preview');
-    preview.setAttribute('aria-hidden', 'true');
+    preview.inert = true;
     preview.style.width = `${bounds.width}px`;
     preview.style.height = `${bounds.height}px`;
     document.body.append(preview);
@@ -341,7 +357,7 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
       <PageFeedback host={visible ? feedbackHost : null} message={statusMessage} kind={statusKind} details={feedback?.details} action={recoveryError ? undefined : feedback?.action} onDismiss={feedback ? () => clear() : undefined}/>
       <div className="vd-cloud-account-title"><h2>{t('ui.cloud.accounts')}</h2></div>
       <div className="vd-cloud-account-table" role="table" aria-label={t('ui.cloud.accountTable')}>
-      <div className="vd-cloud-account-row vd-cloud-account-columns" role="row"><span role="columnheader" aria-label={t('ui.cloud.sortAccounts')}/><span role="columnheader">{t('ui.cloud.provider')}</span><span role="columnheader">{t('ui.cloud.account')}</span><span role="columnheader">{t('ui.cloud.authorizationState')}</span><span role="columnheader">{t('ui.cloud.actions')}</span></div>
+      <div className="vd-cloud-account-columns vd-workspace-table-header" role="row"><span role="columnheader">{t('ui.cloud.provider')}</span><span role="columnheader">{t('download.sort.size')}</span><span role="columnheader">{t('ui.cloud.accountInfo')}</span></div>
       <div className="cloud-provider-auths" role="rowgroup" onPointerMove={updateProviderCardDrag} onPointerUp={finishProviderCardDrag} onPointerCancel={cancelProviderCardDrag}>{managementCatalog.map((descriptor) => {
         const { provider } = descriptor;
         const providerName = cloudProviderLabel(provider, t);
@@ -358,28 +374,48 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
         const stateHint = pending ? t('cloud.readingAccountStatus')
           : failure?.network ? t('ui.cloud.accountNetworkHint', { detail: failure.message })
           : failure?.message ?? (!account ? t('cloud.authorization.notAuthorized') : undefined);
-        return <div key={provider} role="row" data-cloud-provider={provider} className={`cloud-manager vd-cloud-account-row${draggingProvider === provider ? ' cloud-provider-dragging' : ''}${dropTargetProvider === provider ? ' cloud-provider-drop-target' : ''}`}>
-          <span role="cell"><span className="vd-cloud-reorder" role="button" tabIndex={0} aria-label={t('ui.cloud.reorderProvider', { name: providerName })} data-tooltip={t('ui.cloud.reorderHint')}
-            onPointerDown={event => beginProviderCardDrag(provider, event)} onKeyDown={event => { if (event.key === 'ArrowUp' || event.key === 'ArrowDown') { event.preventDefault(); reorderByKeyboard(provider, event.key === 'ArrowUp' ? -1 : 1); } }}>⠿</span></span>
-          <span role="cell" className="vd-cloud-provider-name"><Icon name="cloud" size={15}/>{providerName}</span>
-          <span role="cell" className="vd-cloud-account-name" title={account?.displayName}>{account?.displayName || '—'}</span>
-          <span role="cell" className="vd-cloud-account-state" data-state={state} data-tooltip={stateHint}>{stateLabel}</span>
-          <span role="cell" className="vd-cloud-account-actions">
-            {failure?.action === 'retry' && <button type="button" className="vd-text-button" disabled={pending || loggingOut} onClick={() => void restoreProvider(provider, recoveryGeneration.current, true)}>{t('common.retryAction')}</button>}
-            <button type="button" className="vd-text-button" disabled={pending || loggingOut} onClick={() => setManagedProvider(provider)}>
-              {t(account ? 'ui.cloud.manageAccount' : failure ? 'ui.cloud.reauthorize' : 'ui.cloud.authorize')}
-            </button>
-            {failure?.action === 'retry' && !pending && <button type="button" className="vd-text-button" disabled={loggingOut} onClick={() => setLogoutConfirmProvider(provider)}>{t('cloud.logout')}</button>}
-            {account && <button type="button" className="vd-icon-button" aria-label={t('ui.cloud.openDrive', { name: providerName })} data-tooltip={t('cloud.action.open')} onClick={() => onPageChange(provider)}><Icon name="folder" size={16}/></button>}
-          </span>
+        const needsAuthorization = failure?.action === 'expired' || failure?.action === 'web';
+        const busy = pending || loggingOut;
+        const profile = provider === 'xunlei' && xunleiProfile?.accountId === account?.id ? xunleiProfile : undefined;
+        const member = profile?.membership;
+        const name = profile?.nickname || account?.displayName;
+        return <div key={provider} role="row" tabIndex={0} data-cloud-provider={provider} className={`cloud-manager vd-cloud-account-row${draggingProvider === provider ? ' cloud-provider-dragging' : ''}${dropTargetProvider === provider ? ' cloud-provider-drop-target' : ''}`}>
+          <div role="cell" className="vd-cloud-provider-name">
+            <span className="vd-cloud-reorder" role="button" tabIndex={0} aria-label={t('ui.cloud.reorderProvider', { name: providerName })} data-tooltip={t('ui.cloud.reorderHint')}
+              onPointerDown={event => beginProviderCardDrag(provider, event)} onKeyDown={event => { if (event.key === 'ArrowUp' || event.key === 'ArrowDown') { event.preventDefault(); reorderByKeyboard(provider, event.key === 'ArrowUp' ? -1 : 1); } }}><Icon name="grip" size={14} /></span>
+            <Icon name="cloud" size={15} />
+            {account && !needsAuthorization ? <button type="button" className="cloud-account-provider-link" aria-label={t('ui.cloud.openDrive', { name: providerName })}
+              title={providerName} onClick={() => onPageChange(provider)}>{providerName}</button> : <span title={providerName}>{providerName}</span>}
+          </div>
+          <div role="cell" className="vd-cloud-account-size">
+            <span className="vd-cloud-size-placeholder">–</span>
+            <div className="vd-cloud-account-actions" role="group" aria-label={t('ui.cloud.actions')}>
+              <button type="button" className="vd-icon-button" disabled={busy || needsAuthorization || (!account && failure?.action !== 'retry')}
+                aria-label={t('cloud.action.refresh')} data-tooltip={t('cloud.action.refresh')}
+                onClick={() => void restoreProvider(provider, recoveryGeneration.current, true)}><Icon name="refresh" size={16} /></button>
+              <button type="button" className="vd-icon-button" disabled={busy || Boolean(account && !needsAuthorization)}
+                aria-label={t(needsAuthorization ? 'ui.cloud.reauthorize' : 'ui.cloud.authorize')} data-tooltip={t(needsAuthorization ? 'ui.cloud.reauthorize' : 'ui.cloud.authorize')}
+                onClick={() => setManagedProvider(provider)}><Icon name="key" size={16} /></button>
+              <button type="button" className="vd-icon-button" disabled={busy || (!account && !failure)}
+                aria-label={t('ui.cloud.signOut')} data-tooltip={t('ui.cloud.signOut')}
+                onClick={() => setLogoutConfirmProvider(provider)}><Icon name="logout" size={16} /></button>
+            </div>
+          </div>
+          <div role="cell" className="vd-cloud-account-info">
+            {name && <span className="vd-cloud-account-name" title={name}>{name}</span>}
+            <div className="vd-cloud-account-meta">
+              {!needsAuthorization && member && member.kind !== 'none' && <span>{t(`cloud.xunlei.membership.${member.kind}`, { level: member.level ?? '' })}</span>}
+              <span className="vd-cloud-account-state" data-state={state} data-tooltip={stateHint}>{stateLabel}</span>
+            </div>
+          </div>
         </div>;
       })}</div></div>
     </section>}
-    <Dialog open={visible && activePage === 'management' && logoutConfirmProvider !== null} role="alertdialog" className="vd-cloud-confirm" title={t('cloud.confirmAction', { action: t('cloud.logout') })} onClose={() => setLogoutConfirmProvider(null)}
-      footer={<><button type="button" className="secondary" onClick={() => setLogoutConfirmProvider(null)}>{t('dialog.cancel')}</button><button type="button" className="danger-button" onClick={() => { if (logoutConfirmProvider) void logoutFromRetryRow(logoutConfirmProvider); }}>{t('cloud.confirmAction', { action: t('cloud.logout') })}</button></>}>
+    <Dialog open={visible && activePage === 'management' && logoutConfirmProvider !== null} role="alertdialog" className="vd-cloud-confirm" title={t('cloud.confirmAction', { action: t('ui.cloud.signOut') })} onClose={() => setLogoutConfirmProvider(null)}
+      footer={<><button type="button" className="secondary" onClick={() => setLogoutConfirmProvider(null)}>{t('dialog.cancel')}</button><button type="button" className="danger-button" onClick={() => { if (logoutConfirmProvider) void logoutFromRetryRow(logoutConfirmProvider); }}>{t('cloud.confirmAction', { action: t('ui.cloud.signOut') })}</button></>}>
       <p>{t('cloud.logoutWarning')}</p>
     </Dialog>
-    {managedDescriptor && <CloudAuthorizationDialog descriptor={managedDescriptor} client={client} initialAccount={accounts.find(account => account.provider === managedProvider)}
+    {managedDescriptor && <CloudAuthorizationDialog descriptor={managedDescriptor} client={client} initialAccount={accountErrors[managedDescriptor.provider]?.action === 'expired' || accountErrors[managedDescriptor.provider]?.action === 'web' ? undefined : accounts.find(account => account.provider === managedProvider)}
       recoveryAuthorization={accountErrors[managedDescriptor.provider]?.action === 'expired' ? 'expired' : accountErrors[managedDescriptor.provider]?.action === 'web' ? 'web' : undefined}
       onClose={() => setManagedProvider(null)} onAuthorized={account => { acceptAccount(account); setManagedProvider(null); publish(t('ui.cloud.accountReady', { name: cloudProviderLabel(account.provider, t) }), 'success', { replace: true }); }}
       onLoggedOut={provider => { removeAccount(provider); setManagedProvider(null); publish(t('ui.cloud.accountRemoved', { name: cloudProviderLabel(provider, t) }), 'success', { replace: true }); }}/>}

@@ -294,6 +294,11 @@ async fn cli_bt_lost_response_recovers_one_fixed_gid_with_exact_file_selection()
     assert!(store.selection_confirmed(task_id).unwrap());
     assert_eq!(store.files(task_id).unwrap().iter().filter(|file| file.selected).map(|file| file.index).collect::<Vec<_>>(), vec![2]);
     assert_eq!(engine.submitted.lock().unwrap()[0]["select-file"], "2");
+    let actual_directory = crate::cli_bt::output_directory(task_id, directory.path());
+    assert_eq!(store.task_path_context(task_id).unwrap().output_directory.as_deref(), actual_directory.to_str());
+    let payload = crate::commands::queue_task_payload_from_task(&store, task.clone()).unwrap();
+    assert_eq!(payload.files[1].resource_relative_path, "b.bin");
+    assert_eq!(std::path::Path::new(&payload.files[1].path), actual_directory.join("Pack/b.bin"));
     service.dispatch_cli_torrent(task_id, &metadata, &[2], &options, &|_| true).await.unwrap();
     assert_eq!(engine.adds.load(Ordering::SeqCst), 1);
 }

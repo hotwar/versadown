@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createTaskUpdateMerger, formatBytes, formatEta, formatSpeed, upsertTask, mergeTaskSnapshot, reconcileTaskSnapshot } from './downloadEvents';
 import type { QueueTask } from './types';
+import { normalizeQueueTask } from './queueTask';
+import { buildTaskFileTree } from './taskFileTree';
 
 function task(overrides: Partial<QueueTask> = {}): QueueTask {
   return {
@@ -135,6 +137,30 @@ describe('reconcileTaskSnapshot', () => {
 });
 
 describe('task update versions', () => {
+  it('keeps resource-relative hierarchy across list, event and action updates without rewriting local paths', () => {
+    const updates = createTaskUpdateMerger();
+    const file = {
+      index: 4, path: '/Users/weiran/download/root/sub1/movie.mkv',
+      resource_relative_path: 'root/sub1/movie.mkv',
+      length: 100, completed_length: 20, selected: true,
+    };
+    const listed = normalizeQueueTask(task({ name: '下载名称', kind: 'magnet', files: [file] }));
+    const initial = updates.merge([], [listed]);
+    const oldRequest = updates.beginSnapshot();
+    const live = normalizeQueueTask({ ...listed, files: [{ ...file, completed_length: 60 }] });
+    const current = updates.merge(initial, [live]);
+    const afterOldList = updates.merge(current, [listed], { requestVersion: oldRequest, scope: 'active' });
+    const action = normalizeQueueTask({ ...live, status: 'paused' });
+    const final = updates.merge(afterOldList, [action]);
+
+    expect(final[0].files?.[0]).toEqual({ ...file, completed_length: 60 });
+    const roots = buildTaskFileTree(final[0]);
+    expect(roots.map(node => node.name)).toEqual(['root']);
+    expect(roots[0].kind === 'folder' && roots[0].children.map(node => node.name)).toEqual(['sub1']);
+    expect(JSON.stringify(roots)).not.toContain('"name":"weiran"');
+    expect(final[0].status).toBe('paused');
+  });
+
   it('accepts a delayed terminal snapshot after a newer active list observes its transition out of active', () => {
     const updates = createTaskUpdateMerger();
     const current = updates.merge([], [task()]);

@@ -116,6 +116,7 @@ impl DownloadService {
             let _ = self.api().force_pause(&gid).await;
             return if authorized() { Ok(latest) } else { Err(DownloadServiceError::InvalidUriOption("authorization")) };
         }
+        self.store.record_task_path_context(task_id, output.to_str(), Some(&metadata.name))?;
         let paused = status.status == "paused";
         let mut snapshot = TransferSnapshot::try_from(status)?;
         if paused { snapshot.status = TaskStatus::Queued; }

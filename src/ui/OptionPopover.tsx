@@ -9,7 +9,10 @@ export function useOptionPopover({ options, value, onChange, disabled }: {
   options: readonly FieldOption[]; value: string; onChange(value: string): void; disabled?: boolean;
 }) {
   const id = useId(), triggerRef = useRef<HTMLButtonElement>(null), menuRef = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false), [activeIndex, setActiveIndex] = useState(-1);
+  const [open, setOpen] = useState(false);
+  const [activeValue, setActiveValue] = useState<string>();
+  const activeIndex = options.findIndex(option => option.value === activeValue && !option.disabled);
+  const setActiveIndex = (index: number) => setActiveValue(options[index]?.value);
   const enabled = options.map((option, index) => option.disabled ? -1 : index).filter(index => index >= 0);
   function show(last = false) {
     if (disabled || !enabled.length) return;
@@ -33,7 +36,7 @@ export function useOptionPopover({ options, value, onChange, disabled }: {
     if (!open) { show(event.key === 'ArrowUp' || event.key === 'End'); return; }
     if (event.key === 'Enter' || event.key === ' ') { choose(activeIndex); return; }
     const current = enabled.indexOf(activeIndex);
-    const next = event.key === 'Home' ? enabled[0] : event.key === 'End' ? enabled.at(-1) :
+    const next = event.key === 'Home' ? enabled[0] : event.key === 'End' || (current < 0 && event.key === 'ArrowUp') ? enabled.at(-1) :
       enabled[(current + (event.key === 'ArrowDown' ? 1 : -1) + enabled.length) % enabled.length];
     if (next !== undefined) setActiveIndex(next);
   }
@@ -51,9 +54,10 @@ export function useOptionPopover({ options, value, onChange, disabled }: {
     toggle: () => open ? close() : show() };
 }
 
-export function OptionPopover({ controller, options, value, label, anchorRef }: {
+export function OptionPopover({ controller, options, value, label, anchorRef, actionMenu = false }: {
   controller: ReturnType<typeof useOptionPopover>; options: readonly FieldOption[]; value: string; label: string;
   anchorRef?: RefObject<HTMLElement>;
+  actionMenu?: boolean;
 }) {
   const { open, id, triggerRef, menuRef, activeIndex, setActiveIndex, choose } = controller;
   const [position, setPosition] = useState({ top: 0, left: 0, width: 192, maxHeight: 280 });
@@ -80,8 +84,8 @@ export function OptionPopover({ controller, options, value, label, anchorRef }: 
     if (open) menuRef.current?.querySelector<HTMLElement>(`[data-option-index="${activeIndex}"]`)?.scrollIntoView?.({ block: 'nearest' });
   }, [open, activeIndex, menuRef]);
   if (!open) return null;
-  return createPortal(<div id={id} ref={menuRef} role="listbox" aria-label={label} className="vd-option-popover" style={position}>
-    {options.map((option, index) => <div id={`${id}-${index}`} key={option.value} role="option" aria-selected={option.value === value} aria-disabled={option.disabled || undefined}
+  return createPortal(<div id={id} ref={menuRef} role={actionMenu ? 'menu' : 'listbox'} aria-label={label} className="vd-option-popover" style={position}>
+    {options.map((option, index) => <div id={`${id}-${index}`} key={option.value} role={actionMenu ? 'menuitem' : 'option'} aria-selected={actionMenu ? undefined : option.value === value} aria-disabled={option.disabled || undefined}
       data-option-index={index} data-active={index === activeIndex || undefined} className="vd-option"
       onMouseDown={event => event.preventDefault()} onPointerMove={() => { if (!option.disabled) setActiveIndex(index); }} onClick={() => choose(index)}>
       <span>{option.label}</span>{option.value === value && <Icon name="check" size={14}/>}</div>)}

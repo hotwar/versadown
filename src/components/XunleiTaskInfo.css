@@ -1,7 +1,6 @@
 .xunlei-task-info{display:inline-grid;width:18px;height:18px;flex:0 0 18px;padding:1px;place-items:center;border:0;border-radius:4px;background:transparent;color:var(--vd-muted);cursor:help}
 .xunlei-task-info:hover,.xunlei-task-info:focus-visible{background:var(--vd-side);color:var(--vd-text)}
 .xunlei-task-info:focus-visible{outline:2px solid var(--vd-accent);outline-offset:2px}
-.xunlei-task-info svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round}
 .xunlei-task-tooltip{width:max-content;max-width:min(340px,calc(100vw - 24px));padding:10px 12px}
 .xunlei-task-tooltip dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 12px;margin:0}
 .xunlei-task-tooltip dt{color:var(--vd-muted)}

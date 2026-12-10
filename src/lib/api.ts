@@ -1,8 +1,10 @@
 import { AgentConnectionInfo, AgentAccessSettings, AiSettings, AiSettingsInput, AppSettings, AppUpdate, CloudShareAccessCodeRequired, CloudShareBatchFailure, CloudShareBatchResult, ConfirmResource, DownloadEngineState, DownloadGlobalStat, DuplicateDownloadState, ParseDownloadResult, PrivacyTaskVisibility, QueueTask, ScanDownloadResult, TaskActionResult, TaskCommand } from './types';
 import { isWechatArticle, videoMessage } from './webVideo';
 import { shareFailureMessage } from '../i18n/shareFailureMessage';
-import type { ScanDownloadProgress, TaskNetwork, VideoPreview, XunleiEngineStatus } from './types';
+import { downloadErrorMessage } from './queueTask';
+import type { BtFileAction, DeleteTasksOutcome, ScanDownloadProgress, TaskNetwork, VideoPreview, XunleiEngineStatus } from './types';
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { desktopDir, documentDir, downloadDir } from '@tauri-apps/api/path';
 import type { ThemeId } from './theme';
 import { t, type TranslationKey } from '../i18n';
 import { isXunleiVerificationFailure, isXunleiVerificationReason, xunleiVerificationMessage } from './xunleiVerification';
@@ -53,6 +55,20 @@ export function parseLocally(input: string): ParseDownloadResult {
 
 export function isTauriRuntime() {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+export async function listStandardDownloadDirectories() {
+  if (!isTauriRuntime()) return [];
+  const directories = [
+    ['downloads', downloadDir],
+    ['documents', documentDir],
+    ['desktop', desktopDir],
+  ] as const;
+  const results = await Promise.allSettled(directories.map(async ([kind, resolve]) => ({
+    kind,
+    path: (await resolve()).trim(),
+  })));
+  return results.flatMap(result => result.status === 'fulfilled' && result.value.path ? [result.value] : []);
 }
 
 export async function syncMainWindowIcon(theme: ThemeId): Promise<void> {
@@ -276,31 +292,31 @@ export async function listPersistedTasks(scope?: PersistedTaskScope): Promise<Qu
 /** Switch a failed task's own network choice, then retry it. */
 export async function retryTaskWithNetwork(taskId: string, network: Exclude<TaskNetwork, 'follow'>): Promise<TaskActionResult> {
   if (!isTauriRuntime()) return {};
-  return duplicateResult(await invoke<NativeTaskOutcome>('retry_task_with_network', { taskId, network }).catch(error => {
-    if (typeof error === 'string' && error.startsWith('video.error.')) throw new Error(videoMessage(error));
-    throw error;
-  }));
+  return duplicateResult(await invoke<NativeTaskOutcome>('retry_task_with_network', { taskId, network }).catch(rethrowDownloadActionError));
 }
 
 export async function runTaskAction(taskId: string, action: Extract<TaskCommand, 'pause' | 'resume' | 'cancel' | 'retry' | 'retry_cleanup'>): Promise<TaskActionResult> {
   if (!isTauriRuntime()) return {};
-  return duplicateResult(await invoke<NativeTaskOutcome>('task_action', { taskId, action }).catch(error => {
-    if (typeof error === 'string' && error.startsWith('video.error.')) throw new Error(videoMessage(error));
-    if (typeof error === 'string' && error.startsWith('agent.error.')) {
-      const known = ['CLI_RECOVERY_REQUIRED', 'FORBIDDEN', 'ACTION_FAILED', 'INTERNAL_ERROR', 'INVALID_ARGUMENT', 'CLOUD_WRITE_REQUIRED'];
-      const key = known.includes(error.slice('agent.error.'.length)) ? error as TranslationKey : 'agent.error.ACTION_FAILED';
-      throw new Error(t(key));
-    }
-    throw error;
-  }));
+  return duplicateResult(await invoke<NativeTaskOutcome>('task_action', { taskId, action }).catch(rethrowDownloadActionError));
 }
 
-export async function openTaskDirectory(taskId: string): Promise<void> {
-  if (isTauriRuntime()) await invoke('open_task_directory', { taskId });
+function rethrowDownloadActionError(error: unknown): never {
+  if (typeof error === 'string' && error.startsWith('video.error.')) throw new Error(videoMessage(error));
+  if (typeof error === 'string' && error.startsWith('agent.error.')) {
+    const known = ['CLI_RECOVERY_REQUIRED', 'FORBIDDEN', 'ACTION_FAILED', 'INTERNAL_ERROR', 'INVALID_ARGUMENT', 'CLOUD_WRITE_REQUIRED'];
+    const key = known.includes(error.slice('agent.error.'.length)) ? error as TranslationKey : 'agent.error.ACTION_FAILED';
+    throw new Error(t(key));
+  }
+  if (typeof error === 'string' && error.startsWith('download.error.')) throw new Error(downloadErrorMessage(error));
+  throw error;
 }
 
-export async function openTaskFile(taskId: string): Promise<void> {
-  if (isTauriRuntime()) await invoke('open_task_file', { taskId });
+export async function openTaskDirectory(taskId: string, fileIndices?: readonly number[]): Promise<void> {
+  if (isTauriRuntime()) await invoke('open_task_directory', { taskId, ...(fileIndices ? { fileIndices } : {}) }).catch(rethrowDownloadActionError);
+}
+
+export async function openTaskFile(taskId: string, fileIndices?: readonly number[]): Promise<void> {
+  if (isTauriRuntime()) await invoke('open_task_file', { taskId, ...(fileIndices ? { fileIndices } : {}) }).catch(rethrowDownloadActionError);
 }
 
 export async function confirmCloudShareDownload(planSource: string, selectedIds: string[] = [], destinationDirectory?: string, privateDownload = false, onCreated?: (task: QueueTask) => void, postProcessingNote?: string): Promise<CloudShareBatchResult> {
@@ -311,8 +327,8 @@ export async function confirmCloudShareDownload(planSource: string, selectedIds:
   return { outcomes: result.outcomes.map(duplicateResult), failures: result.failures };
 }
 
-export async function playTaskVideos(taskId: string): Promise<void> {
-  if (isTauriRuntime()) await invoke('play_task_videos', { taskId });
+export async function playTaskVideos(taskId: string, fileIndices?: readonly number[]): Promise<void> {
+  if (isTauriRuntime()) await invoke('play_task_videos', { taskId, ...(fileIndices ? { fileIndices } : {}) }).catch(rethrowDownloadActionError);
 }
 
 export async function resolveDuplicateDownload(taskId: string, action: 'resume' | 'restart_missing' | 'overwrite'): Promise<QueueTask | undefined> {
@@ -327,16 +343,15 @@ export async function purgeRecycledTasks(taskIds: string[], deleteFiles: boolean
   if (isTauriRuntime()) await invoke('purge_recycled_tasks', { taskIds, deleteFiles });
 }
 
-export async function deleteTasks(taskIds: string[], deleteFiles: boolean): Promise<void> {
-  if (isTauriRuntime()) await invoke('delete_tasks', { taskIds, deleteFiles });
+export async function deleteTasks(taskIds: string[], deleteFiles: boolean): Promise<DeleteTasksOutcome> {
+  return isTauriRuntime()
+    ? invoke<DeleteTasksOutcome>('delete_tasks', { taskIds, deleteFiles })
+    : { outcomes: taskIds.map(taskId => ({ taskId, deleted: true })) };
 }
 
-export async function selectDownloadFiles(taskId: string, indices: number[]): Promise<QueueTask | undefined> {
-  return isTauriRuntime() ? invoke<QueueTask>('select_files', { taskId, indices }) : undefined;
-}
-
-export async function cancelDownloadFile(taskId: string, fileIndex: number): Promise<QueueTask | undefined> {
-  return isTauriRuntime() ? invoke<QueueTask>('cancel_download_file', { taskId, fileIndex }) : undefined;
+export async function controlDownloadFiles(taskId: string, indices: readonly number[], action: BtFileAction): Promise<TaskActionResult> {
+  if (!isTauriRuntime()) return {};
+  return duplicateResult(await invoke<NativeTaskOutcome>('control_download_files', { taskId, indices, action }).catch(rethrowDownloadActionError));
 }
 
 export async function getDownloadEngineState(): Promise<DownloadEngineState> {

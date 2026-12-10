@@ -2,6 +2,8 @@ export type TaskStatus = 'draft' | 'parsing' | 'awaiting_user' | 'queued' | 'dow
 export type TaskKind = 'file' | 'folder' | 'magnet' | 'torrent' | 'ed2k' | 'ftp' | 'hls' | 'dash' | 'cloud' | 'web_video';
 export type DuplicateDownloadState = 'existing_active' | 'resume_available' | 'completed_files_present' | 'completed_files_missing' | 'overwrite_required';
 export type TaskCommand = 'pause' | 'resume' | 'cancel' | 'retry' | 'retry_direct' | 'retry_proxy' | 'reauthorize' | 'reopen_share' | 'retry_cleanup' | 'open_directory' | 'open_file' | 'play_videos' | 'copy_link' | 'details' | 'delete' | 'move_to_private' | 'move_to_normal';
+export type BtFileAction = 'pause' | 'resume' | 'exclude';
+export type BtFileIntent = 'included' | 'paused' | 'excluded';
 
 /** A task's own network choice; `follow` uses the proxy settings. */
 export type TaskNetwork = 'follow' | 'direct' | 'proxy';
@@ -39,6 +41,7 @@ export interface QueueTask {
   p2p_sharing?: boolean;
   is_private?: boolean;
   post_processing_note?: string;
+  output_directory?: string;
   network?: TaskNetwork;
   files?: readonly DownloadFile[];
   file_index?: number;
@@ -59,6 +62,10 @@ export interface QueueTaskInput extends Omit<QueueTask, 'children'> {
 export interface DownloadFile {
   index: number;
   path: string;
+  /** Backend-resolved path relative to the resource root; never an output-directory path. */
+  resource_relative_path?: string;
+  /** Persistent user intent; selected describes only the current engine selection. */
+  intent?: BtFileIntent;
   length: number;
   completed_length: number;
   selected: boolean;
@@ -74,6 +81,10 @@ export interface TaskActionResult {
   duplicate?: DuplicateDownload;
   /** Durable cloud-directory actions return their authoritative recursive root here. */
   queueTask?: QueueTask;
+}
+
+export interface DeleteTasksOutcome {
+  outcomes: Array<{ taskId: string; deleted: boolean; error?: string }>;
 }
 
 export interface CloudShareBatchFailure {

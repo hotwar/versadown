@@ -4,12 +4,13 @@ import { VideoFormatCard } from './VideoFormatCard';
 import { MagnetMetadataHint } from './MagnetMetadataHint';
 import { ResourceFileRow, resourceFileCategory } from './ResourceFileRow';
 import { t, useTranslation } from '../i18n';
-import { GlassActionButton, Icon, PathField, StatusRegion, useDialogFocus } from '../ui';
+import { GlassActionButton, Icon, PathField, StatusRegion, useDialogFocus, type FieldOption } from '../ui';
 
 interface ParseConfirmDialogProps {
   result: ParseResult;
   placement?: 'modal' | 'header';
   downloadDirectory?: string;
+  directoryOptions?: readonly FieldOption[];
   browseDirectory?(currentDirectory: string): Promise<string | null>;
   privacyEnabled?: boolean;
   onConfirm(selectedIds: string[], destinationDirectory?: string, privateDownload?: boolean): void | Promise<void>;
@@ -36,17 +37,10 @@ function relativePathParts(value: string, downloadDirectory?: string): string[] 
   return /^[a-z]:$/i.test(relative[0] ?? '') ? relative.slice(1) : relative;
 }
 
-function torrentRoot(resources: readonly ConfirmResource[], downloadDirectory?: string): string | undefined {
-  const candidates = resources.map((resource) => relativePathParts(resource.name, downloadDirectory));
-  if (!candidates.length || candidates.some((parts) => parts.length < 2)) return undefined;
-  const root = candidates[0][0];
-  return candidates.every((parts) => parts[0] === root) ? root : undefined;
-}
-
-function displayResourceName(resource: ConfirmResource, root: string | undefined, downloadDirectory?: string): string {
+function displayResourceName(resource: ConfirmResource, downloadDirectory?: string): string {
   const parts = relativePathParts(resource.name, downloadDirectory);
   if (!parts.length) return resource.name;
-  return root && parts[0] === root ? parts.slice(1).join('/') || root : parts.join('/');
+  return parts.join('/');
 }
 
 function resourceCategory(resource: ConfirmResource): Exclude<ResourceFilter, 'all'> {
@@ -61,7 +55,7 @@ function SelectAllCheckbox({ checked, indeterminate, disabled, onChange }: { che
   return <input ref={input} type="checkbox" aria-label={t('batch.selectAllFiles')} checked={checked} disabled={disabled} onChange={onChange} />;
 }
 
-export function ParseConfirmDialog({ result, placement = 'modal', downloadDirectory, browseDirectory, privacyEnabled = false, onConfirm, onSelectionChange, onClose }: ParseConfirmDialogProps) {
+export function ParseConfirmDialog({ result, placement = 'modal', downloadDirectory, directoryOptions, browseDirectory, privacyEnabled = false, onConfirm, onSelectionChange, onClose }: ParseConfirmDialogProps) {
   const { t } = useTranslation();
   const resources = result.resources;
   const dialogRef = useRef<HTMLElement>(null);
@@ -86,13 +80,12 @@ export function ParseConfirmDialog({ result, placement = 'modal', downloadDirect
   const selectedCount = resources.length ? selected.length : result.isBitTorrent ? 0 : 1;
   const visibleResources = filter === 'all' ? resources : resources.filter((resource) => resourceCategory(resource) === filter);
   const allSelected = resources.length > 0 && selected.length === resources.length;
-  const root = result.isBitTorrent ? torrentRoot(resources, downloadDirectory) : undefined;
   const providerKey = cloudShareProvider(result.taskId);
   useEffect(() => {
     setShowProcessing(false);
     setShowPassword(false);
   }, [result.taskId]);
-  const taskTitle = root || (result.title && !result.title.startsWith('magnet:') ? result.title : (result.isBitTorrent ? t('download.kind.torrentTask') : t('download.content')));
+  const taskTitle = result.title && !result.title.startsWith('magnet:') ? result.title : (result.isBitTorrent ? t('download.kind.torrentTask') : t('download.content'));
   const changeSelection = (resourceId: string) => {
     onSelectionChange(resources.map((item) => item.id === resourceId ? { ...item, selected: !item.selected } : item).filter((item) => item.selected).map((item) => item.id));
   };
@@ -115,8 +108,8 @@ export function ParseConfirmDialog({ result, placement = 'modal', downloadDirect
     } finally { submitInFlight.current = false; setSubmitting(false); }
   };
   const dialog = <section ref={dialogRef} tabIndex={-1} className={`confirm-dialog v009-confirm-dialog${placement === 'header' ? ' header-confirm-dialog' : ''}`} role="dialog" aria-modal={placement === 'modal' || undefined} aria-label={t('download.confirmContent')}>
-    <header><div className="confirm-dialog-title"><span aria-hidden="true">↓</span><h2>{t('composer.title')}</h2></div><button aria-label={t('download.closeConfirm')} onClick={requestClose}>×</button></header>
-    {!providerKey && !result.video && <div className="parse-task-summary"><span className={`parse-task-icon${result.isBitTorrent ? ' torrent' : ''}`} aria-hidden="true">{result.isBitTorrent ? 'BT' : '↓'}</span><div><strong title={taskTitle}>{taskTitle}</strong><p>{resources.length ? t('batch.selectedFiles', { selected: selected.length, total: resources.length }) : result.isBitTorrent ? t('download.connectingMetadata') : t('download.singleFile')}</p></div></div>}
+    <header><div className="confirm-dialog-title"><span aria-hidden="true"><Icon name="download" size={16} /></span><h2>{t('composer.title')}</h2></div><button aria-label={t('download.closeConfirm')} onClick={requestClose}><Icon name="close" size={16} /></button></header>
+    {!providerKey && !result.video && <div className="parse-task-summary"><span className={`parse-task-icon${result.isBitTorrent ? ' torrent' : ''}`} aria-hidden="true"><Icon name={result.isBitTorrent ? 'magnet' : 'download'} size={16} /></span><div><strong title={taskTitle}>{taskTitle}</strong><p>{resources.length ? t('batch.selectedFiles', { selected: selected.length, total: resources.length }) : result.isBitTorrent ? t('download.connectingMetadata') : t('download.singleFile')}</p></div></div>}
     {result.video ? <div className="video-confirm-scroll"><VideoFormatCard video={result.video} selected={true} disabled={submitting} formatIds={selected} onSelectFormat={changeSelection} /></div> : <div className="parse-resource-card">
       {resources.length > 0 && <div className="parse-resource-toolbar">
         <label className="parse-select-all"><SelectAllCheckbox disabled={submitting} checked={allSelected} indeterminate={selected.length > 0 && !allSelected} onChange={toggleAll} /><span>{t('batch.selectAll')}</span></label>
@@ -125,13 +118,14 @@ export function ParseConfirmDialog({ result, placement = 'modal', downloadDirect
           {(['all', 'video', 'other'] as ResourceFilter[]).map((option) => <button key={option} type="button" className={filter === option ? 'active' : ''} onClick={() => setFilter(option)}>{t(`batch.filter.${option}` as Parameters<typeof t>[0])}</button>)}
         </div>
       </div>}
-      <div className="resource-list">{resources.length ? visibleResources.map((resource) => <ResourceFileRow key={resource.id} resource={resource} disabled={submitting} displayName={displayResourceName(resource, root, downloadDirectory)} onToggle={() => changeSelection(resource.id)} />) : <p className="resource-loading">{t('download.retrievingFileInfo')}</p>}</div>
+      <div className="resource-list">{resources.length ? visibleResources.map((resource) => <ResourceFileRow key={resource.id} resource={resource} disabled={submitting} displayName={result.isBitTorrent ? resource.name : displayResourceName(resource, downloadDirectory)} onToggle={() => changeSelection(resource.id)} />) : <p className="resource-loading">{t('download.retrievingFileInfo')}</p>}</div>
       {result.isBitTorrent && !resources.length && <MagnetMetadataHint key={result.taskId} />}
     </div>}
-    {hasProcessing && <button className="disclosure" onClick={() => setShowProcessing(!showProcessing)}>{showProcessing ? t('common.collapse') : t('common.view')} {t('download.postProcessingAndPassword')} {showProcessing ? '⌃' : '⌄'}</button>}
+    {hasProcessing && <button className="disclosure" onClick={() => setShowProcessing(!showProcessing)}>{showProcessing ? t('common.collapse') : t('common.view')} {t('download.postProcessingAndPassword')} <Icon name={showProcessing ? 'chevronUp' : 'chevronDown'} size={14} /></button>}
     {hasProcessing && showProcessing && <div className="processing-summary"><ul>{processing.map((step) => <li key={step}>{step}</li>)}</ul>{hasPassword && <p>{t('download.archivePassword')}：<code>{showPassword ? result.discoveredPassword : '••••••••'}</code><button onClick={() => setShowPassword(!showPassword)}>{showPassword ? t('common.hide') : t('common.show')}</button></p>}</div>}
     <footer className="confirm-download-footer">
-      <PathField disabled={submitting} label={t('composer.destination')} value={destination} onChange={value => { setDestinationOverride(value); setFeedbackError(undefined); }} onBrowse={browseDirectory ? () => void chooseDestination() : undefined} />
+      <PathField disabled={submitting} label={t('composer.destination')} value={destination} options={directoryOptions}
+        onChange={value => { setDestinationOverride(value); setFeedbackError(undefined); }} onBrowse={browseDirectory ? () => void chooseDestination() : undefined} />
       {privacyEnabled && <label className="confirm-privacy" data-tooltip={t('composer.privacyHint')}><input type="checkbox" disabled={submitting} checked={privateDownload} onChange={event => setPrivateDownload(event.target.checked)} /><Icon name="eyeOff" size={15} />{t('composer.privacy')}</label>}
       <div className="confirm-submit-bar"><StatusRegion scope="dialog" kind={feedbackError ? 'error' : submitting || waitingForMetadata ? 'working' : 'info'} message={feedbackError ?? (submitting ? t('download.submitting') : canConfirm ? t('composer.confirmReady', { count: selectedCount }) : waitingForMetadata ? t('download.retrievingFileInfo') : t('composer.selectFiles'))} />
         <div className="confirm-submit-actions"><button onClick={requestClose}>{t('common.back')}</button><GlassActionButton disabled={!canConfirm || submitting} onClick={() => void confirm()}>{submitting ? t('download.submitting') : t('download.downloadNow')} <span>{selectedCount}</span></GlassActionButton></div>

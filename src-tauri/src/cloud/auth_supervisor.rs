@@ -1274,6 +1274,10 @@ pub struct SessionSnapshot {
     binding: uuid::Uuid,
 }
 impl SessionSnapshot {
+    pub(crate) fn account_id(&self) -> Option<&str> {
+        self.account_id.as_deref()
+    }
+
     pub fn new(store: &impl CredentialStore, provider: CloudProvider) -> Result<Self, CloudError> {
         let initial = store.load(provider.key())?;
         Self::from_published(

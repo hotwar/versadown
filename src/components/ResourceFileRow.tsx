@@ -1,6 +1,7 @@
 import { formatBytes } from '../lib/downloadEvents';
 import { ConfirmResource } from '../lib/types';
 import { t } from '../i18n';
+import { Icon } from '../ui';
 
 const videoExtension = /\.(?:3gp|avi|flv|m4v|mkv|mov|mp4|mpeg|mpg|rmvb|ts|webm|wmv)$/i;
 
@@ -22,8 +23,7 @@ function resourceExtension(name: string): string {
 
 function ResourceFileIcon({ resource }: { resource: ConfirmResource }) {
   const category = resourceFileCategory(resource);
-  const extension = resource.name.split('.').pop()?.slice(0, 4).toUpperCase();
-  return <span className={`parse-file-icon ${category}`} aria-hidden="true">{category === 'video' ? '▶' : extension || '文'}</span>;
+  return <span className={`parse-file-icon ${category}`} aria-hidden="true"><Icon name={category === 'video' ? 'fileVideo' : 'file'} size={15} /></span>;
 }
 
 export function ResourceFileRow({ resource, displayName = resource.name, disabled = false, showExtension = false, compact = false, onToggle }: {

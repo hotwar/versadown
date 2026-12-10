@@ -101,9 +101,8 @@ it('adds a sidebar cloud submenu after authorization and removes it after logout
   await user.click(await screen.findByRole('button', { name: '我已完成授权' }));
   expect(await within(navigation).findByRole('button', { name: '夸克网盘' })).toBeVisible();
   expect(within(navigation).getAllByRole('button', { name: '夸克网盘' })).toHaveLength(1);
-  await user.click(within(screen.getByRole('row', { name: /夸克网盘/ })).getByRole('button', { name: '管理' }));
-  await user.click(screen.getByRole('button', { name: '退出授权' }));
-  await user.click(screen.getByRole('button', { name: '确认退出授权' }));
+  await user.click(within(screen.getByRole('row', { name: /夸克网盘/ })).getByRole('button', { name: '登出' }));
+  await user.click(screen.getByRole('button', { name: '确认登出' }));
   await waitFor(() => expect(within(navigation).queryByRole('button', { name: '夸克网盘' })).not.toBeInTheDocument());
   expect(screen.getByRole('region', { name: '网盘管理' })).toBeVisible();
 });
@@ -115,8 +114,8 @@ it('renders the compact download-manager layout without browser navigation contr
   expect(screen.getByRole('button', { name: '搜索任务', exact: true })).toBeVisible();
   expect(screen.getByRole('tab', { name: /全部/ })).toBeVisible();
   expect(screen.getByRole('tab', { name: /下载中/ })).toBeVisible();
-  expect(screen.getByRole('tab', { name: /已完成/ })).toBeVisible();
-  expect(screen.getByRole('tab', { name: /失败/ })).toBeVisible();
+  expect(screen.getByRole('tab', { name: /完成/ })).toBeVisible();
+  expect(screen.getByRole('tab', { name: /异常/ })).toBeVisible();
   expect(screen.queryByRole('tab', { name: /回收站/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '后退' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '前进' })).not.toBeInTheDocument();
@@ -254,7 +253,7 @@ it('opens task details from either its name or context-menu command', async () =
   await user.type(screen.getByRole('textbox', { name: '下载内容' }), 'https://example.com/archive.zip');
   const newTaskDialog = screen.getByRole('dialog', { name: '新建下载' });
   await screen.findByText('archive.zip');
-  await user.click(within(newTaskDialog).getByRole('button', { name: '立即开始' }));
+  await user.click(within(newTaskDialog).getByRole('button', { name: '开始下载' }));
   expect(await screen.findByRole('button', { name: 'archive.zip', exact: true })).toBeVisible();
   expect(screen.queryByRole('dialog', { name: '任务详情' })).not.toBeInTheDocument();
 

@@ -105,7 +105,7 @@ fn projected_list(tasks: &[QueueTaskPayload], request: &Request) -> ApiResult<Va
 }
 
 fn visit_files<'a>(task: &'a QueueTaskPayload, files: &mut Vec<&'a crate::aria2::TransferFile>) {
-    files.extend(task.files.iter().filter(|file| file.selected));
+    files.extend(task.files.iter().filter(|file| file.selected).map(|payload| &payload.file));
     for child in &task.children { visit_files(child, files); }
 }
 

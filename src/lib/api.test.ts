@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { BaseDirectory } from '@tauri-apps/api/path';
 
 const native = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: native.invoke, Channel: class { onmessage = (_message: unknown) => {}; } }));
@@ -6,13 +7,30 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: native.invoke, Channel: class {
 beforeEach(() => {
   Object.defineProperty(window, '__TAURI_INTERNALS__', {
     configurable: true,
-    value: {}
+    value: { invoke: native.invoke }
   });
   vi.clearAllMocks();
 });
 
 afterEach(() => {
   Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
+});
+
+it('uses the native directory resolver and retains locations when another directory is unavailable', async () => {
+  const { listStandardDownloadDirectories } = await import('./api');
+  native.invoke.mockResolvedValueOnce('D:\\Downloads')
+    .mockRejectedValueOnce(new Error('Documents unavailable'))
+    .mockResolvedValueOnce('C:\\Users\\test\\Desktop');
+
+  await expect(listStandardDownloadDirectories()).resolves.toEqual([
+    { kind: 'downloads', path: 'D:\\Downloads' },
+    { kind: 'desktop', path: 'C:\\Users\\test\\Desktop' },
+  ]);
+  expect(native.invoke.mock.calls.map(([command, args]) => [command, args])).toEqual([
+    ['plugin:path|resolve_directory', { directory: BaseDirectory.Download }],
+    ['plugin:path|resolve_directory', { directory: BaseDirectory.Document }],
+    ['plugin:path|resolve_directory', { directory: BaseDirectory.Desktop }],
+  ]);
 });
 
 it('translates resource recovery errors without exposing unknown backend details', async () => {
@@ -22,6 +40,29 @@ it('translates resource recovery errors without exposing unknown backend details
   await expect(runTaskAction('resource-task', 'resume')).rejects.toThrow(t('agent.error.CLI_RECOVERY_REQUIRED'));
   native.invoke.mockRejectedValueOnce('agent.error.secret-provider-diagnostic');
   await expect(runTaskAction('resource-task', 'pause')).rejects.toThrow(t('agent.error.ACTION_FAILED'));
+});
+
+it('controls a BT file scope atomically and retains its authoritative task projection', async () => {
+  const { controlDownloadFiles } = await import('./api');
+  const task = { id: 'bt', kind: 'magnet', status: 'paused', files: [{ index: 2, intent: 'paused', resource_relative_path: 'sub/file.bin', path: '/Downloads/Root/sub/file.bin' }] };
+  native.invoke.mockResolvedValueOnce(task);
+  await expect(controlDownloadFiles('bt', [2], 'pause')).resolves.toEqual({ task });
+  expect(native.invoke).toHaveBeenLastCalledWith('control_download_files', { taskId: 'bt', indices: [2], action: 'pause' });
+  native.invoke.mockRejectedValueOnce('download.error.btDirectoryUnavailable');
+  await expect(controlDownloadFiles('bt', [2], 'resume')).rejects.toThrow('原来的保存目录');
+});
+
+it('opens BT files using only their real parent and indices', async () => {
+  const { openTaskFile, openTaskDirectory, playTaskVideos } = await import('./api');
+  native.invoke.mockResolvedValue(undefined);
+  await openTaskFile('bt', [2]);
+  expect(native.invoke).toHaveBeenLastCalledWith('open_task_file', { taskId: 'bt', fileIndices: [2] });
+  await playTaskVideos('bt', [3, 4]);
+  expect(native.invoke).toHaveBeenLastCalledWith('play_task_videos', { taskId: 'bt', fileIndices: [3, 4] });
+  await openTaskDirectory('bt', [2, 3]);
+  expect(native.invoke).toHaveBeenLastCalledWith('open_task_directory', { taskId: 'bt', fileIndices: [2, 3] });
+  native.invoke.mockRejectedValueOnce('download.error.fileIncomplete');
+  await expect(openTaskFile('bt', [2])).rejects.toThrow('尚未下载完成');
 });
 
 it('uses the dedicated Agent authorization command and translates safe backend errors', async () => {

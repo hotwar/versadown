@@ -2,6 +2,11 @@
 :root {
   color-scheme: light;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --vd-workspace-category-height: 64px;
+  --vd-workspace-toolbar-height: 48px;
+  --vd-workspace-table-header-height: 36px;
+  --vd-workspace-table-row-height: 58px;
+  --vd-workspace-table-columns: 20% 23% minmax(0, 1fr);
   --vd-paper: #f9fbfc;
   --vd-canvas: #eaf0f4;
   --vd-nav-surface: rgb(247 251 254 / .42);

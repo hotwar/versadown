@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from '../i18n';
 import { xunleiFallbackMessage } from '../i18n/xunleiDownloadMessage';
 import { QueueTask } from '../lib/types';
+import { Icon } from '../ui';
 import './XunleiTaskInfo.css';
 
 export function hasXunleiTaskInfo(task: QueueTask): boolean {
@@ -70,7 +71,7 @@ export function XunleiTaskInfo({ task, name }: { task: QueueTask; name: string }
       onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
       onClick={(event) => { event.stopPropagation(); setOpen(true); }}
       onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setOpen(false); } }}>
-      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" /><path d="M10 9v5M10 6v.2" /></svg>
+      <Icon name="info" size={15} />
     </button>
     {open && createPortal(<div ref={popup} id={id} role="tooltip" className="vd-tooltip xunlei-task-tooltip" style={position}>
       <dl>

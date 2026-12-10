@@ -12,6 +12,15 @@ describe('task transfer columns', () => {
   it('keeps a partially unknown directory total unknown', () => {
     expect(taskTransferBytes({ ...base, kind: 'folder', children: [{ ...base, total_length: 100, completed_length: 40 }, { ...base, completed_length: 10 }] })).toEqual({ total: undefined, downloaded: 50 });
   });
+  it('counts paused BT files in the task scope while excluding unwanted files', () => {
+    const files = [
+      { index: 1, path: 'ready.bin', length: 100, completed_length: 100, selected: false, intent: 'paused' as const },
+      { index: 2, path: 'pending.bin', length: 200, completed_length: 50, selected: true, intent: 'included' as const },
+      { index: 3, path: 'skipped.bin', length: 400, completed_length: 0, selected: false, intent: 'excluded' as const },
+    ];
+    expect(taskTransferBytes({ ...base, kind: 'torrent', files })).toEqual({ total: 300, downloaded: 150 });
+    expect(taskTransferBytes({ ...base, kind: 'torrent', files, total_length: 350, completed_length: 175 })).toEqual({ total: 350, downloaded: 175 });
+  });
   it('preserves known zero and rejects invalid numbers', () => {
     expect(taskTransferBytes({ ...base, total_length: NaN, completed_length: 0 })).toEqual({ total: undefined, downloaded: 0 });
   });

@@ -435,6 +435,22 @@ pub struct CloudDirectoryGroup {
 
 /// A task as rendered in the queue. Cloud-directory roots and intermediate
 /// folders are synthetic entries; ordinary downloads remain flat entries.
+/// UI projection keeps the authoritative output path and resource hierarchy
+/// separate. New per-file UI state belongs here, not in the engine snapshot.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct QueueFilePayload {
+    #[serde(flatten)]
+    pub file: TransferFile,
+    pub resource_relative_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<crate::BtFileIntent>,
+}
+
+impl std::ops::Deref for QueueFilePayload {
+    type Target = TransferFile;
+    fn deref(&self) -> &Self::Target { &self.file }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct QueueTaskPayload {
     pub id: String,
@@ -475,7 +491,9 @@ pub struct QueueTaskPayload {
     pub post_processing_note: Option<String>,
     #[serde(default)]
     pub network: crate::network_proxy::TaskNetwork,
-    pub files: Vec<TransferFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_directory: Option<String>,
+    pub files: Vec<QueueFilePayload>,
     pub cleanup_pending: bool,
     #[serde(default)]
     pub children: Vec<QueueTaskPayload>,

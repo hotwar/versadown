@@ -1,0 +1,78 @@
+{
+  "interface": "V019",
+  "sourceCommit": "cb3e401d64fe02c89dea6a55cc5914dd8ff0c11e",
+  "capturedOn": "2026-12-09",
+  "locale": "zh-CN",
+  "viewport": {
+    "width": 1280,
+    "height": 820,
+    "deviceScaleFactor": 2
+  },
+  "method": "Actual React App in visual-tests/workspace-v009.html, captured by Playwright with isolated demonstration data supplied through Tauri IPC.",
+  "images": [
+    {
+      "file": "cloud-accounts.png",
+      "theme": "silver",
+      "width": 2560,
+      "height": 1640,
+      "bytes": 154457,
+      "sha256": "7d4649dbccda158756a4514bdab267f7273d20fb5d70f52efc0e850a046c9d4a"
+    },
+    {
+      "file": "cloud-files.png",
+      "theme": "silver",
+      "width": 2560,
+      "height": 1640,
+      "bytes": 198744,
+      "sha256": "dc33323bd40376f528d61a6812987c6357d656e1e4b745e1191d4f5813291a5a"
+    },
+    {
+      "file": "downloads.png",
+      "theme": "silver",
+      "width": 2560,
+      "height": 1640,
+      "bytes": 228589,
+      "sha256": "ad7125fc50997e2706f6b3354893b9877f5d4ee25c2d24fcac0963a47b858c6a"
+    },
+    {
+      "file": "new-download.png",
+      "theme": "silver",
+      "width": 2560,
+      "height": 1640,
+      "bytes": 263941,
+      "sha256": "7d0524d6aae815fff64171c591c7dc58a62af7d60048992385f19ba277641c2d"
+    },
+    {
+      "file": "settings.png",
+      "theme": "silver",
+      "width": 2560,
+      "height": 1640,
+      "bytes": 196933,
+      "sha256": "66c3bf10cc28e5cf64c04847835d48441bac4ce830e104377bf884b3eccfb501"
+    },
+    {
+      "file": "task-details.png",
+      "theme": "black",
+      "width": 2560,
+      "height": 1640,
+      "bytes": 285397,
+      "sha256": "4b09813a13820721566bd0b0db2dbb6cd41c24b7b1a6f2692981aff04772c07b"
+    },
+    {
+      "file": "video-download.png",
+      "theme": "silver",
+      "width": 2560,
+      "height": 1640,
+      "bytes": 273088,
+      "sha256": "dcc33e112070157ce11aa85ecbd49f1c3c5ffd613d0879258d069030efca53a7"
+    },
+    {
+      "file": "wechat-article-video.png",
+      "theme": "silver",
+      "width": 2560,
+      "height": 1640,
+      "bytes": 269571,
+      "sha256": "629a8b76e01122df97537c974438d16aef2de81ee42d999cd70619eb5fea23df"
+    }
+  ]
+}

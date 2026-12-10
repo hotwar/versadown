@@ -31,7 +31,7 @@ export const cloudEn = {
   'ui.cloud.allFiles': 'All files',
   'ui.cloud.views': 'File view',
   'ui.cloud.listView': 'List',
-  'ui.cloud.gridView': 'Icons',
+  'ui.cloud.gridView': 'Thumbnails',
   'ui.cloud.uploads': 'Upload activity',
   'ui.cloud.uploadFiles': 'Upload files',
   'ui.cloud.uploadFolder': 'Upload folder',
@@ -39,6 +39,8 @@ export const cloudEn = {
   'ui.cloud.pickUploadFolder': 'Select folder to upload',
   'ui.cloud.uploadPickerUnavailable': 'The system file picker is unavailable.',
   'ui.cloud.uploadPickerFailed': 'Could not open the system file picker.',
+  'ui.cloud.downloadForFile': 'Download {name}',
+  'ui.cloud.shareForFile': 'Share {name}',
   'ui.cloud.moreForFile': 'More actions for {name}',
 } as const;
 export const cloudZhCN: Record<keyof typeof cloudEn, string> = {
@@ -71,10 +73,10 @@ export const cloudZhCN: Record<keyof typeof cloudEn, string> = {
   'ui.cloud.openDrive': '打开{name}文件',
   'ui.cloud.accountReady': '{name}账号已就绪',
   'ui.cloud.accountRemoved': '已退出{name}账号',
-  'ui.cloud.allFiles': '全部文件',
+  'ui.cloud.allFiles': '网盘文件',
   'ui.cloud.views': '文件视图',
   'ui.cloud.listView': '列表',
-  'ui.cloud.gridView': '图标',
+  'ui.cloud.gridView': '缩略图',
   'ui.cloud.uploads': '上传任务',
   'ui.cloud.uploadFiles': '上传文件',
   'ui.cloud.uploadFolder': '上传文件夹',
@@ -82,5 +84,7 @@ export const cloudZhCN: Record<keyof typeof cloudEn, string> = {
   'ui.cloud.pickUploadFolder': '选择上传文件夹',
   'ui.cloud.uploadPickerUnavailable': '系统文件选择器不可用。',
   'ui.cloud.uploadPickerFailed': '无法打开系统文件选择器。',
+  'ui.cloud.downloadForFile': '下载 {name}',
+  'ui.cloud.shareForFile': '分享 {name}',
   'ui.cloud.moreForFile': '{name}的更多操作',
 };
