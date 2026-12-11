@@ -123,12 +123,9 @@ async function verifyResizableColumns(page, header, sampleRow, sizeValue, action
   assert.deepEqual(await columnWidths(header), original);
 }
 
-async function assertContinuousWorkspaceSurface(page) {
-  const header = await geometry(page.locator('.workspace-header'));
-  const x = Math.floor(header.x + header.width * 0.65);
-  const seam = Math.floor(header.y + header.height);
-  const strip = await page.screenshot({ clip: { x, y: seam - 5, width: 1, height: 11 } });
-  const colors = await page.evaluate(async (dataUrl) => {
+async function sampleVerticalColors(page, x, top, bottom) {
+  const strip = await page.screenshot({ clip: { x, y: top, width: 1, height: bottom - top + 1 } });
+  return page.evaluate(async (dataUrl) => {
     const image = new Image();
     image.src = dataUrl;
     await image.decode();
@@ -140,7 +137,24 @@ async function assertContinuousWorkspaceSurface(page) {
     const pixel = y => Array.from(context.getImageData(0, y, 1, 1).data);
     return [pixel(0), pixel(image.height - 1)];
   }, `data:image/png;base64,${strip.toString('base64')}`);
-  assert.deepEqual(colors[0], colors[1], 'the window-control strip and right-hand content share one surface');
+}
+
+async function assertContinuousWorkspaceSurface(page) {
+  const header = await geometry(page.locator('.workspace-header'));
+  const x = Math.floor(header.x + header.width * 0.65);
+  const seam = Math.floor(header.y + header.height);
+  const [above, below] = await sampleVerticalColors(page, x, seam - 5, seam + 5);
+  assert.deepEqual(above, below, 'the window-control strip and right-hand content share one surface');
+}
+
+async function assertSidebarTopLight(page) {
+  const sidebar = await geometry(page.locator('.workspace-sidebar'));
+  const brand = await geometry(page.locator('.workspace-sidebar .brand'));
+  const window = await geometry(page.locator('.v009-workspace'));
+  const x = Math.floor(sidebar.x + Math.min(window.width * 0.10, sidebar.width - 10));
+  const [above, below] = await sampleVerticalColors(page, x, Math.floor(brand.y - 4), Math.floor(brand.y + brand.height - 2));
+  const brightness = color => color[0] + color[1] + color[2];
+  assert.ok(brightness(above) > brightness(below), 'the reflection above the sidebar wordmark is visible');
 }
 
 async function verify(page, url, { theme, width }) {
@@ -156,6 +170,7 @@ async function verify(page, url, { theme, width }) {
   assert.deepEqual([brand.width, brand.height], [108, 25]);
   assert.equal((await geometry(page.locator('.workspace-header'))).height, 40);
   await assertContinuousWorkspaceSurface(page);
+  await assertSidebarTopLight(page);
   const topActions = await geometry(page.locator('.workspace-top-actions'));
   assert.ok(topActions.y > 40 && topActions.x + topActions.width <= width);
   const bulkControls = [
@@ -476,6 +491,7 @@ async function verify(page, url, { theme, width }) {
       await swatch.click();
       await page.mouse.move(3, 3);
       await assertContinuousWorkspaceSurface(page);
+      await assertSidebarTopLight(page);
     }
     await page.locator('.vd-theme-swatches [data-theme-value="silver"]').click();
     await page.mouse.move(3, 3);
