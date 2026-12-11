@@ -2,8 +2,10 @@
 .cloud-workspace { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; padding: 0; background: transparent; }
 .cloud-management-panel { display: flex; flex-direction: column; min-height: 0; flex: 1; padding: 0; gap: 0; }
 .cloud-management-panel > .vd-status-region { margin: 0; }
-.vd-cloud-account-title { display: flex; flex: none; align-items: center; height: var(--vd-workspace-category-height); margin-block-end: var(--vd-workspace-toolbar-height); padding-inline-end: 136px; border-bottom: 1px solid var(--vd-line); }
+.vd-cloud-account-title { display: flex; flex: none; align-items: center; height: var(--vd-workspace-category-height); padding-inline-end: 136px; border-bottom: 1px solid var(--vd-line); }
 .vd-cloud-account-title h2 { margin: 0; font-size: 13px; font-weight: 500; }
+.vd-cloud-account-toolbar { display: flex; flex: none; align-items: center; justify-content: flex-end; height: var(--vd-workspace-toolbar-height); border-bottom: 1px solid var(--vd-line); }
+.vd-cloud-account-toolbar .cloud-refresh-button:hover:enabled { color: var(--vd-accent); background: var(--vd-nav-hover); }
 .vd-cloud-account-table { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
 .cloud-provider-auths { display: block; padding: 0; margin: 0; }
 .vd-cloud-account-row, .vd-cloud-account-columns { display: grid; grid-template-columns: var(--vd-workspace-table-columns); align-items: center; padding: 0; border: 0; border-bottom: 1px solid var(--vd-list-line); border-radius: 0; }
@@ -22,8 +24,8 @@
 .vd-cloud-account-state::before { content: ''; display: inline-block; width: 5px; height: 5px; margin-inline-end: 5px; border-radius: 50%; vertical-align: 2px; background: currentColor; }
 .vd-cloud-account-state[data-state="success"] { color: var(--vd-sage); }
 .vd-cloud-account-state[data-state="warning"] { color: var(--vd-warning); }
-.vd-cloud-account-size { position: relative; display: flex; align-items: center; min-height: 32px; color: var(--vd-muted); }
-.vd-cloud-account-actions { position: absolute; inset: 0 auto 0 0; display: flex; align-items: center; gap: 4px; opacity: 0; pointer-events: none; }
+.vd-cloud-account-size { position: relative; display: flex; align-items: center; min-height: 32px; padding-inline-start: var(--vd-size-column-inset); color: var(--vd-muted); }
+.vd-cloud-account-actions { position: absolute; inset-block: 0; inset-inline-start: var(--vd-size-column-inset); display: flex; align-items: center; gap: 4px; opacity: 0; pointer-events: none; }
 .vd-cloud-account-row:is(:hover, :focus-within, .cloud-provider-dragging) .vd-cloud-account-actions { opacity: 1; pointer-events: auto; }
 .vd-cloud-account-row:is(:hover, :focus-within, .cloud-provider-dragging) .vd-cloud-size-placeholder { visibility: hidden; }
 .vd-cloud-account-actions > .vd-icon-button { width: 29px; height: 29px; border: 0; background: transparent; box-shadow: none; }
@@ -95,7 +97,7 @@
 .cloud-file-title { padding: 0; background: transparent; border: 0; text-align: start; color: inherit; }
 .cloud-file-title:is(:hover, :focus-visible) { color: var(--vd-accent); text-decoration: underline; text-underline-offset: 3px; }
 .cloud-file-size { position: relative; min-height: 32px; display: flex; align-items: center; }
-.vd-cloud-row-actions { position: absolute; inset: 0 auto 0 0; display: flex; align-items: center; gap: 4px; opacity: 0; pointer-events: none; }
+.vd-cloud-row-actions { position: absolute; inset-block: 0; inset-inline-start: 0; display: flex; align-items: center; gap: 4px; opacity: 0; pointer-events: none; }
 .cloud-file-row:is(:hover, :focus-within) .vd-cloud-row-actions { opacity: 1; pointer-events: auto; }
 .cloud-file-row:is(:hover, :focus-within):has(.vd-cloud-row-actions > button) .cloud-size-value { visibility: hidden; }
 .cloud-file-manager .cloud-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; min-height: 180px; padding: 28px 8px; color: var(--vd-muted); font-size: 12px; }
@@ -160,7 +162,8 @@
 .cloud-file-manager .cloud-file-row > span { min-width: 0; padding: 0; }
 .cloud-file-manager .cloud-list--list .cloud-file-row > :is(:first-child, :last-child) { padding-inline: 10px; }
 .cloud-file-manager .cloud-file-row > span:not(.cloud-file-name) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cloud-file-manager .cloud-columns > :nth-child(2) { padding: 0; }
+.cloud-file-manager .cloud-list--list .cloud-file-row > .cloud-file-size { padding-inline-start: var(--vd-size-column-inset); }
+.cloud-list--list .vd-cloud-row-actions { inset-inline-start: var(--vd-size-column-inset); }
 .cloud-file-manager :is(.cloud-toolbar button,.cloud-breadcrumbs button,.cloud-selection-actions button,.vd-cloud-drive-tabs > button) { font-weight: 400; }
 .cloud-file-manager .cloud-file-name > b { font-weight: 400; }
 .cloud-file-manager .cloud-file-name { padding: 3px 0; gap: 7px; }

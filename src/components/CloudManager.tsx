@@ -11,6 +11,7 @@ import { failedShareItemIds, normalizeShareCancelOutcome } from '../lib/cloudSha
 import { cloudProviderLabel } from '../i18n/cloudProviderLabel';
 import { shareFailureMessage } from '../i18n/shareFailureMessage';
 import { MegaLoginForm } from './MegaLoginForm';
+import { WorkspaceTableHeader } from './WorkspaceTableHeader';
 import { Dialog, Icon, type IconName, PageFeedback, StatusRegion, useDialogFocus } from '../ui';
 import type { ProviderCapabilities } from '../lib/cloudTypes';
 
@@ -1691,7 +1692,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
   }
 
   function handleFileListKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-    if ((event.target as HTMLElement).closest('.cloud-sort-button')) return;
+    if ((event.target as HTMLElement).closest('.cloud-columns')) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
       event.preventDefault();
       setSelectedIds(selectableItems.map((item) => item.id));
@@ -1921,14 +1922,18 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
       onKeyDown={handleFileListKeyDown}
       onContextMenu={(event) => { if (!(event.target as HTMLElement).closest('[data-cloud-file-row]')) { event.preventDefault(); setSelectedIds([]); setContextMenu({ kind: 'background', x: event.clientX, y: event.clientY }); } }}
     >
-      <div className="cloud-row cloud-columns vd-workspace-table-header">
-        {(['name', 'size', 'modifiedAt'] as const).map(column => <span key={column}>
-          <button className="cloud-sort-button" type="button" aria-label={t(column === 'name' ? 'cloud.sortByName' : column === 'size' ? 'cloud.sortBySize' : 'cloud.sortByModifiedAt')} aria-description={sortDescription(column)} aria-pressed={sort?.column === column}
-            onClick={() => changeSort(column)}>{t(column === 'name' ? 'download.sort.name' : column === 'size' ? 'download.sort.size' : 'ui.cloud.dateTime')}
+      {fileView === 'list' && <WorkspaceTableHeader className="cloud-row cloud-columns" storageId={`cloud-${provider}`}
+        columns={([
+          ['name', 'download.sort.name', 'cloud.sortByName'],
+          ['size', 'download.sort.size', 'cloud.sortBySize'],
+          ['modifiedAt', 'ui.cloud.dateTime', 'cloud.sortByModifiedAt'],
+        ] as const).map(([column, labelKey, sortKey]) => {
+          const label = t(labelKey);
+          return { id: column, label, content: <button className="cloud-sort-button" type="button" aria-label={t(sortKey)}
+            aria-description={sortDescription(column)} aria-pressed={sort?.column === column} onClick={() => changeSort(column)}>{label}
             {sort?.column === column && <Icon name={sort.direction === 'ascending' ? 'arrowUp' : 'arrowDown'} size={12} />}
-          </button>
-        </span>)}
-      </div>
+          </button> };
+        })} />}
       {directoryState === 'empty' ? <div className="cloud-empty"><CloudFileIcon kind="folder" /><b>{isRecycleBin ? t('cloud.empty.recycleBin.title') : isMyShares ? t('cloud.empty.myShares.title') : t('cloud.empty.directory.title')}</b><span>{isRecycleBin ? t('cloud.empty.recycleBin.body') : isMyShares ? t('cloud.empty.myShares.body') : t('cloud.empty.directory.body')}</span></div> : sortedItems.map((item, index) => {
         const isSelected = selectedIds.includes(item.id);
         const modifiedAt = formatCloudModifiedAt(item.modifiedAt);

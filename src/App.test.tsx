@@ -150,18 +150,32 @@ it('labels the primary download workspace as tasks', async () => {
   await waitFor(() => expect(document.querySelector('.cloud-workspace-recovering')).not.toBeInTheDocument());
 });
 
-it('keeps the sidebar visible while allowing settings branches to collapse', async () => {
+it('shows a settings disclosure in both states and keeps the active category when collapsed', async () => {
   const user = userEvent.setup();
   render(<App />);
   const navigation = screen.getByRole('navigation', { name: '主导航' });
-  expect(screen.queryByRole('button', { name: '收起侧边栏' })).not.toBeInTheDocument();
-  await user.click(within(navigation).getByRole('button', { name: '设置', exact: true }));
-  expect(within(navigation).getByRole('button', { name: '通用' })).toBeVisible();
-  await user.click(within(navigation).getByRole('button', { name: '收起设置' }));
-  expect(within(navigation).queryByRole('button', { name: '通用' })).not.toBeInTheDocument();
-  expect(navigation).toBeVisible();
-  await user.click(within(navigation).getByRole('button', { name: '展开设置' }));
-  expect(within(navigation).getByRole('button', { name: '下载与传输' })).toBeVisible();
+  const sidebar = within(navigation);
+  const disclosure = sidebar.getByRole('button', { name: '展开设置' });
+  expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  expect(sidebar.queryByRole('button', { name: '通用' })).not.toBeInTheDocument();
+  expect(disclosure.querySelector('svg.nav-chevron')).toBeVisible();
+
+  await user.click(sidebar.getByRole('button', { name: '设置', exact: true }));
+  expect(disclosure).toHaveAccessibleName('收起设置');
+  expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+  expect(disclosure.querySelector('svg.nav-chevron')).toBeVisible();
+
+  await user.click(sidebar.getByRole('button', { name: '网络', exact: true }));
+  expect(screen.getByRole('heading', { name: '网络' })).toBeVisible();
+  await user.click(disclosure);
+  expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  expect(sidebar.queryByRole('button', { name: '网络', exact: true })).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: '网络' })).toBeVisible();
+
+  expect(disclosure).toHaveFocus();
+  await user.keyboard('[Space]');
+  expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+  expect(sidebar.getByRole('button', { name: '网络', exact: true })).toHaveAttribute('aria-current', 'page');
 });
 
 it('keeps the total transfer speed at the right edge of the download tab row', async () => {

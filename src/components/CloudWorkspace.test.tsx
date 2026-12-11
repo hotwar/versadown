@@ -555,6 +555,57 @@ it('shows the management shell and completed recoveries while a provider remains
   expect(screen.queryByText('正在读取网盘账号状态')).not.toBeInTheDocument();
 });
 
+it('refreshes all account providers and updates each row independently', async () => {
+  const user = userEvent.setup();
+  const quark: TestAccount = { id: 'q', displayName: 'alice', provider: 'quark', authMethod: 'web' };
+  const client = createClient({ quark });
+  client.getCloudProviderCatalog.mockResolvedValue(cloudCatalog.slice(0, 3));
+  render(<CloudWorkspace client={client} />);
+  const refresh = screen.getByRole('button', { name: '刷新所有网盘状态' });
+  await waitFor(() => expect(refresh).toBeEnabled());
+
+  let resolveQuark!: (account: TestAccount) => void;
+  const pendingQuark = new Promise<TestAccount>(resolve => { resolveQuark = resolve; });
+  client.getCloudAccount.mockClear();
+  client.getCloudAccount.mockImplementation(provider => {
+    if (provider === 'quark') return pendingQuark;
+    if (provider === 'pikpak') return Promise.reject({ code: 'credentials_expired', message: '登录已过期' });
+    return Promise.reject({ code: 'not_authorized' });
+  });
+
+  await user.click(refresh);
+  expect(refresh).toBeDisabled();
+  expect(client.getCloudAccount.mock.calls).toEqual([['quark'], ['pikpak'], ['baidu']]);
+  expect(screen.getByRole('status')).toHaveTextContent('正在读取网盘账号状态');
+  expect(providerRow('夸克网盘')).toHaveTextContent('检查中');
+  expect(providerRow('PikPak 网盘')).toHaveTextContent('授权失效');
+  expect(providerRow('百度网盘')).toHaveTextContent('未授权');
+
+  await act(async () => { resolveQuark({ ...quark, displayName: 'alice-updated' }); });
+  expect(refresh).toBeEnabled();
+  expect(providerRow('夸克网盘')).toHaveTextContent('alice-updated');
+  expect(providerRow('夸克网盘')).toHaveTextContent('已授权');
+  expect(screen.queryByText('正在读取网盘账号状态')).not.toBeInTheDocument();
+  expect(client.listCloudDirectory).not.toHaveBeenCalled();
+  expect(client.beginCloudAuthorization).not.toHaveBeenCalled();
+});
+
+it('retries loading the provider catalog from the refresh button after startup fails', async () => {
+  const user = userEvent.setup();
+  const client = createClient();
+  client.getCloudProviderCatalog.mockRejectedValueOnce(new Error('服务列表读取失败')).mockResolvedValueOnce([cloudCatalog[0]]);
+  render(<CloudWorkspace client={client} />);
+  expect(await screen.findByText(/服务列表读取失败/)).toBeVisible();
+
+  const refresh = screen.getByRole('button', { name: '刷新所有网盘状态' });
+  await user.click(refresh);
+  expect(await findProviderRow('夸克网盘')).toBeVisible();
+  await waitFor(() => expect(refresh).toBeEnabled());
+  expect(client.getCloudProviderCatalog).toHaveBeenCalledTimes(2);
+  expect(client.getCloudAccount.mock.calls).toEqual([['quark']]);
+  expect(screen.queryByText(/服务列表读取失败/)).not.toBeInTheDocument();
+});
+
 it('adds a provider submenu after priority password login and keeps account controls in management', async () => {
   const user = userEvent.setup();
   const client = createClient();

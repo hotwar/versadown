@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { QueueTask } from '../lib/types';
 import { resolveRowActions, resolveSelectionActions, type DownloadActionRequest, type ResolvedTaskAction, type TaskActionOptions } from '../lib/taskActions';
 import { DownloadRowActions } from './DownloadRowActions';
+import { WorkspaceTableHeader } from './WorkspaceTableHeader';
 import { formatBytes, formatEta, formatSpeed } from '../lib/downloadEvents';
 import { downloadErrorMessage, isPrivateTask } from '../lib/queueTask';
 import { reorderTaskIds } from '../lib/taskOrder';
@@ -433,7 +434,8 @@ export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, s
     window.addEventListener('pointercancel', cancelPointer, options);
     window.addEventListener('lostpointercapture', cancelPointer, options);
     if (!event.pointerType || event.pointerType === 'mouse') window.addEventListener('mouseup', complete, options);
-    window.addEventListener('blur', clearTaskDrag, options);
+    // Window deactivation cancels the drag; moving focus from another control does not.
+    window.addEventListener('blur', clearTaskDrag, { signal: listeners.signal });
     window.addEventListener('keydown', key => { if (key.key === 'Escape') clearTaskDrag(); }, options);
     document.documentElement.addEventListener('pointerleave', cancelPointer, { signal: listeners.signal });
     document.addEventListener('visibilitychange', () => { if (document.hidden) clearTaskDrag(); }, options);
@@ -448,6 +450,8 @@ export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, s
     preview.setAttribute('aria-hidden', 'true');
     preview.style.width = `${bounds.width}px`;
     preview.style.height = `${bounds.height}px`;
+    const columns = getComputedStyle(pending.source).getPropertyValue('--vd-workspace-table-columns');
+    preview.style.setProperty('--vd-workspace-table-columns', columns);
     const row = pending.source.cloneNode(true) as HTMLElement;
     row.classList.add('selected');
     preview.append(row);
@@ -499,13 +503,17 @@ export function DownloadQueue({ tasks, sortMode, onColumnSort, privacyEnabled, s
     : tasks;
   return (
     <section className="download-queue queue-table" role="table" aria-label={translate('download.queue')} onDragStart={event => event.preventDefault()} onContextMenu={(event) => { if (event.target === event.currentTarget) event.preventDefault(); }}>
-      <div className="queue-heading vd-workspace-table-header" role="row">
-        {([['name', 'download.sort.name'], ['size', 'download.sort.size'], ['state', 'ui.workspace.state']] as const).map(([field, label]) => (
-          <span key={field} role="columnheader" aria-sort={sortMode?.startsWith(field + '-') ? sortMode.endsWith('asc') ? 'ascending' : 'descending' : 'none'}>
-            <button type="button" onClick={() => onColumnSort?.(field)}>{translate(label)}</button>
-          </span>
-        ))}
-      </div>
+      <WorkspaceTableHeader className="queue-heading" storageId="downloads" tableRow
+        columns={([
+          ['name', 'download.sort.name'], ['size', 'download.sort.size'], ['state', 'ui.workspace.state'],
+        ] as const).map(([field, key]) => {
+          const label = translate(key);
+          return {
+            id: field, label,
+            sort: sortMode?.startsWith(field + '-') ? sortMode.endsWith('asc') ? 'ascending' : 'descending' : 'none',
+            content: <button type="button" onClick={() => onColumnSort?.(field)}>{label}</button>,
+          };
+        })} />
       {displayedTasks.length === 0 ? <p className="queue-empty">{translate('download.empty')}</p> : displayedTasks.map(task => {
         const name = displayTaskName(task);
         const bytes = taskTransferBytes(task);

@@ -114,6 +114,7 @@ body:has(.native-windows-frame) { clip-path: none; }
 
 /* V019 desktop frame and the four queue layers. */
 html {
+  --vd-size-column-inset: 8px;
   --vd-row-hover: color-mix(in srgb, var(--vd-accent) 9%, transparent);
   --vd-row-selection: color-mix(in srgb, var(--vd-cta) 26%, var(--vd-paper));
   --vd-row-divider: color-mix(in srgb, var(--vd-text) 12%, var(--vd-row-selection));
@@ -133,6 +134,7 @@ html:is([data-theme="black"], [data-theme="graphite"], [data-theme="emerald"], [
   font-weight: 400;
 }
 .vd-workspace-table-header > * { min-width: 0; }
+.vd-workspace-table-header > :nth-child(2) { padding-inline: var(--vd-size-column-inset) 0; }
 .vd-workspace-table-header > :is(:first-child, :last-child) { padding-inline: 10px; }
 .vd-workspace-table-header button { display: inline-flex; align-items: center; justify-content: flex-start; gap: 5px; width: auto; height: 32px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; white-space: nowrap; }
 .vd-workspace-table-header button:is(:hover, :focus-visible) { color: var(--vd-accent); }
@@ -177,3 +179,26 @@ html:is([data-theme="black"], [data-theme="graphite"], [data-theme="emerald"], [
 }
 .workspace-top-actions .open-new:hover:enabled,
 .composer-start-split > .vd-primary:hover:enabled { background: var(--vd-cta-hover); }
+
+/* Downloads and cloud files share the default columns, with local overrides on resize. */
+.queue-table, .cloud-list--list { --vd-workspace-table-columns: 40% 20% minmax(0, 1fr); }
+.vd-resizable-header > span { position: relative; display: flex; align-items: center; height: 100%; }
+.vd-resizable-header > span > button { max-width: 100%; }
+.vd-column-resize {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  inset-inline-end: -5px;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.vd-column-resize::before {
+  content: '';
+  position: absolute;
+  inset-block: 8px;
+  inset-inline-start: 4px;
+  width: 1px;
+  background: var(--vd-line);
+}
+.vd-column-resize:is(:hover, :focus-visible, :active)::before { background: var(--vd-accent); }

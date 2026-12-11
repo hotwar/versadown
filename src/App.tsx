@@ -14,6 +14,7 @@ import { TaskDetailsDialog } from './components/TaskDetailsDialog';
 import type { CloudManagerClient } from './components/CloudManager';
 import { CloudWorkspace, type CloudWorkspacePage } from './components/CloudWorkspace';
 import { CloudNavigation } from './components/CloudNavigation';
+import { NavDisclosure } from './components/NavDisclosure';
 import { mergeSettingsPatch, type SettingsPatch } from './components/settings/useSettingsDraft';
 import { SettingsPanel } from './components/SettingsPanel';
 import { AboutPanel, type AppUpdateCheckStatus } from './components/AboutPanel';
@@ -1762,7 +1763,8 @@ export function App() {
           <CloudNavigation providers={authorizedCloudProviders} activePage={view === 'cloud' ? cloudPage : null} onSelect={page => { setCloudPage(page); setView('cloud'); }} />
           <div className="nav-group"><div className={`nav-parent${view === 'settings' ? ' nav-active' : ''}`}>
             <button onClick={() => { setView('settings'); setSettingsExpanded(true); }}><Icon name="settings" /><span>{t('navigation.settings')}</span></button>
-            <button className="nav-disclosure" aria-label={t(settingsExpanded ? 'ui.workspace.collapse' : 'ui.workspace.expand', { name: t('navigation.settings') })} aria-expanded={settingsExpanded} aria-controls="settings-navigation" onClick={() => setSettingsExpanded(value => !value)} />
+            <NavDisclosure name={t('navigation.settings')} controls="settings-navigation" expanded={settingsExpanded}
+              onToggle={() => setSettingsExpanded(value => !value)} />
           </div><div id="settings-navigation" className="nav-branch" hidden={!settingsExpanded}>{categories.map(category => <button key={category} aria-current={view === 'settings' && category === settingsCategory ? 'page' : undefined} onClick={() => { setSettingsCategory(category); setView('settings'); }}>{t(`ui.workspace.${category}`)}</button>)}</div></div>
         </nav>
         <button type="button" className="nav-about" aria-current={view === 'about' ? 'page' : undefined} onClick={() => setView('about')}><Icon name="info" />{t('navigation.about')}{appUpdate ? <span title={t('navigation.newVersion')}>{t('navigation.updateBadge')}</span> : <span aria-hidden="true">v{version}</span>}</button>

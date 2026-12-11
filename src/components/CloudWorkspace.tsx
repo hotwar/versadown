@@ -209,10 +209,40 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
     }
   }
 
-  useEffect(() => {
-    const generation = ++recoveryGeneration.current;
+  async function restoreCatalog(generation: number) {
     setLoadingCatalog(true);
     setRecoveryError(null);
+    try {
+      const catalogProviders = await client.getCloudProviderCatalog();
+      if (generation !== recoveryGeneration.current) return;
+      // Account-less providers (public share links only) have no drive to show.
+      const descriptors = catalogProviders.filter(descriptor => descriptor.account);
+      setCatalog(descriptors);
+      for (const { provider } of descriptors) void restoreProvider(provider, generation);
+    } catch (error) {
+      if (generation === recoveryGeneration.current) {
+        setRecoveryError(errorMessage(error, t('cloud.error.readDirectory')));
+      }
+    } finally {
+      if (generation === recoveryGeneration.current) setLoadingCatalog(false);
+    }
+  }
+
+  const refreshDisabled = recoveringAccounts || loggingOutProviders.length > 0 || (!catalog.length && !recoveryError);
+
+  function refreshAccounts() {
+    if (refreshDisabled) return;
+    clear();
+    const generation = recoveryGeneration.current;
+    if (!catalog.length) {
+      void restoreCatalog(generation);
+      return;
+    }
+    for (const { provider } of catalog) void restoreProvider(provider, generation);
+  }
+
+  useEffect(() => {
+    const generation = ++recoveryGeneration.current;
     setAccountErrors({});
     setAccounts([]);
     setCatalog([]);
@@ -220,19 +250,7 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
     setLoggingOutProviders([]);
     setLogoutConfirmProvider(null);
     onPageChange('management');
-    void client.getCloudProviderCatalog().then((catalogProviders) => {
-      if (generation !== recoveryGeneration.current) return;
-      // Account-less providers (public share links only) have no drive to show.
-      const descriptors = catalogProviders.filter(descriptor => descriptor.account);
-      setCatalog(descriptors);
-      setLoadingCatalog(false);
-      for (const { provider } of descriptors) void restoreProvider(provider, generation);
-    }).catch(error => {
-      if (generation === recoveryGeneration.current) {
-        setLoadingCatalog(false);
-        setRecoveryError(errorMessage(error, t('cloud.error.readDirectory')));
-      }
-    });
+    void restoreCatalog(generation);
     return () => { recoveryGeneration.current += 1; };
   }, [client, onPageChange]);
 
@@ -356,6 +374,12 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
     {activePage === 'management' && <section className="cloud-management-panel" aria-label={t('cloud.management')}>
       <PageFeedback host={visible ? feedbackHost : null} message={statusMessage} kind={statusKind} details={feedback?.details} action={recoveryError ? undefined : feedback?.action} onDismiss={feedback ? () => clear() : undefined}/>
       <div className="vd-cloud-account-title"><h2>{t('ui.cloud.accounts')}</h2></div>
+      <div className="vd-cloud-account-toolbar">
+        <button type="button" className="vd-icon-button cloud-refresh-button" disabled={refreshDisabled}
+          aria-label={t('ui.cloud.refreshAccounts')} data-tooltip={t('ui.cloud.refreshAccounts')} onClick={refreshAccounts}>
+          <Icon name="refresh" size={16} />
+        </button>
+      </div>
       <div className="vd-cloud-account-table" role="table" aria-label={t('ui.cloud.accountTable')}>
       <div className="vd-cloud-account-columns vd-workspace-table-header" role="row"><span role="columnheader">{t('ui.cloud.provider')}</span><span role="columnheader">{t('download.sort.size')}</span><span role="columnheader">{t('ui.cloud.accountInfo')}</span></div>
       <div className="cloud-provider-auths" role="rowgroup" onPointerMove={updateProviderCardDrag} onPointerUp={finishProviderCardDrag} onPointerCancel={cancelProviderCardDrag}>{managementCatalog.map((descriptor) => {

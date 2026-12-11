@@ -20,7 +20,7 @@
   border-radius: 0;
 }
 .queue-table .task-row > * { grid-area: auto; min-width: 0; margin: 0; padding-inline: 10px; }
-.queue-table .task-row > .task-size-cell { padding-inline-start: 0; }
+.queue-table .task-row > .task-size-cell { padding-inline-start: var(--vd-size-column-inset); }
 .queue-table .task-group { margin: 0; border: 0; background: transparent; border-radius: 0; }
 .queue-table .task-row { position: relative; height: var(--vd-workspace-table-row-height); min-height: var(--vd-workspace-table-row-height); background: transparent; font-size: 11px; font-weight: 400; cursor: default; transition: none; }
 .queue-table .task-row:hover { background: var(--vd-row-hover); }
@@ -47,7 +47,7 @@
 .task-private-eye { display: inline-flex; flex: none; color: var(--vd-warning); }
 .task-size-cell { position: relative; align-self: stretch; display: flex; align-items: center; color: var(--vd-muted); }
 .task-size-value { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-.queue-table .task-actions { position: absolute; inset: 0 10px 0 0; width: auto; display: flex; align-items: center; justify-content: flex-start; gap: 4px; opacity: 0; pointer-events: none; }
+.queue-table .task-actions { position: absolute; inset-block: 0; inset-inline: var(--vd-size-column-inset) 10px; width: auto; display: flex; align-items: center; justify-content: flex-start; gap: 4px; opacity: 0; pointer-events: none; }
 .task-row:is(:hover, :focus-within) .task-actions { opacity: 1; pointer-events: auto; }
 .task-row:is(:hover, :focus-within):has(.task-actions button) .task-size-value { visibility: hidden; }
 .queue-table .selected :is(.task-size-value, .task-state, .progress-number, .task-status-extra) { color: var(--vd-text); }
