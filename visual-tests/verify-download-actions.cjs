@@ -123,6 +123,26 @@ async function verifyResizableColumns(page, header, sampleRow, sizeValue, action
   assert.deepEqual(await columnWidths(header), original);
 }
 
+async function assertContinuousWorkspaceSurface(page) {
+  const header = await geometry(page.locator('.workspace-header'));
+  const x = Math.floor(header.x + header.width * 0.65);
+  const seam = Math.floor(header.y + header.height);
+  const strip = await page.screenshot({ clip: { x, y: seam - 5, width: 1, height: 11 } });
+  const colors = await page.evaluate(async (dataUrl) => {
+    const image = new Image();
+    image.src = dataUrl;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    const pixel = y => Array.from(context.getImageData(0, y, 1, 1).data);
+    return [pixel(0), pixel(image.height - 1)];
+  }, `data:image/png;base64,${strip.toString('base64')}`);
+  assert.deepEqual(colors[0], colors[1], 'the window-control strip and right-hand content share one surface');
+}
+
 async function verify(page, url, { theme, width }) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -135,6 +155,7 @@ async function verify(page, url, { theme, width }) {
   const brand = await geometry(page.getByRole('img', { name: 'VersaDown' }));
   assert.deepEqual([brand.width, brand.height], [108, 25]);
   assert.equal((await geometry(page.locator('.workspace-header'))).height, 40);
+  await assertContinuousWorkspaceSurface(page);
   const topActions = await geometry(page.locator('.workspace-top-actions'));
   assert.ok(topActions.y > 40 && topActions.x + topActions.width <= width);
   const bulkControls = [
@@ -355,6 +376,7 @@ async function verify(page, url, { theme, width }) {
   await page.getByRole('button', { name: '我的网盘', exact: true }).click();
   const accounts = page.getByRole('table', { name: /网盘账号/ });
   await accounts.waitFor();
+  await assertContinuousWorkspaceSurface(page);
   await assertLucideIcons(page);
   assert.deepEqual(await accounts.getByRole('columnheader').allTextContents(), ['服务商', '大小', '账号信息']);
   const overview = page.getByRole('region', { name: '网盘管理' });
@@ -389,6 +411,7 @@ async function verify(page, url, { theme, width }) {
   await account.getByRole('button', { name: /打开.*夸克/ }).click();
   const folder = page.locator('[data-cloud-file-row]').filter({ has: page.getByRole('button', { name: '设计资料', exact: true }) });
   await folder.waitFor();
+  await assertContinuousWorkspaceSurface(page);
   await assertLucideIcons(page);
   const driveLayout = () => Promise.all([
     geometry(page.locator('.vd-cloud-drive-tabs')), geometry(page.locator('.cloud-filebar')),
@@ -447,6 +470,16 @@ async function verify(page, url, { theme, width }) {
   assert.equal((await callArgs(page, 'cloud_list_directory')).at(-1).parentId, 'visual-folder');
 
   await page.getByRole('button', { name: '设置', exact: true }).click();
+  await assertContinuousWorkspaceSurface(page);
+  if (theme === 'silver' && width === 960) {
+    for (const swatch of await page.locator('.vd-theme-swatches [data-theme-value]').all()) {
+      await swatch.click();
+      await page.mouse.move(3, 3);
+      await assertContinuousWorkspaceSurface(page);
+    }
+    await page.locator('.vd-theme-swatches [data-theme-value="silver"]').click();
+    await page.mouse.move(3, 3);
+  }
   await page.getByRole('button', { name: '下载与传输', exact: true }).click();
   await page.getByRole('combobox', { name: '下载位置选项' }).click();
   const settingsFolders = page.getByRole('listbox', { name: '下载位置选项' });
@@ -459,6 +492,8 @@ async function verify(page, url, { theme, width }) {
   await assertLucideIcons(page);
   const settings = await geometry(page.locator('.settings-panel'));
   assert.ok(settings.x + settings.width <= width);
+  await page.getByRole('button', { name: '关于', exact: true }).click();
+  await assertContinuousWorkspaceSurface(page);
   assert.deepEqual(errors, []);
   console.log(`PASS ${theme} ${width}×640 · queue, drawer, private and standard submission, code continuation, cloud selection, settings`);
 }

@@ -43,7 +43,7 @@ body:has(.native-windows-frame) { clip-path: none; }
 .v009-workspace .window-controls button:hover { background: var(--vd-active); }
 .v009-workspace .window-controls .window-close:hover { background: var(--vd-private-hover); color: var(--vd-danger); }
 .workspace-content { flex: 1; min-width: 0; min-height: 0; isolation: isolate; overflow: hidden; }
-.workspace-content > :is(.view-panel, .downloads-view) { height: 100%; min-height: 0; padding: 0 26px; }
+.workspace-content > :is(.view-panel, .downloads-view) { height: 100%; min-height: 0; padding: 0 26px; background: transparent; }
 .workspace-content > .view-panel { overflow: auto; }
 .workspace-content > .downloads-view { display: flex; flex-direction: column; gap: 0; }
 .v009-workspace .download-tabs { display: flex; align-items: center; gap: 14px; height: 38px; min-height: 38px; flex: 0 0 38px; padding: 0; margin: 0; border: 0; border-bottom: 1px solid var(--vd-line); background: transparent; box-shadow: none; }
