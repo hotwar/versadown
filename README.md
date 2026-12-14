@@ -1,5 +1,7 @@
 # VersaDown 万能下载（VD）
 
+[中文](./README.md) | [English](./README.en.md)
+
 **把文件下载、网页视频和网盘文件，放进同一个下载管理器。**
 
 VersaDown 是一款本地优先的桌面下载客户端，支持 Windows、macOS 和 Linux。普通文件、磁力与种子、视频播放页、网盘分享链接，都可以从「新建下载」开始，选择内容与保存位置后交给同一个任务列表管理。
@@ -66,7 +68,7 @@ MEGA 公开文件与文件夹链接需保留 `#密钥`，可免登录下载并�
 
 需要登录的视频，在「设置 → 高级与诊断 → 视频解析」选择自己有权使用的 Netscape `cookies.txt` 文件，并保存该组设置。VD 不会自动读取浏览器 Cookie。
 
-当前面向点播视频，不支持直播录制、整套播放列表下载或 DRM 内容。可选格式由网站对当前用户提供的内容决定，站点或地区限制仍可能影响下载。[视频工具与许可证](src-tauri/video-tool-notices/SOURCE.md)
+当前面向点播视频，不支持直播录制、整套播放列表下载或 DRM 内容。可选格式由网站对当前用户提供的内容决定，站点或地区限制仍可能影响下载。[视频工具与许可证](src-tauri/video-tool-notices/SOURCE.zh-CN.md)
 
 ### 微信公众号文章视频
 
@@ -130,7 +132,7 @@ VD 使用 Tauri 2、React、TypeScript 和 Rust，桌面界面使用系统 WebVi
 - [快速上手](docs/getting-started.md)：新版入口、下载流程、网盘与设置。
 - [CLI 与 MCP](docs/cli.md)：Agent 接入、命令、授权接续与结果查询。
 - [开发与构建](docs/development.md)：环境准备、各平台构建与验证。
-- [开发与验证约定](AGENTS.md) · [第三方组件说明](THIRD_PARTY_NOTICES.md)
+- [开发与验证约定](AGENTS.md) · [第三方组件说明](THIRD_PARTY_NOTICES.zh-CN.md)
 - [问题与建议](https://github.com/liuwenhuan/versadown/issues)：请附版本、操作系统与复现步骤。
 
 ## 社区友链

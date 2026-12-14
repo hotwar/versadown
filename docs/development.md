@@ -1,5 +1,7 @@
 # 开发与构建
 
+[中文](./development.md) | [English](./development.en.md)
+
 [返回项目介绍](../README.md)
 
 以下命令均在仓库根目录执行。开发与验证约定见 [AGENTS.md](../AGENTS.md)；按改动范围选择检查，日常验证优先使用 quick 构建。
@@ -12,7 +14,7 @@
 - aria2-next 负责 HTTP/HTTPS、BT、ED2K、HLS/DASH 下载；FTP 使用进程内 Rust 引擎，支持断点续传。
 - yt-dlp 解析视频播放页，FFmpeg 合并音视频，QuickJS 提供所需的脚本运行环境。
 
-组件许可证和对应源码见 [第三方说明](../THIRD_PARTY_NOTICES.md)及[视频工具说明](../src-tauri/video-tool-notices/SOURCE.md)。
+组件许可证和对应源码见 [第三方说明](../THIRD_PARTY_NOTICES.zh-CN.md)及[视频工具说明](../src-tauri/video-tool-notices/SOURCE.zh-CN.md)。
 
 ## 视频开发工具
 
@@ -23,7 +25,7 @@
 需要 macOS 12+、Xcode Command Line Tools、Node 24+、pnpm 10 与 Rust stable。
 两种架构的 aria2-next 3.0.9 引擎随包提供，构建前检查官方 SHA-256；应用使用系统 WKWebView。
 
-迅雷网盘任务可使用本机安装的迅雷下载引擎。macOS 上将官方迅雷安装在 `/Applications` 或 `~/Applications`。各平台均可在「设置 → 高级 → 迅雷引擎」查看检测结果并设置是否启用。Windows、Linux 和 macOS 都在隔离进程中检查所需接口并初始化引擎，无需网盘账号、下载任务或版本白名单。检测到可用引擎后才能修改开关。文件没有加速凭据或配置了有效代理时，新任务由 aria2 下载，并遵循所配置的代理路由。已有迅雷断点需要在直连模式下由兼容的迅雷引擎续传。
+迅雷网盘任务可使用本机安装的迅雷下载引擎。macOS 上将官方迅雷安装在 `/Applications` 或 `~/Applications`。各平台均可在「设置 → 高级与诊断 → 迅雷引擎」查看检测结果并设置是否启用。Windows、Linux 和 macOS 都在隔离进程中检查所需接口并初始化引擎，无需网盘账号、下载任务或版本白名单。检测到可用引擎后才能修改开关。文件没有加速凭据或配置了有效代理时，新任务由 aria2 下载，并遵循所配置的代理路由。已有迅雷断点需要在直连模式下由兼容的迅雷引擎续传。
 
 任务文件名后的信息图标显示实际下载引擎、任务状态和是否收到加速通道流量。加速取决于 VD 中登录的迅雷账号权益、资源和通道状态。
 
@@ -125,7 +127,7 @@ pnpm run build:windows:quick
 
 验收应分别记录配套程序版本、使用的数据目录、实际工具调用、授权接续和最终任务结果。上传成功后重新列目录并下载回读校验；冷启动、桌面重启、第三方客户端交互和不同平台结果分别记录。Windows 百度上传的开发期实测记录见 [网盘登录与操作验收](baidu-session-acceptance.md)，协议和使用步骤见 [CLI 与 MCP 文档](cli.md)。
 
-界面入口或使用流程变更时，同步更新 README、[快速上手](getting-started.md)、`docs/cli.md` 和相关截图。0.5 展示图片统一放在 `docs/screenshots/v050/`，避免新旧界面混用；README 展示常用流程，详细接入与操作说明放在对应文档。公开截图使用真实界面并隐藏账号、个人路径及凭据；第三方客户端截图注明展示范围，工具列表或配置截图不作为真实传输成功的回执。
+界面入口或使用流程变更时，同步更新中英文 README、[快速上手](getting-started.md)、[CLI 与 MCP](cli.md) 和相关截图。已有 0.5 和 V019 截图按拍摄批次放在 `docs/screenshots/v050/` 和 `docs/screenshots/v019/`，V019 英文界面截图放在 `docs/screenshots/v019/en/`。README 展示常用流程，详细操作放在对应指南。公开截图使用真实界面和演示账号与路径。第三方客户端截图注明展示范围，工具列表或配置截图只用于说明接入步骤。
 
 ## 持续集成与发布
 

@@ -1,5 +1,9 @@
 # 微信公众号原生视频
 
+[中文](./wechat-video.md) | [English](./wechat-video.en.md)
+
+[返回项目介绍](../README.md) · [快速上手](getting-started.md)
+
 ## 用户流程
 
 新建任务时粘贴 `mp.weixin.qq.com/s/<文章标识>`，或包含 `__biz`、`mid`、`idx`、`sn` 的 `/s` 文章链接。本地先确认协议、完整主机名和路径，立即标识公众号视频，再读取文章。公众号识别不等待通用视频提取器，也不依赖 Python、yt-dlp 或 FFmpeg。

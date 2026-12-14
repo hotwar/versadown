@@ -1,5 +1,7 @@
 # VD CLI 与 MCP
 
+[中文](./cli.md) | [English](./cli.en.md)
+
 [返回项目介绍](../README.md) · [快速上手](getting-started.md) · [接入 MCP](#接入-mcp) · [命令](#命令) · [全部 MCP 工具](#mcp)
 
 CLI 供脚本和能执行命令的 Agent 使用，MCP 供支持本机 **stdio MCP** 的 AI 客户端使用。两者调用同一个 VD 后台宿主，共用下载队列与授权设置。
@@ -13,7 +15,7 @@ CLI 与 MCP 自 **0.4.0** 起随 Windows、macOS 和 Linux 正式版分发；保
 3. **复制连接配置**：在下方「MCP 连接配置」点击 **复制 MCP JSON**，将配置加入支持本机 stdio MCP 的客户端。也可以使用 **复制 AI 接入提示词** 辅助配置；不同客户端的配置入口与格式可能不同。
 4. **验证连接**：完成客户端要求的信任确认与重新加载，让 Agent 实际调用 `vd_health`，检查宿主连接与 `engine_available`。工具列表出现不等于下载引擎可用，更不代表文件已经下载完成。
 
-![0.5 Agent 接入设置：启用本机调用、保存授权并复制 MCP 配置](screenshots/v050/agent-settings.png)
+![0.5 Agent 接入设置：启用本机调用、保存授权并复制 MCP 配置](screenshots/v019/agent-settings.png)
 
 图示使用 0.5 实际界面组件与演示数据，账号、路径及设置状态仅作示例；接入结果以实际调用 `vd_health` 为准。
 
@@ -54,7 +56,7 @@ CLI 与 MCP 自 **0.4.0** 起随 Windows、macOS 和 Linux 正式版分发；保
 
 `vd-cli.exe`（macOS/Linux 为 `vd-cli`）通过鉴权的本机接口调用 VD。默认实例未运行时，CLI / MCP 按需启动同目录的 `versadown --agent-host`，等待本机 API 就绪。后台宿主持有数据库、账号与下载引擎；客户端不直接打开任务库。
 
-后台启动时不创建主窗口、启动器或托盘，需要用户操作时再显示相应交互窗口。此模式需要桌面运行环境，暂不支持无图形环境的服务器或远程 MCP 部署。
+后台启动时不创建主窗口、启动器或托盘，需要用户操作时再显示相应交互窗口。正常打开 VD 时，桌面界面在同一进程中创建。CLI 与 MCP 通过 Tauri 复用当前桌面运行环境。此模式需要桌面运行环境，暂不支持无图形环境的服务器或远程 MCP 部署。
 
 业务请求缺少本地权限、网盘登录或账号使用授权时，返回 `USER_ACTION_REQUIRED` 与 `error.interaction_id`。Agent 解释请求用途，用户在 **VD 窗口**中选择下载目录、允许读取指定文件或完成网盘登录；Agent 不能替用户批准。第三方客户端也可能额外确认是否调用工具，那是客户端自己的权限提示。
 
@@ -67,12 +69,12 @@ CLI 和 MCP 共用宿主权限；GUI 已解锁隐私任务也不会授予它们�
 网盘授权以实际账号为单位。VD 明确告知并确认“允许本机 Agent 使用此账号”；需要登录时打开该网盘的 VD 登录页，成功且账号匹配后继续原操作。获准账号内的不同目录无需重复授权，设置可撤销账号访问。账号切换必须重新选择资源，密码、验证码、Cookie 不传给 Agent。上传及创建分享仍有准备、确认和结果查询；创建分享只针对云端已有文件。
 
 ```powershell
-vd-cli.exe add "https://example.com/file.zip" --request-id download-001
+.\vd-cli.exe add "https://example.com/file.zip" --request-id download-001
 # 未提供目录时，VD 提供原生目录选择。
-vd-cli.exe interaction status INTERACTION_ID
-vd-cli.exe interaction cancel INTERACTION_ID
+.\vd-cli.exe interaction status INTERACTION_ID
+.\vd-cli.exe interaction cancel INTERACTION_ID
 # 只有用户明确要求恢复时才调用，普通轮询不会重开窗口。
-vd-cli.exe interaction resume INTERACTION_ID
+.\vd-cli.exe interaction resume INTERACTION_ID
 ```
 
 状态为 `awaiting_user`、`awaiting_login`、`resuming`、`succeeded`、`failed`、`cancelled`、`expired` 或 `interrupted`。按 `poll_interval_ms` 查询；`succeeded` 的 `data.result` 是原操作的业务结果，再用其中的任务/云端操作 ID 查询下载或上传完成情况。原操作完成接续不等于文件传输完成。拒绝、取消、过期或重启后中断不会由轮询自动打开窗口。恢复保留原请求编号；云端结果不确定时不能更换编号重做。失败的读取或预览准备也可由用户明确恢复。授权等待记录持久化，重启后先显示中断状态，等待明确恢复。
@@ -80,25 +82,25 @@ vd-cli.exe interaction resume INTERACTION_ID
 ## 命令
 
 ```powershell
-vd-cli.exe help --lang zh-CN
-vd-cli.exe version
-vd-cli.exe doctor --lang zh-CN
-vd-cli.exe mcp-config --lang zh-CN
-vd-cli.exe health --json
-vd-cli.exe health --no-start --json
-vd-cli.exe add "https://example.com/file.zip" --directory "C:\Downloads\中文 目录" --request-id download-001 --json
-vd-cli.exe list --status downloading --query file --json
-vd-cli.exe list --parent-id DIRECTORY_TASK_ID --limit 50 --json
-vd-cli.exe list --parent-id DIRECTORY_TASK_ID --limit 50 --cursor NEXT_CURSOR --json
-vd-cli.exe status TASK_ID --json
-vd-cli.exe pause TASK_ID --json
-vd-cli.exe resume TASK_ID --json
-vd-cli.exe cancel TASK_ID --json
-vd-cli.exe wait TASK_ID --timeout 300 --json
-vd-cli.exe result TASK_ID --json
-vd-cli.exe batch-add --file requests.json
-vd-cli.exe prepare --file resource.json
-vd-cli.exe confirm --file selection.json
+.\vd-cli.exe help --lang zh-CN
+.\vd-cli.exe version
+.\vd-cli.exe doctor --lang zh-CN
+.\vd-cli.exe mcp-config --lang zh-CN
+.\vd-cli.exe health --json
+.\vd-cli.exe health --no-start --json
+.\vd-cli.exe add "https://example.com/file.zip" --directory "C:\Downloads\中文 目录" --request-id download-001 --json
+.\vd-cli.exe list --status downloading --query file --json
+.\vd-cli.exe list --parent-id DIRECTORY_TASK_ID --limit 50 --json
+.\vd-cli.exe list --parent-id DIRECTORY_TASK_ID --limit 50 --cursor NEXT_CURSOR --json
+.\vd-cli.exe status TASK_ID --json
+.\vd-cli.exe pause TASK_ID --json
+.\vd-cli.exe resume TASK_ID --json
+.\vd-cli.exe cancel TASK_ID --json
+.\vd-cli.exe wait TASK_ID --timeout 300 --json
+.\vd-cli.exe result TASK_ID --json
+.\vd-cli.exe batch-add --file requests.json
+.\vd-cli.exe prepare --file resource.json
+.\vd-cli.exe confirm --file selection.json
 ```
 
 所有命令输出一条 JSON 结果。`--json` 可省略。stdout 只包含结果，stderr 留给诊断。`--lang en|zh-CN` 选择错误和帮助文案；错误码与字段名不会随语言变化。`--no-start` 禁止自动启动，只连接已有宿主；`help`、`version` 始终不启动宿主。
@@ -171,12 +173,12 @@ vd-cli.exe confirm --file selection.json
 | 退出码 | 错误码 |
 | --- | --- |
 | 0 | 成功 |
-| 1 | `INTERNAL_ERROR`、`PROTOCOL_ERROR`、`ENGINE_UNAVAILABLE`、`ACTION_FAILED`、`TASK_NOT_READY`、`BUSY`、`CLI_RECOVERY_REQUIRED`、`METADATA_UNAVAILABLE` |
-| 2 | `INVALID_ARGUMENT`、`UNSUPPORTED`、`RESOURCE_LIMIT` |
+| 1 | `INTERNAL_ERROR`、`PROTOCOL_ERROR`、`ENGINE_UNAVAILABLE`、`ACTION_FAILED`、`TASK_NOT_READY`、`BUSY`、`CLI_RECOVERY_REQUIRED`、`METADATA_UNAVAILABLE`、`CLOUD_UPLOAD_AUTHORIZATION_REQUIRED`、`CLOUD_UPLOAD_PREPARATION_REJECTED`、`CLOUD_UPLOAD_SESSION_REQUIRED`、`CLOUD_UPLOAD_VERIFICATION_REQUIRED`、`CLOUD_RESULT_UNCERTAIN`、`USER_ACTION_REQUIRED` |
+| 2 | `INVALID_ARGUMENT`、`UNSUPPORTED`、`RESOURCE_LIMIT`、`CLOUD_DESKTOP_LOGIN_REQUIRED`、`CLOUD_BROWSER_REQUIRED` |
 | 3 | `HOST_UNAVAILABLE` |
-| 4 | `UNAUTHORIZED`、`FORBIDDEN`、`HOST_DISABLED`、`AUTH_REQUIRED`、`CLOUD_WRITE_REQUIRED`、`ACCESS_CODE_REQUIRED`、`USER_ACTION_REQUIRED` |
-| 5 | `NOT_FOUND`、`PREPARATION_EXPIRED` |
-| 6 | `REQUEST_CONFLICT`、`DUPLICATE` |
+| 4 | `UNAUTHORIZED`、`FORBIDDEN`、`HOST_DISABLED`、`AUTH_REQUIRED`、`CLOUD_WRITE_REQUIRED`、`ACCESS_CODE_REQUIRED`、`CLOUD_PERMISSION_REQUIRED`、`CLOUD_OPERATION_VERIFICATION_REQUIRED`、`CLOUD_AUTHORIZATION_PENDING`、`ACCOUNT_MISMATCH` |
+| 5 | `NOT_FOUND`、`PREPARATION_EXPIRED`、`INTERACTION_EXPIRED`、`SOURCE_CHANGED` |
+| 6 | `REQUEST_CONFLICT`、`DUPLICATE`、`FILE_CONFLICT` |
 | 7 | `TIMEOUT` |
 | 8 | `TASK_FAILED`、`TASK_CANCELLED` |
 | 130 | `INTERRUPTED` |
@@ -252,14 +254,14 @@ FTP 当前使用匿名登录，不接收 URL 内嵌凭据，也不经全局 HTTP
 账号登录与允许 Agent 使用账号由 VD 确认，后续不再按网盘目录或操作类型配置授权。无需预填上传源目录：准备上传时由 VD 请求读取这些文件的单次任务权限。已有下载写入许可不包含上传读取许可；Agent 工具没有批准权限的接口。
 
 ```powershell
-vd-cli.exe cloud accounts --provider quark --json
-vd-cli.exe cloud auth-begin --file login.json --json
-vd-cli.exe cloud auth-status AUTHORIZATION_ID --json
-vd-cli.exe cloud auth-cancel AUTHORIZATION_ID --json
-vd-cli.exe cloud prepare --file cloud-operation.json --json
-vd-cli.exe cloud confirm --file cloud-confirm.json --json
-vd-cli.exe cloud status OPERATION_ID --json
-vd-cli.exe cloud cancel OPERATION_ID --json
+.\vd-cli.exe cloud accounts --provider quark --json
+.\vd-cli.exe cloud auth-begin --file login.json --json
+.\vd-cli.exe cloud auth-status AUTHORIZATION_ID --json
+.\vd-cli.exe cloud auth-cancel AUTHORIZATION_ID --json
+.\vd-cli.exe cloud prepare --file cloud-operation.json --json
+.\vd-cli.exe cloud confirm --file cloud-confirm.json --json
+.\vd-cli.exe cloud status OPERATION_ID --json
+.\vd-cli.exe cloud cancel OPERATION_ID --json
 ```
 
 `cloud accounts` 不弹登录窗口，返回 `authorization_state`、脱敏 `account_ref`、网盘 `capabilities` 与 Agent 的 `permitted_operations`，支持功能不等于已授权执行。`login.json` 内容为 `{"provider":"quark"}`；重新连接原账号时追加返回的 `account_ref`。不接受密码、验证码、Cookie 或 Token 字段。`auth-begin` 显式打开或聚焦 VD 授权窗口，用户在其中完成登录；按返回的 `authorization_id`、`poll_interval_ms` 和 `expires_at` 查询，不能用窗口已打开来判断登录成功。
@@ -278,7 +280,7 @@ vd-cli.exe cloud cancel OPERATION_ID --json
 {"preparation_id":"CLOUD_PREPARATION_ID","request_id":"upload-report-001"}
 ```
 
-确认返回 `data.id`，用 `cloud status` 查询。检查 `status`、逐项 `failures` 和 `error`；受理不是成功完成。上传成功的 `files[].selection_id` 可继续用于创建分享。控制动作以 `supported_actions` 为准，不能假定上传一定支持暂停/续传；取消不删除已完成云端文件。
+确认返回 `data.id`，用 `cloud status` 查询。检查 `status`、逐项 `failures` 和 `error`；受理不是成功完成。上传成功的 `files[].selection_id` 可继续用于创建分享。控制动作以 `supported_actions` 为准，不能假定上传一定支持暂停/续传；取消不删除已完成云端文件，也不会撤销已经创建的分享。
 
 **创建网盘分享**只接受已登录账号内已有且有权分享的文件/目录选择，不接受本地路径。本地文件先上传成功；已有云端文件可从资源浏览返回值选择。例如：
 
@@ -298,50 +300,14 @@ vd-cli.exe cloud cancel OPERATION_ID --json
 
 百度上传如返回 `CLOUD_UPLOAD_SESSION_REQUIRED` 或 `CLOUD_UPLOAD_VERIFICATION_REQUIRED`，请用户到网盘官方网页确认上传可用或完成操作验证。若提交结果为 `CLOUD_RESULT_UNCERTAIN`，先检查原操作与目标目录。
 
-## English
-
-VD 0.4.0 includes FTP file submission, `batch-add --file`, and `prepare/confirm --file` for complex resources. The MCP adapter exposes 22 tools, including eight cloud account/authorization/operation tools and three interaction status/cancel/resume tools. Batch input is a UTF-8 JSON array of 1–20 independent `{url,directory,request_id}` items (256 KiB maximum file size). Top-level success means processing finished: inspect `accepted`, `failed`, and every item. Retry with the original IDs and parameters; successful acceptance is durable and is not duplicated.
-
-`doctor` is read-only and never starts VD. Inspect `data.ready`, build identity, health, and optional bundle hash verification separately from the command's success. `mcp-config` returns a copyable configuration in `data.config` and an Agent prompt; it never edits client settings. Build metadata identifies different source revisions even when product versions match.
-
-Use `prepare` for video pages, cloud browsing, direct-download shares and verified torrent metadata. Cloud browsing begins with `kind:cloud`, a provider and empty input, returning a selection for the account's real root folder. Pass a returned folder selection as `parent_id` to browse its contents. Confirm uses only `preparation_id`, `selection_ids`, an authorized directory, and a stable `request_id`; it returns `task_ids`. Previews expire after 15 minutes, but accepted receipts remain retryable. Preparation does not start file content downloads or grant cloud write access. Shares requiring a cloud save return `CLOUD_WRITE_REQUIRED` for desktop review. An uncertain resource submission after a crash requires review (`CLI_RECOVERY_REQUIRED`) instead of blind resubmission. Use matching programs from the same release bundle.
-
-In the 0.5 interface, open **Settings > Advanced & diagnostics > Agent access**, enable **Allow local Agent access**, and choose **Save access and permissions**. Copy MCP JSON with the actual executable path into a client that supports local stdio MCP, complete its trust and reload steps, then verify the connection by calling vd_health. The setup prompt is an optional alternative. Local file permissions are requested by VD for the current task; no directory list needs to be filled in beforehand. The CLI and MCP then start the default host on demand using the sibling `versadown --agent-host` executable. The background host creates no main window, launcher or tray; opening VD normally creates its desktop in that same process. CLI and MCP are included in the Windows, macOS and Linux releases starting with 0.4.0; no source build is required. Keep the matching programs together. The background host reuses Tauri and the existing runtime and requires a supported desktop environment. Servers without a graphical environment and remote MCP deployment are not supported. When a business request needs local access or cloud login/account consent, it returns USER_ACTION_REQUIRED with an interaction_id. The user approves or signs in inside VD; query interaction status for the original operation result. Cloud consent covers the actual account without per-folder prompts and can be revoked in Settings. Polling never reopens cancelled/expired requests; resume only on an explicit user request. Restarted interactions remain interrupted until resumed. Explicit auth-begin is still available for standalone account login.
-
-Every CLI command emits one JSON envelope to stdout. `--json` is optional; `--lang en` selects English messages. Use `help` for the command grammar. Both adapters share the same host authorization and download engine. `--no-start`, `--discovery PATH`, or `VD_CLI_DISCOVERY` selects connect-only behavior. Help/version and MCP initialization/tool listing never start the host. Startup waits up to 20 seconds, bounded further by the CLI operation timeout. The client probes health before startup and never replays an already-sent business operation after a transport failure.
-
-A profile startup lock coordinates clients; a separate lifetime lock gives one host ownership of its task database and engine. Normal client exit or MCP disconnect leaves the host running. Explicitly quitting VD stops it; a later automatic-start call can start it again. External termination of an entire process tree is outside this guarantee.
-
-Health success means the local API is ready. The engine may still be initializing; inspect `data.engine_available` separately. Successful submission means acceptance, not completion.
-
-`add URL [--directory ABSOLUTE_PATH] --request-id ID` submits an HTTP/HTTPS/FTP single-file download. Retry with the same request ID and arguments. Reusing an ID for different arguments yields `REQUEST_CONFLICT`; a different ID for an existing download source yields `DUPLICATE`. Private tasks are always excluded, regardless of the desktop privacy unlock state. FTP is anonymous and does not use the global HTTP proxy. BT currently supports v1 metadata, at most 100 files and safe UTF-8 paths; magnets require a configured metadata service to return verified torrent bytes. BT outputs use an isolated task subdirectory. Preserve the complete bundle, including `binaries/` and video tools.
-
-`wait ID --timeout SECONDS` waits for completion, including pending cleanup. Timeout and Ctrl-C end only the client operation; they never cancel the task. An interrupted `add` may still have been accepted, so retry using its original request ID. Discovery can be overridden with `--discovery PATH` or `VD_CLI_DISCOVERY`. Keep the discovery file private because it contains the local authentication token. The exit-code table above is language-independent.
-
-`HOST_UNAVAILABLE` (exit code 3, `next_action: inspect_desktop`) means the local Agent service could not be discovered or reached; it does not prove VD is stopped. Even with VD and MCP processes running, disabled Agent access can leave no discovery file. Confirm VD is running, enable **Allow local Agent access** in **Settings > Advanced & diagnostics > Agent access**, and check that any `--discovery` / `VD_CLI_DISCOVERY` override points to that instance. `HOST_DISABLED` is reserved for an explicit disabled-access response (exit code 4, `enable_desktop_agent`); the client does not read desktop settings to infer authorization. Retry `health` after these checks.
-
-`list` is paginated (default 50, maximum 100). Use `--parent-id ID` for direct children and pass the returned `next_cursor` with unchanged filters. `result ID` returns authorized final file paths and existence; `TASK_NOT_READY` means check status later. A successful status query can describe a failed download. Never equate `ok:true` with completed file transfer.
-
-Configure `vd-mcp-server` as a local stdio MCP server, optionally with `--discovery PATH` and `--lang en`. Its 22 tools are listed above. MCP stdout contains only protocol messages; help and diagnostics use stderr. Results include both structuredContent and JSON text, with isError equal to !ok. Poll status every 1–5 seconds, then obtain result; closing the MCP session never requests task cancellation. SDK and local API versions are separate. The 0.4.0 release includes the companion programs on all three desktop platforms. Windows CLI/MCP tests and Baidu upload/readback have been recorded; macOS/Linux end-to-end acceptance remains pending. Source builds and verification steps are documented in [Development](development.md#climcp-开发与验收).
-
-Cloud login and permission for Agent access to the account are separate. Query `cloud accounts [--provider NAME]`, then explicitly start `cloud auth-begin --file login.json` if user interaction is needed. The file contains `provider` and optional opaque `account_ref`; never send passwords, verification codes, cookies or tokens. Poll `cloud auth-status AUTHORIZATION_ID` using its interval and deadline. Only `succeeded` with the expected account permits continuing; `ok:true` alone only means the status query succeeded. Cancellation, window closure, expiry, failure and account mismatch are terminal. `cloud auth-cancel` does not log out an existing account. The same commands map to `vd_cloud_accounts`, `vd_cloud_auth_begin/status/cancel` in MCP.
-
-Use `cloud prepare --file` / `vd_cloud_prepare` with the JSON examples above. Uploads take an opaque destination folder selection and 1–20 authorized local regular files; local directory uploads return `UNSUPPORTED`. Creating a share takes selections of existing cloud files/folders, an explicit expiry (`0` requests permanent access), and a provider-supported pass-code strategy. Local files must be uploaded first. After reviewing the returned effects, `cloud confirm --file` / `vd_cloud_confirm` accepts only `preparation_id` and stable `request_id`; poll `cloud status OPERATION_ID` / `vd_cloud_status` for actual files/share results and per-item failures. `share.expires_at` preserves the provider's time string or null, unlike the Unix-second authorization/preparation deadlines. Never add an `action` discriminator to tool/file arguments. Cancellation uses `cloud cancel` / `vd_cloud_cancel` only if listed in `supported_actions`, and does not delete completed cloud files or roll back created shares.
-
-Reuse identical confirmation parameters on retries. `CLOUD_PERMISSION_REQUIRED` requires the user to approve Agent access to the cloud account in VD; `ACCOUNT_MISMATCH` requires account review; `CLOUD_RESULT_UNCERTAIN` requires checking the original operation before any retry; `FILE_CONFLICT` never silently overwrites; `SOURCE_CHANGED` requires re-preparation. Creation of a cloud share is distinct from parsing/downloading an existing share link. The latter continues through resource prepare/confirm, and required cloud saves still return `CLOUD_WRITE_REQUIRED` for desktop review.
-
-For `CLOUD_OPERATION_VERIFICATION_REQUIRED`, have the user complete the operation-specific challenge on the provider's official page. For `CLOUD_AUTHORIZATION_PENDING`, wait for the current authorization to finish. Stop polling cancelled, expired or interrupted interactions. Resume the original interaction only when the user asks.
-
-If a Baidu upload reports `CLOUD_UPLOAD_SESSION_REQUIRED` or `CLOUD_UPLOAD_VERIFICATION_REQUIRED`, ask the user to check upload access or complete verification on the provider's website. For `CLOUD_RESULT_UNCERTAIN`, check the original operation and destination folder.
-
-MEGA 使用 VD 的专用登录表单（可含两步验证码），不支持 Agent 网页授权入口。未登录时先在 VD 完成 MEGA 登录，再重试原资源请求；直接调用其 `cloud auth begin` 返回 `CLOUD_DESKTOP_LOGIN_REQUIRED`，`next_action: sign_in_in_vd`，退出码 2，不创建等待中的授权会话。已有 MEGA 登录可供经过用户授权的 Agent 网盘操作复用；公开分享解析与下载不要求登录。创建 MEGA 分享仅选一个项目，使用 `expires_in_days: 0`、不设提取码、不自动生成提取码。
-
-MEGA uses its dedicated VD login form, including two-factor authentication when required. Sign in there before retrying an Agent account request. Its `cloud auth begin` returns `CLOUD_DESKTOP_LOGIN_REQUIRED` with `next_action: sign_in_in_vd` and exit code 2, without opening a pending authorization session. Authorized Agent account operations reuse that login; public links require no login. Create a MEGA share for a single item with `expires_in_days: 0`, no pass code and `generate_pass_code: false`.
+MEGA 使用 VD 的专用登录表单（可含两步验证码），不支持 Agent 网页授权入口。未登录时先在 VD 完成 MEGA 登录，再重试原资源请求；直接调用其 `cloud auth-begin` 返回 `CLOUD_DESKTOP_LOGIN_REQUIRED`，`next_action: sign_in_in_vd`，退出码 2，不创建等待中的授权会话。已有 MEGA 登录可供经过用户授权的 Agent 网盘操作复用；公开分享解析与下载不要求登录。创建 MEGA 分享仅选一个项目，使用 `expires_in_days: 0`、不设提取码，并指定 `generate_pass_code: false`。
 
 Gofile 使用 VD 内置窗口捕获用户在官方分享页选择的文件。当前 CLI/MCP 不自动操作该窗口，分享解析返回 `CLOUD_BROWSER_REQUIRED`（`next_action: open_desktop_share`，退出码 2），不会弹网盘登录或反复重试。请在 VD 的新建任务中确认保存目录、普通或隐私下载，再到官方分享页选择文件。Gofile 不提供网盘账号接口，也不出现在 Agent 账号列表中。
 
-Gofile capture requires a user-operated official share page in VD. CLI/MCP share preparation returns `CLOUD_BROWSER_REQUIRED` (`next_action: open_desktop_share`, exit code 2), without starting login or automatic retries. Choose the destination and ordinary/private download in VD before selecting a file on the official page. Gofile has no drive-account interface and is excluded from Agent account listings.
+### MEGA 公开分享配额与完整性校验
 
 Agent 的 MEGA 公开分享下载当前使用匿名/IP 配额，不会自动消耗已登录账号的会员额度。文件传输完成后，任务保持 `processing` 直到 MEGA 完整性校验通过；校验失败或无法完成时不会返回成功文件。
 
-Agent downloads of public MEGA links currently use anonymous/IP quota, without automatically using the signed-in account quota. Tasks remain `processing` after transfer until MEGA integrity verification succeeds; failed or unavailable verification never yields a successful file result.
+## English
+
+[Read the full CLI and MCP guide in English.](cli.en.md)
