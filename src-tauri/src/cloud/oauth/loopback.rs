@@ -110,17 +110,17 @@ fn respond(stream: &mut TcpStream, status: &str, body: &str) {
 /// The page is served outside the app's UI, so it follows the browser's
 /// language and shows both supported languages when it does not say.
 fn landing_page(accept_language: &str, success: bool) -> String {
-    let (zh, en) = if success {
-        (
-            "授权已完成，可以关闭此页面并返回 VersaDown。",
-            "Authorization complete. You can close this page and return to VersaDown.",
-        )
+    let messages: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../src/i18n/messages/oauth-callback.json"
+    ))
+    .expect("valid OAuth callback catalog");
+    let key = if success {
+        "cloud.oauth.callback.success"
     } else {
-        (
-            "授权未完成，请返回 VersaDown 重试。",
-            "Authorization was not completed. Return to VersaDown and try again.",
-        )
+        "cloud.oauth.callback.failure"
     };
+    let en = messages[key]["en"].as_str().expect("English fallback");
+    let zh = messages[key]["zh-CN"].as_str().unwrap_or(en);
     let first = accept_language
         .split(',')
         .next()

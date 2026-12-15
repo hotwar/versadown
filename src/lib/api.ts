@@ -1,11 +1,12 @@
-import { AiSettings, AiSettingsInput, AppSettings, AppUpdate, CloudShareAccessCodeRequired, CloudShareBatchFailure, CloudShareBatchResult, ConfirmResource, DownloadEngineState, DownloadGlobalStat, DuplicateDownloadState, ParseDownloadResult, PrivacyTaskVisibility, QueueTask, ScanDownloadResult, TaskActionResult, TaskCommand } from './types';
-import { videoMessage } from './webVideo';
+import { AgentConnectionInfo, AgentAccessSettings, AiSettings, AiSettingsInput, AppSettings, AppUpdate, CloudShareAccessCodeRequired, CloudShareBatchFailure, CloudShareBatchResult, ConfirmResource, DownloadEngineState, DownloadGlobalStat, DuplicateDownloadState, ParseDownloadResult, PrivacyTaskVisibility, QueueTask, ScanDownloadResult, TaskActionResult, TaskCommand } from './types';
+import { isWechatArticle, videoMessage } from './webVideo';
 import { shareFailureMessage } from '../i18n/shareFailureMessage';
-import type { ScanDownloadProgress, VideoPreview } from './types';
+import { downloadErrorMessage } from './queueTask';
+import type { BtFileAction, DeleteTasksOutcome, ScanDownloadProgress, TaskNetwork, VideoPreview, XunleiEngineStatus } from './types';
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { desktopDir, documentDir, downloadDir } from '@tauri-apps/api/path';
 import type { ThemeId } from './theme';
 import { t, type TranslationKey } from '../i18n';
-import { openBrowserShare } from './browserShare';
 import { isXunleiVerificationFailure, isXunleiVerificationReason, xunleiVerificationMessage } from './xunleiVerification';
 
 function fileNameFrom(value: string) {
@@ -56,6 +57,20 @@ export function isTauriRuntime() {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
+export async function listStandardDownloadDirectories() {
+  if (!isTauriRuntime()) return [];
+  const directories = [
+    ['downloads', downloadDir],
+    ['documents', documentDir],
+    ['desktop', desktopDir],
+  ] as const;
+  const results = await Promise.allSettled(directories.map(async ([kind, resolve]) => ({
+    kind,
+    path: (await resolve()).trim(),
+  })));
+  return results.flatMap(result => result.status === 'fulfilled' && result.value.path ? [result.value] : []);
+}
+
 export async function syncMainWindowIcon(theme: ThemeId): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke('set_main_window_icon', { theme });
@@ -90,7 +105,37 @@ type NativeBrowserShareOutcome = {
   url: string;
 };
 
-type NativeParseOutcome = NativeTaskParseOutcome | NativeShareConfirmationOutcome | NativeAccessCodeRequiredOutcome | NativeBrowserShareOutcome | { kind: 'web_video'; videos: VideoPreview[] };
+type NativeAuthorizationRequiredOutcome = {
+  kind: 'authorization_required';
+  provider: CloudShareAccessCodeRequired['provider'];
+  reason: 'not_authorized' | 'credentials_expired' | 'web_auth_required';
+};
+
+type NativeParseOutcome = NativeAuthorizationRequiredOutcome | NativeTaskParseOutcome | NativeShareConfirmationOutcome | NativeAccessCodeRequiredOutcome | NativeBrowserShareOutcome | { kind: 'web_video'; videos: VideoPreview[] };
+
+// The Rust resolver has its own 12-second budget. This IPC boundary also
+// releases the UI if a response is lost, and disposes any preview arriving late.
+function boundedWechatInspection(request: Promise<NativeParseOutcome>): Promise<NativeParseOutcome> {
+  return new Promise((resolve, reject) => {
+    let expired = false;
+    const timer = window.setTimeout(() => {
+      expired = true;
+      reject('video.error.wechatTimeout');
+    }, 15_000);
+    request.then(result => {
+      window.clearTimeout(timer);
+      if (!expired) resolve(result);
+      else if (result.kind === 'web_video') {
+        for (const video of result.videos) {
+          void invoke('discard_video_preview', { previewId: video.previewId }).catch(() => undefined);
+        }
+      }
+    }, error => {
+      window.clearTimeout(timer);
+      if (!expired) reject(error);
+    });
+  });
+}
 
 function duplicateResult(result: NativeTaskOutcome): TaskActionResult {
   const { duplicate, queueTask, ...task } = result;
@@ -99,24 +144,26 @@ function duplicateResult(result: NativeTaskOutcome): TaskActionResult {
     : { task, ...(queueTask ? { queueTask } : {}) };
 }
 
-export async function parseDownload(input: string, accessCode?: string, requireConfirmation = false, probeVideo?: boolean): Promise<ParseDownloadResult> {
+export async function parseDownload(input: string, accessCode?: string, requireConfirmation = false, probeVideo?: boolean, network: TaskNetwork = 'follow'): Promise<ParseDownloadResult> {
   if (!isTauriRuntime()) {
     if (probeVideo) throw new Error(t('video.error.desktop'));
     return parseLocally(input);
   }
-  const result = await invoke<NativeParseOutcome>('parse_download', { input, accessCode, ...(requireConfirmation ? { requireConfirmation } : {}), ...(probeVideo !== undefined ? { probeVideo } : {}) })
+  const request = invoke<NativeParseOutcome>('parse_download', { input, accessCode, ...(requireConfirmation ? { requireConfirmation } : {}), ...(probeVideo !== undefined ? { probeVideo } : {}), ...(network !== 'follow' ? { network } : {}) });
+  const result = await (probeVideo !== false && isWechatArticle(input) ? boundedWechatInspection(request) : request)
     .catch((error: unknown) => {
       if (isXunleiVerificationReason(error) || isXunleiVerificationFailure(error)) {
         throw new Error(xunleiVerificationMessage(typeof error === 'string' ? error : (error as { message?: unknown }).message));
       }
-      if (typeof error === 'string' && error.startsWith('video.error.')) throw new Error(videoMessage(error));
+      // Keep the key: the dialog offers a direct retry for a proxy rejection.
+      if (typeof error === 'string' && error.startsWith('video.error.')) throw Object.assign(new Error(videoMessage(error)), { code: error });
       const shareFailure = typeof error === 'string' ? shareFailureMessage(error) : undefined;
       if (shareFailure) throw new Error(shareFailure);
       throw error;
     });
+  if (result.kind === 'authorization_required') return { shareAuthorizationRequired: { provider: result.provider, reason: result.reason } };
   if (result.kind === 'web_video') return { videos: result.videos };
   if (result.kind === 'browser_share') {
-    await openBrowserShare(result.provider, result.url);
     return { browserShare: { provider: result.provider, page: result.url } };
   }
   if (result.kind === 'share_confirmation') {
@@ -213,17 +260,17 @@ export async function stageDroppedTorrent(fileName: string, bytes: Uint8Array): 
   });
 }
 
-export async function confirmDownload(taskId: string, selectedIds: string[] = [], destinationDirectory?: string, privateDownload = false, postProcessingNote?: string): Promise<QueueTask | undefined> {
+export async function confirmDownload(taskId: string, selectedIds: string[] = [], destinationDirectory?: string, privateDownload = false, postProcessingNote?: string, network: TaskNetwork = 'follow'): Promise<QueueTask | undefined> {
   if (!isTauriRuntime()) return undefined;
-  return invoke<QueueTask>('confirm_download_command', { taskId, selectedIds, ...(destinationDirectory ? { destinationDirectory } : {}), ...(privateDownload ? { privateDownload } : {}), ...(postProcessingNote?.trim() ? { postProcessingNote } : {}) });
+  return invoke<QueueTask>('confirm_download_command', { taskId, selectedIds, ...(destinationDirectory ? { destinationDirectory } : {}), ...(privateDownload ? { privateDownload } : {}), ...(postProcessingNote?.trim() ? { postProcessingNote } : {}), ...(network !== 'follow' ? { network } : {}) });
 }
 
-export async function submitVideoFormats(video: VideoPreview, ids: string[], destinationDirectory: string | undefined, privateDownload: boolean, onCreated: (task: QueueTask) => void, postProcessingNote?: string) {
+export async function submitVideoFormats(video: VideoPreview, ids: string[], destinationDirectory: string | undefined, privateDownload: boolean, onCreated: (task: QueueTask) => void, postProcessingNote?: string, network: TaskNetwork = 'follow') {
   if (!isTauriRuntime()) throw new Error(t('video.error.desktop'));
   const selected = video.formats.filter(format => ids.includes(format.id));
   if (!selected.length) throw new Error(t('video.error.formats'));
   const outcomes = await Promise.allSettled(selected.map(async format => {
-    const task = await invoke<QueueTask>('submit_video_download', { previewId: video.previewId, formatId: format.id, destinationDirectory, privateDownload, postProcessingNote });
+    const task = await invoke<QueueTask>('submit_video_download', { previewId: video.previewId, formatId: format.id, destinationDirectory, privateDownload, postProcessingNote, ...(network !== 'follow' ? { network } : {}) });
     onCreated(task);
   }));
   const failures = outcomes.flatMap((result, i) => result.status === 'rejected' ? [{ selectedId: selected[i].id, message: videoMessage(result.reason) }] : []);
@@ -242,20 +289,34 @@ export async function listPersistedTasks(scope?: PersistedTaskScope): Promise<Qu
   return isTauriRuntime() ? invoke<QueueTask[]>('list_tasks', { scope: scope ?? null }) : [];
 }
 
+/** Switch a failed task's own network choice, then retry it. */
+export async function retryTaskWithNetwork(taskId: string, network: Exclude<TaskNetwork, 'follow'>): Promise<TaskActionResult> {
+  if (!isTauriRuntime()) return {};
+  return duplicateResult(await invoke<NativeTaskOutcome>('retry_task_with_network', { taskId, network }).catch(rethrowDownloadActionError));
+}
+
 export async function runTaskAction(taskId: string, action: Extract<TaskCommand, 'pause' | 'resume' | 'cancel' | 'retry' | 'retry_cleanup'>): Promise<TaskActionResult> {
   if (!isTauriRuntime()) return {};
-  return duplicateResult(await invoke<NativeTaskOutcome>('task_action', { taskId, action }).catch(error => {
-    if (typeof error === 'string' && error.startsWith('video.error.')) throw new Error(videoMessage(error));
-    throw error;
-  }));
+  return duplicateResult(await invoke<NativeTaskOutcome>('task_action', { taskId, action }).catch(rethrowDownloadActionError));
 }
 
-export async function openTaskDirectory(taskId: string): Promise<void> {
-  if (isTauriRuntime()) await invoke('open_task_directory', { taskId });
+function rethrowDownloadActionError(error: unknown): never {
+  if (typeof error === 'string' && error.startsWith('video.error.')) throw new Error(videoMessage(error));
+  if (typeof error === 'string' && error.startsWith('agent.error.')) {
+    const known = ['CLI_RECOVERY_REQUIRED', 'FORBIDDEN', 'ACTION_FAILED', 'INTERNAL_ERROR', 'INVALID_ARGUMENT', 'CLOUD_WRITE_REQUIRED'];
+    const key = known.includes(error.slice('agent.error.'.length)) ? error as TranslationKey : 'agent.error.ACTION_FAILED';
+    throw new Error(t(key));
+  }
+  if (typeof error === 'string' && error.startsWith('download.error.')) throw new Error(downloadErrorMessage(error));
+  throw error;
 }
 
-export async function openTaskFile(taskId: string): Promise<void> {
-  if (isTauriRuntime()) await invoke('open_task_file', { taskId });
+export async function openTaskDirectory(taskId: string, fileIndices?: readonly number[]): Promise<void> {
+  if (isTauriRuntime()) await invoke('open_task_directory', { taskId, ...(fileIndices ? { fileIndices } : {}) }).catch(rethrowDownloadActionError);
+}
+
+export async function openTaskFile(taskId: string, fileIndices?: readonly number[]): Promise<void> {
+  if (isTauriRuntime()) await invoke('open_task_file', { taskId, ...(fileIndices ? { fileIndices } : {}) }).catch(rethrowDownloadActionError);
 }
 
 export async function confirmCloudShareDownload(planSource: string, selectedIds: string[] = [], destinationDirectory?: string, privateDownload = false, onCreated?: (task: QueueTask) => void, postProcessingNote?: string): Promise<CloudShareBatchResult> {
@@ -266,8 +327,8 @@ export async function confirmCloudShareDownload(planSource: string, selectedIds:
   return { outcomes: result.outcomes.map(duplicateResult), failures: result.failures };
 }
 
-export async function playTaskVideos(taskId: string): Promise<void> {
-  if (isTauriRuntime()) await invoke('play_task_videos', { taskId });
+export async function playTaskVideos(taskId: string, fileIndices?: readonly number[]): Promise<void> {
+  if (isTauriRuntime()) await invoke('play_task_videos', { taskId, ...(fileIndices ? { fileIndices } : {}) }).catch(rethrowDownloadActionError);
 }
 
 export async function resolveDuplicateDownload(taskId: string, action: 'resume' | 'restart_missing' | 'overwrite'): Promise<QueueTask | undefined> {
@@ -282,16 +343,15 @@ export async function purgeRecycledTasks(taskIds: string[], deleteFiles: boolean
   if (isTauriRuntime()) await invoke('purge_recycled_tasks', { taskIds, deleteFiles });
 }
 
-export async function deleteTasks(taskIds: string[], deleteFiles: boolean): Promise<void> {
-  if (isTauriRuntime()) await invoke('delete_tasks', { taskIds, deleteFiles });
+export async function deleteTasks(taskIds: string[], deleteFiles: boolean): Promise<DeleteTasksOutcome> {
+  return isTauriRuntime()
+    ? invoke<DeleteTasksOutcome>('delete_tasks', { taskIds, deleteFiles })
+    : { outcomes: taskIds.map(taskId => ({ taskId, deleted: true })) };
 }
 
-export async function selectDownloadFiles(taskId: string, indices: number[]): Promise<QueueTask | undefined> {
-  return isTauriRuntime() ? invoke<QueueTask>('select_files', { taskId, indices }) : undefined;
-}
-
-export async function cancelDownloadFile(taskId: string, fileIndex: number): Promise<QueueTask | undefined> {
-  return isTauriRuntime() ? invoke<QueueTask>('cancel_download_file', { taskId, fileIndex }) : undefined;
+export async function controlDownloadFiles(taskId: string, indices: readonly number[], action: BtFileAction): Promise<TaskActionResult> {
+  if (!isTauriRuntime()) return {};
+  return duplicateResult(await invoke<NativeTaskOutcome>('control_download_files', { taskId, indices, action }).catch(rethrowDownloadActionError));
 }
 
 export async function getDownloadEngineState(): Promise<DownloadEngineState> {
@@ -313,15 +373,19 @@ export async function getDownloadGlobalStat(): Promise<DownloadGlobalStat> {
 }
 
 export const defaultSettings: AppSettings = {
+  xunleiNativeEnabled: true,
   downloadDirectory: '',
+  lastDownloadDirectory: '',
+  useLastDownloadDirectory: false,
   launcherVisibility: 'always',
-  proxy: { enabled: false, protocol: 'http', host: '', port: 7890, username: '', password: '' },
+  proxy: { enabled: false, direct: false, protocol: 'http', host: '', port: 7890, username: '', password: '' },
   ai: { enabled: false, baseUrl: '', model: '', apiKeyConfigured: false },
   magnetMetadata: { enabled: true, baseUrl: 'http://peer.aigutta.com:8080' },
   aria2: { rpcPort: 6800, rpcToken: '', maxConcurrentDownloads: 20, maxConnectionsPerServer: 4, btSeedRatio: 1.5, debugLogging: false, overallDownloadLimit: 0, p2pUploadLimit: 1048576 },
   deleteTransferredShareFilesAfterDownload: true,
   privacyDownloadEnabled: false,
   privacyPasswordConfigured: false,
+  agentAccess: { enabled: false, allowedDirectories: [], uploadDirectories: [], cloudGrants: [] },
   cloudUploadLimit: 0,
   downloadStatusNotifications: true,
   associateDownloadLinks: true
@@ -330,6 +394,11 @@ export const defaultSettings: AppSettings = {
 /** Links clicked in browsers that started or reached the app; each call takes them once. */
 export async function takeExternalLinks(): Promise<string[]> {
   return isTauriRuntime() ? invoke<string[]>('take_external_links') : [];
+}
+
+export async function getXunleiEngineStatus(): Promise<XunleiEngineStatus> {
+  return isTauriRuntime() ? invoke<XunleiEngineStatus>('get_xunlei_engine_status')
+    : { detected: false, available: false, reason: 'unsupported_platform' };
 }
 
 export async function getSettings(): Promise<AppSettings> {
@@ -356,6 +425,22 @@ export async function configurePrivacyDownload(enabled: boolean, currentPassword
     currentPassword: currentPassword || null,
     newPassword: newPassword || null
   });
+}
+
+export async function getAgentConnectionInfo(lang: string): Promise<AgentConnectionInfo> {
+  if (!isTauriRuntime()) throw new Error(t('settings.agent.error.desktopRequired'));
+  return invoke<AgentConnectionInfo>('get_agent_connection_info', { lang });
+}
+
+export async function configureAgentAccess(settings: AgentAccessSettings): Promise<AppSettings> {
+  if (!isTauriRuntime()) throw new Error(t('settings.agent.error.desktopRequired'));
+  try {
+    return await invoke<AppSettings>('configure_agent_access', { settings });
+  } catch (error) {
+    const key = typeof error === 'string' && error.startsWith('settings.agent.error.')
+      ? error as TranslationKey : 'settings.agent.error.save';
+    throw new Error(t(key));
+  }
 }
 
 export async function getPrivacyTaskVisibility(): Promise<PrivacyTaskVisibility> {
@@ -386,6 +471,16 @@ export async function checkForAppUpdate(): Promise<AppUpdate | null> {
 
 export async function openExternalUrl(url: string): Promise<void> {
   if (url !== 'https://www.versadown.com/#gate') throw new Error(t('about.openUpdateFailed'));
+  if (isTauriRuntime()) {
+    const { openUrl } = await import('@tauri-apps/plugin-opener');
+    await openUrl(url);
+    return;
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+export async function openWechatArticle(url: string): Promise<void> {
+  if (!isWechatArticle(url)) throw new Error(t('video.error.unsupported'));
   if (isTauriRuntime()) {
     const { openUrl } = await import('@tauri-apps/plugin-opener');
     await openUrl(url);

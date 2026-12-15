@@ -13,6 +13,6 @@ pub use ed2k_state_migration::{
     Ed2kDiscoveryMigrationReport,
 };
 pub use rpc::{Aria2Api, Aria2Options, Aria2RpcClient, RpcCall};
-pub use service::{DownloadAction, DownloadService, DownloadServiceError, UriSubmissionOptions};
+pub use service::{BtFileAction, BtFileScope, DownloadAction, DownloadService, DownloadServiceError, UriSubmissionOptions};
 pub use sync::{EventSink, TransferSynchronizer};
 pub use types::*;

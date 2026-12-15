@@ -1,10 +1,71 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import { NewDownloadDialog } from './NewDownloadDialog';
 import { selectedResourceIds, type DownloadDraftItem } from './useDownloadDraftBatch';
 import { videoConfirmation } from '../lib/webVideo';
 import type { VideoPreview } from '../lib/types';
+
+it('shows WeChat recognition and browser recovery in the header entry too', async () => {
+  const input = 'https://mp.weixin.qq.com/s/article';
+  let fail!: (reason: unknown) => void;
+  const user = userEvent.setup();
+  render(<NewDownloadDialog open placement="header" initialInput={input}
+    onParse={() => new Promise((_resolve, reject) => { fail = reject; })} onClose={() => {}} />);
+  expect(screen.getByText('微信公众号视频')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '开始解析下载' }));
+  expect(screen.getByText('正在读取文章视频…')).toBeVisible();
+  await act(async () => { fail(new Error('文章响应超时')); });
+  expect(screen.getByRole('button', { name: '在浏览器打开文章' })).toBeEnabled();
+});
+
+it('identifies a WeChat article while loading and offers recovery without downloading HTML', async () => {
+  const input = 'https://mp.weixin.qq.com/s/example';
+  let fail!: (reason: unknown) => void;
+  const prepare = vi.fn().mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+  const user = userEvent.setup();
+  render(<NewDownloadDialog open placement="modal" initialInput={input}
+    onScan={async () => [{ input, valid: true, kind: 'web_video', canProbeVideo: true }]}
+    onParse={prepare} onSubmitBatch={vi.fn()} onClose={() => {}} />);
+  expect(await screen.findByText('微信公众号视频')).toBeVisible();
+  expect(screen.getByText('正在读取文章视频 · 可随时移除此项')).toBeVisible();
+  expect(screen.getByRole('button', { name: `移除 ${input}` })).toBeEnabled();
+  await act(async () => { fail(new Error('文章响应超时，请重试')); });
+  expect(screen.getByText('文章响应超时，请重试')).toBeVisible();
+  expect(screen.getByRole('button', { name: '在浏览器打开文章' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: '改为普通下载' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '开始下载' })).toBeDisabled();
+  prepare.mockRejectedValueOnce(new Error('微信要求浏览器验证'));
+  await user.click(screen.getByRole('button', { name: '重试' }));
+  expect(await screen.findByText('微信要求浏览器验证')).toBeVisible();
+  expect(prepare).toHaveBeenCalledTimes(2);
+});
+
+it('keeps same-resolution videos independent through partial submission and refresh', async () => {
+  const input = 'https://mp.weixin.qq.com/s/article';
+  let generation = 0;
+  const prepare = async () => {
+    const version = ++generation;
+    return { confirmation: videoConfirmation({ previewId: `article-${version}`, mediaId: 'article', pageUrl: input, title: '两段视频', site: 'WeChat', thumbnail: null, duration: null,
+      formats: ['one', 'two'].map((videoId, index) => ({ id: `${videoId}-${version}`, videoId, videoIndex: index + 1, videoCount: 2,
+        width: 540, height: 960, ext: 'mp4', bytes: null, estimated: false })) }) };
+  };
+  const submit = vi.fn(async (items: DownloadDraftItem[]) => [{ id: items[0].id, resourceIds: [`two-${generation}`], message: '下载选项已过期' }]);
+  const user = userEvent.setup();
+  render(<NewDownloadDialog open placement="modal" initialInput={input} onScan={async () => [{ input, valid: true, kind: 'web_video' }]}
+    onParse={prepare} onSubmitBatch={submit} onClose={() => {}} />);
+  const card = within(await screen.findByRole('article', { name: '两段视频' }));
+  expect(card.getByRole('checkbox', { name: '视频 1 / 2 · 540 × 960' })).toBeChecked();
+  expect(card.getByRole('checkbox', { name: '视频 2 / 2 · 540 × 960' })).toBeChecked();
+  await user.click(screen.getByRole('button', { name: '开始下载' }));
+  expect(card.queryByRole('checkbox', { name: '视频 1 / 2 · 540 × 960' })).toBeNull();
+  await user.click(card.getByRole('button', { name: '重新解析' }));
+  const refreshed = within(await screen.findByRole('article', { name: '两段视频' }));
+  expect(refreshed.queryByRole('checkbox', { name: '视频 1 / 2 · 540 × 960' })).toBeNull();
+  expect(refreshed.getByRole('checkbox', { name: '视频 2 / 2 · 540 × 960' })).toBeChecked();
+  await user.click(screen.getByRole('button', { name: '开始下载' }));
+  expect(selectedResourceIds(submit.mock.calls[1][0][0])).toEqual(['two-2']);
+});
 
 it('shows every video from one post and submits each selected preview independently', async () => {
   const pageUrl = 'https://x.com/Ekimko/status/2111347724071088497';
@@ -29,11 +90,16 @@ it('shows every video from one post and submits each selected preview independen
   await user.click(second.getByRole('checkbox', { name: '640 × 360' }));
   await user.click(second.getByRole('checkbox', { name: '1280 × 720' }));
   await user.click(third.getByRole('checkbox', { name: /Post video 3/ }));
-  await user.click(screen.getByRole('button', { name: '新建任务' }));
+  await user.click(screen.getByRole('button', { name: '开始下载' }));
   const selected: DownloadDraftItem[] = submit.mock.calls[0][0];
   expect(selected.map(item => [item.result?.confirmation?.video?.previewId, selectedResourceIds(item)])).toEqual([
     ['preview-1', ['720']], ['preview-2', ['360']],
   ]);
+  expect(screen.queryByRole('article', { name: 'Post video 1' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('article', { name: 'Post video 2' })).not.toBeInTheDocument();
+  expect(screen.getByRole('article', { name: 'Post video 3' })).toBeVisible();
+  expect(discard).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: '清空' }));
   expect(discard).toHaveBeenCalledWith('video-page:preview-3');
 });
 
@@ -48,12 +114,21 @@ it('opens already parsed header videos without extracting the page again', async
   const prepare = vi.fn();
   const discard = vi.fn().mockResolvedValue(undefined);
   const user = userEvent.setup();
-  render(<NewDownloadDialog open placement="modal" initialInput={pageUrl} initialVideos={videos}
-    onScan={scan} onParse={prepare} onDiscardPrepared={discard} onSubmitBatch={vi.fn()} onClose={() => {}} />);
+  const onClose = vi.fn();
+  const props = { initialInput: pageUrl, initialVideos: videos, onScan: scan, onParse: prepare, onDiscardPrepared: discard, onSubmitBatch: vi.fn(), onClose };
+  const { rerender } = render(<NewDownloadDialog open placement="modal" {...props} />);
   await screen.findByRole('article', { name: 'Header video 3' });
   expect(scan).not.toHaveBeenCalled();
   expect(prepare).not.toHaveBeenCalled();
   await user.click(screen.getByRole('button', { name: '取消' }));
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(discard).not.toHaveBeenCalled();
+  rerender(<NewDownloadDialog open={false} placement="modal" {...props} />);
+  rerender(<NewDownloadDialog open placement="modal" {...props} />);
+  expect(screen.getByRole('article', { name: 'Header video 3' })).toBeVisible();
+  expect(scan).not.toHaveBeenCalled();
+  expect(prepare).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: '清空' }));
   expect(discard.mock.calls.map(([id]) => id).sort()).toEqual(['video-page:header-1', 'video-page:header-2', 'video-page:header-3']);
 });
 
@@ -81,7 +156,7 @@ it('selects exact resolutions across pages and submits working pages even when o
   await user.click(singing.getByRole('checkbox',{name:'640 × 360'}));
   expect(singing.getByRole('checkbox',{name:'1920 × 1080'})).not.toBeChecked();
   expect(screen.getByText('视频已下架')).toBeVisible();
-  await user.click(screen.getByRole('button', { name:'新建任务' }));
+  await user.click(screen.getByRole('button', { name:'开始下载' }));
   const selected: DownloadDraftItem[] = submit.mock.calls[0][0];
   expect(selected.map(item => [item.input, selectedResourceIds(item)])).toEqual([
     [cases[0], ['v1+a','v2']], [cases[1], ['v2']],
@@ -118,7 +193,7 @@ it('keeps other selections through automatic probe failure, ordinary fallback an
   expect(discard).toHaveBeenCalledWith('pending-direct');
   expect(screen.getByRole('button', {name:'改为普通下载'})).toBeEnabled();
   expect(card.getByRole('checkbox', {name:'默认画质 · 分辨率未知'})).toBeChecked();
-  await user.click(screen.getByRole('button',{name:'新建任务'}));
+  await user.click(screen.getByRole('button',{name:'开始下载'}));
   expect(submit.mock.calls[0][0].map((item: DownloadDraftItem) => [item.input, selectedResourceIds(item)])).toEqual([[other,['a','b']]]);
 });
 
@@ -136,7 +211,7 @@ it('keeps only unfinished choices available after partial video submission', asy
     onParse={prepare} onSubmitBatch={submit} onClose={() => {}} />);
   const card = within(await screen.findByRole('article',{name:'短片'}));
   await user.click(card.getByRole('checkbox',{name:'640 × 360'}));
-  const accept = screen.getByRole('button',{name:'新建任务'});
+  const accept = screen.getByRole('button',{name:'开始下载'});
   await user.click(accept);
   expect(await card.findByText('下载选项已过期')).toBeVisible();
   expect(card.queryByRole('checkbox',{name:'1280 × 720'})).toBeNull();
@@ -165,7 +240,7 @@ it('automatically shows an embedded-video preview in the same card as dedicated 
   const card = within(await screen.findByRole('article', {name:'嵌入视频'}));
   expect(screen.queryByText('普通网页')).not.toBeInTheDocument();
   expect(card.getByRole('checkbox', {name:'宽 960 像素'})).toBeChecked();
-  await user.click(screen.getByRole('button',{name:'新建任务'}));
+  await user.click(screen.getByRole('button',{name:'开始下载'}));
   const [item] = submit.mock.calls[0][0];
   expect(item.result.confirmation.taskId).toBe('video-page:embedded');
   expect(selectedResourceIds(item)).toEqual(['width-only']);

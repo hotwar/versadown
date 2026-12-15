@@ -32,6 +32,7 @@ pub(crate) use browser::*;
 pub use browser_share::*;
 mod download;
 mod drive;
+mod xunlei_search;
 #[path = "commands/mega.rs"]
 mod mega_commands;
 mod oauth;
@@ -59,6 +60,7 @@ pub struct CloudState {
     pub(crate) cloud_download_refresh_budget: browser_login::CloudDownloadRefreshBudget,
     authorization_resumption: CloudDownloadSourceGate,
     authorization_completion: CloudDownloadSourceGate,
+    authorization_bindings: Mutex<HashMap<CloudProvider, auth::AuthorizationBinding>>,
     authorization_results: Mutex<HashMap<CloudProvider, CloudAccount>>,
     /// The OAuth sign-ins waiting for their browser round trip.
     pub(crate) oauth: crate::cloud::oauth::OAuthFlows,
@@ -175,6 +177,7 @@ impl CloudState {
             cloud_download_refresh_budget: Default::default(),
             authorization_resumption: Default::default(),
             authorization_completion: Default::default(),
+            authorization_bindings: Default::default(),
             authorization_results: Default::default(),
             oauth: Default::default(),
             auth_supervisor: Default::default(),

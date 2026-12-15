@@ -839,6 +839,27 @@ mod tests {
     }
 
     #[test]
+    fn search_names_pikpak_syncs_global_metadata_without_per_folder_listing() {
+        let store = credentials();
+        let http = Http::new(vec![json!({"files":[
+            {"id":"sub","name":"a","parent_id":"","kind":"drive#folder"},
+            {"id":"f","name":"x","parent_id":"sub","kind":"drive#file"},
+            {"id":"t","name":"x","trashed":true}
+        ],"next_page_token":"more"})]);
+        let page = PikPakClient::new(&http, &store).name_index_page("a&b").unwrap();
+        assert_eq!(page.next.as_deref(), Some("more"));
+        assert_eq!(page.items.len(), 2);
+        assert_eq!(page.items[0].parent_id, "0");
+        assert_eq!(page.items[1].parent_id, "sub");
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        let url = url::Url::parse(&requests[0].url).unwrap();
+        assert_eq!(url.path(), "/drive/v1/files");
+        assert!(url.query_pairs().any(|(k,v)| k == "parent_id" && v == "*"));
+        assert!(url.query_pairs().any(|(k,v)| k == "page_token" && v == "a&b"));
+    }
+
+    #[test]
     fn pikpak_restore_only_mutates_entries_confirmed_as_trashed() {
         let store = MemoryCredentialStore::default();
         store
@@ -1407,6 +1428,30 @@ impl<'a, T: CloudHttpTransport + ?Sized, S: CredentialStore + ?Sized> PikPakClie
         let value = self.request("GET", format!("{DRIVE}/drive/v1/about"), None)?;
         CloudStorageCapacity::from_json(&value["quota"]["limit"], &value["quota"]["usage"], false)
     }
+    // The website pages a flat node snapshot with parent_id=* and matches
+    // names on-device. No keyword, share token or per-folder walk is involved.
+    pub(crate) fn name_index_page(&self, cursor: &str) -> Result<super::search::SearchPage, QuarkError> {
+        let filters = r#"{"trashed":{"eq":false},"phase":{"eq":"PHASE_TYPE_COMPLETE"}}"#;
+        let url = format!(
+            "{DRIVE}/drive/v1/files?parent_id=*&limit=500&with_audit=true&filters={}&page_token={}",
+            encoded(filters), encoded(cursor)
+        );
+        let page = self.request("GET", url, None)?;
+        let items = page["files"].as_array().ok_or(QuarkError::InvalidResponse)?
+            .iter()
+            .filter(|file| file["trashed"] != true)
+            .map(|file| {
+                let parent = file["parent_id"].as_str().filter(|s| !s.is_empty()).unwrap_or("0");
+                parse_pikpak_file(file, parent)
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(super::search::SearchPage {
+            items,
+            next: page["next_page_token"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
+            ..Default::default()
+        })
+    }
+
     pub fn list(&self, parent: &str) -> Result<CloudDirectory, QuarkError> {
         let trashed = parent == PIKPAK_RECYCLE_BIN_ID;
         let p = if trashed { "" } else { root(parent) };

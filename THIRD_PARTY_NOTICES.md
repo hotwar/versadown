@@ -1,5 +1,7 @@
 # Third-party protocol references
 
+[中文](./THIRD_PARTY_NOTICES.zh-CN.md) | [English](./THIRD_PARTY_NOTICES.md)
+
 - See [Web video tools and corresponding source](src-tauri/video-tool-notices/SOURCE.md) for the command-line tools distributed with desktop installers, their versions, build instructions, and licenses.
 
 - [Aria2 Next 3.0.9](https://github.com/AnInsomniacy/aria2-next/releases/tag/v3.0.9), GPL-2.0: bundled official Windows x86_64 transfer engine for HTTP/HTTPS, BitTorrent, ED2K, and native HLS/MPEG-DASH segments. The pinned executable SHA-256 is `e74899ce4a39815a509bc663d29aca5028f9bdd6b390fe33141eb11d478d1c13`; corresponding source is available from the linked upstream release tag.
@@ -15,4 +17,4 @@
 
 PikPak defaults to the public Android compatibility client identifiers used by the cited open-source clients. Packagers can override them with `VERSADOWN_PIKPAK_CLIENT_ID` and `VERSADOWN_PIKPAK_CLIENT_SECRET`.
 
-User passwords are used only for an authentication request and are never persisted. Refresh tokens and browser cookies must be stored through the operating-system credential store.
+Some cloud providers support saving password credentials for account recovery. Saved passwords, refresh tokens, and browser cookies are protected by the system credential store.

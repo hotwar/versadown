@@ -296,12 +296,12 @@ fn account_level_errors_map_to_their_own_failures() {
     let busy = FakeMega::new(|_, _| code(-3));
     assert!(matches!(
         login(&busy, &request(EMAIL, V2_PASSWORD, None)),
-        Err(QuarkError::Transport(_))
+        Err(QuarkError::Mega(MegaFailure::ServiceBusy))
     ));
     let down = FakeMega::new(|_, _| (503, String::new()));
     assert!(matches!(
         login(&down, &request(EMAIL, V2_PASSWORD, None)),
-        Err(QuarkError::Transport(_))
+        Err(QuarkError::Mega(MegaFailure::ServiceBusy))
     ));
     let garbage = FakeMega::new(|_, _| (200, "<html>".into()));
     assert!(matches!(
@@ -449,6 +449,22 @@ fn nested_directories_use_own_and_share_keys() {
         client.list("NOSUCHND"),
         Err(QuarkError::SourceFileMissing)
     ));
+}
+
+#[test]
+fn search_names_uses_one_encrypted_listing_for_files_and_folders() {
+    let http = drive_server();
+    let store = signed_in_store();
+    let cache = ListingCache::default();
+    let client = MegaAccountClient::new(&http, &store).with_cache(&cache);
+    let matches = client.search_names("NOTES 笔记").unwrap();
+    assert_eq!(matches.items.len(), 1);
+    assert_eq!(matches.items[0].parent_id, "DIRAAAAA");
+    let folders = client.search_names("documents").unwrap();
+    assert_eq!(folders.items[0].parent_id, "0");
+    assert_eq!(folders.items[0].kind, CloudFileKind::Folder);
+    assert_eq!(http.commands("f").len(), 1);
+    assert!(!http.all_traffic().contains("NOTES"));
 }
 
 #[test]

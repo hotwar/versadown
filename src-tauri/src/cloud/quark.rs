@@ -930,30 +930,46 @@ pub struct QuarkFile {
     pub updated_at: Option<String>,
 }
 pub fn parse_quark_files(body: &str) -> Result<Vec<QuarkFile>, QuarkError> {
+    record_invalid_body("list_parse", parse_quark_files_inner(body), body)
+}
+fn parse_quark_files_inner(body: &str) -> Result<Vec<QuarkFile>, QuarkError> {
     let v: Value = serde_json::from_str(body).map_err(|_| QuarkError::InvalidResponse)?;
     v.pointer("/data/list")
         .and_then(Value::as_array)
         .ok_or(QuarkError::InvalidResponse)?
         .iter()
-        .map(|x| {
-            Ok(QuarkFile {
-                id: required(x, "fid")?,
-                name: required(x, "file_name")?,
-                is_folder: x["dir"]
-                    .as_bool()
-                    .unwrap_or(x["file_type"].as_i64() == Some(0)),
-                size: x["size"].as_u64(),
-                updated_at: x.get("updated_at").and_then(|value| {
-                    value
-                        .as_str()
-                        .map(str::to_owned)
-                        .or_else(|| value.is_number().then(|| value.to_string()))
-                }),
-            })
-        })
+        .map(parse_quark_file)
         .collect()
 }
+
+fn parse_quark_file(x: &Value) -> Result<QuarkFile, QuarkError> {
+    Ok(QuarkFile {
+        id: required(x, "fid")?,
+        name: required(x, "file_name")?,
+        is_folder: x["dir"]
+            .as_bool()
+            .unwrap_or(x["file_type"].as_i64() == Some(0)),
+        size: x["size"].as_u64(),
+        updated_at: x.get("updated_at").and_then(|value| {
+            value
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| value.is_number().then(|| value.to_string()))
+        }),
+    })
+}
+
+/// Logs the shape (never the text) of a body that was judged invalid.
+fn record_invalid_body<T>(stage: &str, result: Result<T, QuarkError>, body: &str) -> Result<T, QuarkError> {
+    if matches!(result, Err(QuarkError::InvalidResponse)) {
+        diagnostics::record_invalid_response("quark", stage, None, None, None, body);
+    }
+    result
+}
 pub fn parse_quark_download_url(body: &str) -> Result<String, QuarkError> {
+    record_invalid_body("download_url_parse", parse_quark_download_url_inner(body), body)
+}
+fn parse_quark_download_url_inner(body: &str) -> Result<String, QuarkError> {
     let v: Value = serde_json::from_str(body).map_err(|_| QuarkError::InvalidResponse)?;
     let url = v
         .pointer("/data/0/download_url")
@@ -1129,6 +1145,32 @@ impl<'a, T: CloudHttpTransport + ?Sized> QuarkClient<'a, T> {
             None,
         )
     }
+    pub(crate) fn search_names(&self, keyword: &str, cursor: &str) -> Result<super::search::SearchPage, QuarkError> {
+        use super::search::*;
+        let page = number(cursor)?;
+        let path = format!("file/search?q={}&_page={page}&_size={FILE_SEARCH_SIZE}&_fetch_total=1&_sort=file_type%3Adesc%2Cupdated_at%3Adesc&_is_hl=1", encoded(keyword));
+        let value = response_json(&self.request("GET", &path, None)?)?;
+        let files = value.pointer("/data/list")
+            .and_then(Value::as_array)
+            .ok_or(QuarkError::InvalidResponse)?;
+        let items = files.iter().map(|entry| {
+            let file = parse_quark_file(entry)?;
+            Ok(CloudFile {
+                id: file.id,
+                parent_id: required(entry, "pdir_fid")?,
+                name: file.name,
+                kind: if file.is_folder { "folder" } else { "file" }.into(),
+                size: file.size,
+                modified_at: file.updated_at,
+            })
+        }).collect::<Result<Vec<_>, QuarkError>>()?;
+        Ok(SearchPage {
+            items,
+            next: next_number(page, files.len(), FILE_SEARCH_SIZE, value.pointer("/metadata/_total").and_then(Value::as_u64)),
+            ..Default::default()
+        })
+    }
+
     pub fn directory(&self, parent: &str) -> Result<CloudDirectory, QuarkError> {
         let mut items = Vec::new();
         for page in 1..=10000 {
@@ -1618,8 +1660,10 @@ impl<T: CloudHttpTransport + ?Sized> QuarkClient<'_, T> {
         Ok(result)
     }
     fn validate_share_response(response: &CloudHttpResponse) -> Result<(), QuarkError> {
-        let value: Value =
-            serde_json::from_str(&response.body).map_err(|_| QuarkError::InvalidResponse)?;
+        let value: Value = serde_json::from_str(&response.body).map_err(|_| {
+            diagnostics::record_invalid_response("quark", "share_validate", None, Some(response.status), None, &response.body);
+            QuarkError::InvalidResponse
+        })?;
         let code = validate_share_codes(&value)?;
         response_json(response).map_err(|error| match error {
             QuarkError::Provider(_) => {
@@ -1687,8 +1731,10 @@ impl ShareInspect for QuarkShareAdapter<'_> {
         let client = self.client()?;
         let id = super::share::share_id(candidate, CloudProvider::Quark)?;
         let response = client.share_raw("POST", "share/sharepage/token", Some(json!({"pwd_id":id,"passcode":candidate.access_code.as_deref().unwrap_or(""),"support_visit_limit_private_share":true})))?;
-        let raw: Value =
-            serde_json::from_str(&response.body).map_err(|_| QuarkError::InvalidResponse)?;
+        let raw: Value = serde_json::from_str(&response.body).map_err(|_| {
+            diagnostics::record_invalid_response("quark", "share_inspect", None, Some(response.status), None, &response.body);
+            QuarkError::InvalidResponse
+        })?;
         let code = validate_share_codes(&raw)?;
         if code != 0
             && (code == 41008

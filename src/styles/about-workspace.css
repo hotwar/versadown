@@ -1,0 +1,28 @@
+/* About uses the same quiet rows, spacing and materials as the v009 workspace. */
+.about-panel.vd-about-panel { width:100%; max-width:760px; margin:0; padding:0 0 24px; color:var(--vd-text); }
+.vd-about-panel .about-heading { display:flex; align-items:center; gap:10px; min-height:46px; margin:0; border-bottom:1px solid var(--vd-line); }
+.vd-about-panel .about-heading > .vd-brand-mark { width:29px; height:29px; flex:none; color:var(--vd-text); }
+.vd-about-panel .about-heading > div { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 10px; min-width:0; }
+.vd-about-panel .about-heading h2 { margin:0; color:var(--vd-text); font-size:15px; font-weight:600; line-height:1.5; letter-spacing:-.02em; }
+.vd-about-panel .about-version { display:inline; margin:0; padding:0; border:0; border-radius:0; background:transparent; color:var(--vd-muted); font-size:12px; font-variant-numeric:tabular-nums; }
+.vd-about-panel .about-updates { display:grid; gap:12px; margin:0; padding:16px 0; border-bottom:1px solid var(--vd-line); }
+.vd-about-panel .about-update-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.vd-about-panel .about-update-actions button:disabled { opacity:1; }
+.vd-about-panel .about-update { display:grid; gap:6px; padding:12px 14px; border:1px solid var(--vd-line); border-radius:8px; background:var(--vd-active); font-size:12px; line-height:1.65; }
+.vd-about-panel .about-update strong { color:var(--vd-text); font-size:13px; font-weight:550; }
+.vd-about-panel .about-update p { margin:0; color:var(--vd-muted); white-space:pre-wrap; overflow-wrap:anywhere; }
+.vd-about-panel .about-intro { margin:16px 0; color:var(--vd-muted); font-size:13px; line-height:1.75; }
+.vd-about-panel .about-section { margin:0; padding:18px 0; border-top:1px solid var(--vd-line); }
+.vd-about-panel .about-section h3 { margin:0 0 12px; color:var(--vd-text); font-size:13px; font-weight:600; line-height:1.5; }
+.vd-about-panel .about-features { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px 24px; margin:0; }
+.vd-about-panel .about-features dt { margin:0 0 4px; font-size:12px; font-weight:550; }
+.vd-about-panel .about-features dd { margin:0; color:var(--vd-muted); font-size:12px; line-height:1.75; overflow-wrap:anywhere; }
+.vd-about-panel .about-instructions { margin:0; padding-inline-start:20px; color:var(--vd-muted); font-size:12px; line-height:1.75; }
+.vd-about-panel .about-instructions li + li { margin-top:7px; }
+.vd-about-panel .about-thanks { margin:0; color:var(--vd-muted); font-size:12px; line-height:1.75; }
+.vd-about-panel .about-thanks + .about-thanks { margin-top:8px; }
+.vd-about-panel .about-thanks a { color:var(--vd-accent); font-weight:500; text-underline-offset:3px; }
+.vd-about-panel .about-thanks a:hover { color:var(--vd-accent-hover); }
+.vd-about-panel .about-thanks a:focus-visible { outline:2px solid var(--vd-accent); outline-offset:3px; border-radius:2px; }
+.vd-about-panel .about-declaration-acceptance { margin:12px 0 0; color:var(--vd-muted); font-size:12px; line-height:1.75; }
+@media (max-width:600px) { .vd-about-panel .about-features { grid-template-columns:minmax(0,1fr); } }

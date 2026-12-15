@@ -5,12 +5,14 @@
   const driveHost = 'api-pan.xunlei.com';
   const authHost = 'xluser-ssl.xunlei.com';
   const text = value => typeof value === 'string' ? value : '';
+  const timestamp = value => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? String(value) : text(value);
+  const ticketUser = value => text(value) === '0' ? '' : text(value);
   const json = value => { try { return JSON.parse(value); } catch { return null; } };
   const claims = token => {
     try { return json(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))) || {}; }
     catch { return {}; }
   };
-  let identity = '', generation = 0, candidate = null, signedInAt = 0, phase = 'waiting_login';
+  let identity = '', identityDevice = '', generation = 0, candidate = null, signedInAt = 0, phase = 'waiting_login';
   let oauth = null;
   const tickets = new Map();
   window.addEventListener('message', event => {
@@ -30,8 +32,14 @@
       // the native root request must accept it before authorization succeeds.
       if (sub && identity !== sub) {
         identity = sub; generation++; candidate = null;
+        identityDevice = h.get('x-device-id') || '';
         if (oauth?.sub !== sub) oauth = null;
-        tickets.clear();
+        // The official captcha exchange commonly finishes before the first
+        // bearer request. Keep its matching ticket when identity is first
+        // established; discard every other account's metadata.
+        for (const [key, ticket] of tickets) {
+          if (ticket.user !== sub && (ticket.user || ticket.device !== identityDevice)) tickets.delete(key);
+        }
         signedInAt = 0; phase = 'checking_session';
       }
       return {url:parsed, method:String(method || 'GET').toUpperCase(), headers:h,
@@ -39,7 +47,11 @@
     } catch { return null; }
   }
   function finish(request, status, value) {
-    if (!request || request.generation !== generation) return;
+    if (!request) return;
+    if (request.generation !== generation
+      && !(request.url.hostname === authHost && request.url.pathname === '/v1/shield/captcha/init'
+        && (ticketUser(request.body?.meta?.user_id) === identity
+          || (!ticketUser(request.body?.meta?.user_id) && request.body?.device_id === identityDevice)))) return;
     const {url, headers, body, bearer, payload, sub, method} = request;
     if (status === 401 && bearer && sub === identity) { candidate = null; phase = 'waiting_login'; return; }
     if (status < 200 || status >= 300 || !value || typeof value !== 'object' || value.error
@@ -47,10 +59,10 @@
     const now = Math.floor(Date.now() / 1000);
     if (url.hostname === authHost && url.pathname === '/v1/shield/captcha/init') {
       if (body?.client_id !== clientId || body?.meta?.package_name !== 'pan.xunlei.com'
-        || !value.captcha_token || value.url || !body.meta.user_id) return;
-      tickets.set(value.captcha_token, {user:body.meta.user_id, device:body.device_id,
+        || !value.captcha_token || value.url || !body.device_id) return;
+      tickets.set(value.captcha_token, {user:ticketUser(body.meta.user_id), device:body.device_id,
         captcha_token:value.captcha_token, expires_at:now + Number(value.expires_in || 0),
-        captcha_sign:text(body.meta.captcha_sign), timestamp:text(body.meta.timestamp),
+        captcha_sign:text(body.meta.captcha_sign), timestamp:timestamp(body.meta.timestamp),
         client_version:text(body.meta.client_version), package_name:'pan.xunlei.com'});
       if (tickets.size > 8) tickets.delete(tickets.keys().next().value);
       return;
@@ -68,7 +80,10 @@
     const device = headers.get('x-device-id');
     const captcha = headers.get('x-captcha-token') || '';
     const ticket = tickets.get(captcha);
-    const matched = ticket && ticket.user === sub && ticket.device === device ? ticket : null;
+    // Login may obtain an anonymous ticket before OAuth has a user id. Only
+    // a successful root request with that exact token/device binds it to sub.
+    const matched = ticket && (!ticket.user || ticket.user === sub) && ticket.device === device ? ticket : null;
+    if (matched && !matched.user) matched.user = sub;
     const version = text(window.PAN_VERSION) || matched?.client_version || '';
     if (!version || !Number.isFinite(payload.exp) || payload.exp <= now) { phase = 'incompatible'; return; }
     // A cached token may precede this document. Its successful root response
@@ -88,8 +103,14 @@
   if (typeof nativeFetch === 'function') window.fetch = function(input, init) {
     const request = begin(typeof input === 'string' || input instanceof URL ? String(input) : input.url,
       init?.method || input?.method, init?.headers || input?.headers, init?.body);
+    const bodyReady = request && !request.body && !init?.body
+      && typeof Request !== 'undefined' && input instanceof Request
+      ? input.clone().text().then(value => { request.body = json(value); }).catch(() => {})
+      : Promise.resolve();
     const result = nativeFetch.apply(this, arguments);
-    if (request) result.then(response => response.clone().json().then(value => finish(request, response.status, value)).catch(() => {}), () => {});
+    if (request) result.then(response => response.clone().json().then(async value => {
+      await bodyReady; finish(request, response.status, value);
+    }).catch(() => {}), () => {});
     return result;
   };
   const contexts = new WeakMap();
@@ -106,7 +127,20 @@
   };
   window.__versadownXunleiAuth = Object.freeze({
     snapshot() {
-      if (candidate && candidate.user_id === identity && candidate.expires_at > Date.now()/1000) return JSON.parse(JSON.stringify(candidate));
+      if (candidate && candidate.user_id === identity && candidate.expires_at > Date.now()/1000) {
+        // clone().json() may finish after the official page has already used
+        // that response. Bind late metadata to the root's actual ticket too.
+        const ticket = tickets.get(candidate.web_security.captcha_token);
+        const matched = ticket && (!ticket.user || ticket.user === candidate.user_id)
+          && ticket.device === candidate.device_id && ticket.client_version === candidate.client_version
+          ? ticket : null;
+        if (matched && !matched.user) matched.user = candidate.user_id;
+        const security = matched ? {...matched, action:'GET:/drive/v1/files'} : {...candidate.web_security};
+        delete security.user; delete security.device;
+        const salts = window.__versadownXunleiSigningSalts?.() || [];
+        return JSON.parse(JSON.stringify({...candidate, web_security:security, signing_salts:salts,
+          signing_diagnostic:window.__versadownXunleiSigningStatus?.() || {stage:'missing'}}));
+      }
       if (phase === 'incompatible' || (signedInAt && Date.now()-signedInAt > 45000)) return {authorization_error:'plugin_update_required'};
       return {pending:true};
     },

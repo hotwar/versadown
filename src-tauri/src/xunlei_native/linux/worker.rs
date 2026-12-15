@@ -1,5 +1,5 @@
 use super::{
-    axdl::AxdlRuntime,
+    axdl::{AxdlRuntime, INCOMPATIBLE_TASK_INFO},
     peer_id::local_client_peer_id,
     protocol::{
         read_frame, write_frame, WorkerErrorCode, WorkerHello, WorkerInitialization, WorkerRequest,
@@ -90,15 +90,19 @@ struct WorkerTask {
 static LIVE_EXPECTED_GCID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 impl WorkerAxdlBridge {
-    fn initialize(&mut self, initialization: &WorkerInitialization) -> Result<(), ()> {
+    fn initialize_engine(&mut self) -> Result<(), ()> {
         // The cloud web Peer-Id identifies the login session. The Linux SDK
         // uses a different, MAC-derived 16-character device Peer ID for P2P
         // resource queries; passing the web value yields no peer resources.
         let native_peer_id = local_client_peer_id().ok_or(())?;
         self.axdl
             .initialize(&self.client_version, &native_peer_id, &self.state_directory)
-            .and_then(|()| self.axdl.set_user_identity(&initialization.user_id))
             .map_err(|_| ())
+    }
+
+    fn initialize(&mut self, initialization: &WorkerInitialization) -> Result<(), ()> {
+        self.initialize_engine()?;
+        self.axdl.set_user_identity(&initialization.user_id).map_err(|_| ())
     }
 
     fn submit(&mut self, submission: WorkerSubmission) -> Result<u32, ()> {
@@ -152,6 +156,10 @@ fn run_stream_with_axdl(
         let request = read_frame::<WorkerRequest>(&mut stream).map_err(|_| ())?;
         let should_exit = matches!(request, WorkerRequest::Shutdown);
         let response = match request {
+            WorkerRequest::Probe => match axdl.as_mut().map(WorkerAxdlBridge::initialize_engine) {
+                Some(Ok(())) => WorkerResponse::Acknowledged,
+                _ => WorkerResponse::Error { code: WorkerErrorCode::Incompatible },
+            },
             WorkerRequest::Initialize(initialization) => {
                 let result = match axdl.as_mut() {
                     Some(bridge) => bridge.initialize(&initialization),
@@ -244,7 +252,13 @@ fn run_stream_with_axdl(
                             }
                         }
                     }
-                    WorkerResponse::Progress(progress_with_axdl_info(task, info.as_ref()))
+                    if matches!(info.as_ref(), Some((INCOMPATIBLE_TASK_INFO, _))) {
+                        WorkerResponse::Error {
+                            code: WorkerErrorCode::Incompatible,
+                        }
+                    } else {
+                        WorkerResponse::Progress(progress_with_axdl_info(task, info.as_ref()))
+                    }
                 }
                 None => WorkerResponse::Error {
                     code: WorkerErrorCode::TaskUnknown,
@@ -819,11 +833,10 @@ mod tests {
             .expect("saved Xunlei session");
         let session: XunleiSession = serde_json::from_slice(&saved).expect("valid Xunlei session");
         eprintln!(
-            "Xunlei saved session: modern={}, version={}, web_version_supported={}, captured_signature_matches_known_salts={}, access_present={}, access_fresh={}, refresh_present={}, ticket_present={}, ticket_fresh={}",
+            "Xunlei saved session: modern={}, version={}, web_signer_ready={}, access_present={}, access_fresh={}, refresh_present={}, ticket_present={}, ticket_fresh={}",
             session.profile.is_modern_web(),
             session.profile.client_version,
             session.profile.web_captcha_signature("1234567890000").is_some(),
-            session.profile.captured_web_signature_matches_known_salts(&session.web_security.timestamp, &session.web_security.captcha_sign),
             !session.access_token.is_empty(),
             session.expires_at > std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(),
             !session.refresh_token.is_empty(),

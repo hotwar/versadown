@@ -1,0 +1,78 @@
+{
+  "version": "0.5.0",
+  "sourceCommit": "e814e7050f0d6eaff72b366d71d831741c7ba09d",
+  "capturedOn": "2026-12-07",
+  "locale": "zh-CN",
+  "viewport": {
+    "width": 1280,
+    "height": 820,
+    "deviceScaleFactor": 2
+  },
+  "method": "Playwright screenshot of the production React App rendered through visual-tests/workspace-v009.html. Isolated Tauri IPC fixture supplies demonstration tasks, accounts, directories and video formats. No personal data or real transfer result is shown.",
+  "providerCatalog": "Matches enabled account providers in src-tauri/src/cloud/types.rs and registry.rs; disabled Tianyi entry from test fixture excluded.",
+  "images": [
+    {
+      "file": "agent-settings.png",
+      "width": 2560,
+      "height": 1640,
+      "bytes": 248244,
+      "sha256": "bc6bcb97a83a175e5ebf43a2a596e0b41ffbb8073600a9c3e0fb0a8f6654b3ba"
+    },
+    {
+      "file": "cloud-accounts.png",
+      "width": 2560,
+      "height": 1640,
+      "bytes": 179188,
+      "sha256": "752625270e037b0bc04ace2451ec93b79db936946030c46d2ef92f69e3d19427"
+    },
+    {
+      "file": "cloud-files.png",
+      "width": 2560,
+      "height": 1640,
+      "bytes": 217852,
+      "sha256": "e0eec46bda30da97bebf4d6dd3d858149351752511dbde2cb26f63b779fcbf62"
+    },
+    {
+      "file": "downloads.png",
+      "width": 2560,
+      "height": 1640,
+      "bytes": 265442,
+      "sha256": "9900e9d65ec83afcd6c36cca2e0a7bdb5b47660664ca8b132d244f108c209e00"
+    },
+    {
+      "file": "network-settings.png",
+      "width": 2560,
+      "height": 1640,
+      "bytes": 198466,
+      "sha256": "e8df259d132dda5efdef7656dbe5bb09f76b821a3da13d5a60e715e298fa3a37"
+    },
+    {
+      "file": "new-download.png",
+      "width": 2560,
+      "height": 1640,
+      "bytes": 283811,
+      "sha256": "c25b7066db50c254c94ce9ed1db46bce38526a7e6f8f25d402cfefcda4566ecc"
+    },
+    {
+      "file": "privacy-settings.png",
+      "width": 2560,
+      "height": 1640,
+      "bytes": 198517,
+      "sha256": "20c6679c399722174829f683966e5b9a786d019d6ebcea55573f9f995a0e48e4"
+    },
+    {
+      "file": "settings.png",
+      "width": 2560,
+      "height": 1640,
+      "bytes": 202815,
+      "sha256": "2507d0aaabded59b18dab67318be9930ec9d00662c42d479871754b0628bc490"
+    },
+    {
+      "file": "video-download.png",
+      "width": 2560,
+      "height": 1640,
+      "bytes": 315807,
+      "sha256": "ad2ce11353971c89c737ad877bed41c312871f46f12a59db3ea789c81424ad3f"
+    }
+  ]
+}

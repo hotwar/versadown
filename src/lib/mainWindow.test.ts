@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const native = vi.hoisted(() => ({
   setMinSize: vi.fn().mockResolvedValue(undefined),
@@ -12,7 +12,9 @@ vi.mock('@tauri-apps/api/window', () => ({
   },
 }));
 
-import { applyMainWindowDpiSizing } from './mainWindow';
+import { applyMainWindowDpiSizing, installMainWindowFrame } from './mainWindow';
+
+afterEach(() => { vi.useRealTimers(); });
 
 beforeEach(() => {
   native.setMinSize.mockReset().mockResolvedValue(undefined);
@@ -44,4 +46,54 @@ it('passes a frontend signature to the Linux quick build so Tauri re-embeds chan
   const packageJson = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> };
 
   expect(packageJson.scripts['build:linux:quick']).toContain('VERSADOWN_FRONTEND_SIGNATURE');
+});
+
+it('uses square corners only while maximized or fullscreen, including native restores', async () => {
+  vi.useFakeTimers();
+  const frame = {
+    isMaximized: vi.fn().mockResolvedValue(true),
+    isFullscreen: vi.fn().mockResolvedValue(false),
+  };
+  const stop = installMainWindowFrame(frame);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.documentElement).toHaveAttribute('data-window-expanded');
+    frame.isMaximized.mockResolvedValue(false);
+    window.dispatchEvent(new Event('resize'));
+    await vi.advanceTimersByTimeAsync(80);
+    expect(document.documentElement).not.toHaveAttribute('data-window-expanded');
+    frame.isFullscreen.mockResolvedValue(true);
+    window.dispatchEvent(new Event('resize'));
+    await vi.advanceTimersByTimeAsync(80);
+    expect(document.documentElement).toHaveAttribute('data-window-expanded');
+    frame.isFullscreen.mockResolvedValue(false);
+    window.dispatchEvent(new Event('resize'));
+    await vi.advanceTimersByTimeAsync(80);
+    expect(document.documentElement).not.toHaveAttribute('data-window-expanded');
+  } finally { stop(); }
+});
+
+it('coalesces continuous resize queries and discards pending state after cleanup', async () => {
+  vi.useFakeTimers();
+  let resolve!: (value: boolean) => void;
+  const frame = {
+    isMaximized: vi.fn().mockResolvedValue(false),
+    isFullscreen: vi.fn().mockResolvedValue(false),
+  };
+  const stop = installMainWindowFrame(frame);
+  await vi.advanceTimersByTimeAsync(0);
+  for (let index = 0; index < 5; index += 1) {
+    window.dispatchEvent(new Event('resize'));
+    await vi.advanceTimersByTimeAsync(40);
+  }
+  expect(frame.isMaximized).toHaveBeenCalledTimes(1);
+  frame.isMaximized.mockImplementation(() => new Promise<boolean>((done) => { resolve = done; }));
+  await vi.advanceTimersByTimeAsync(40);
+  expect(frame.isMaximized).toHaveBeenCalledTimes(2);
+  stop();
+  resolve(true);
+  window.dispatchEvent(new Event('resize'));
+  await vi.advanceTimersByTimeAsync(80);
+  expect(document.documentElement).not.toHaveAttribute('data-window-expanded');
+  expect(frame.isMaximized).toHaveBeenCalledTimes(2);
 });

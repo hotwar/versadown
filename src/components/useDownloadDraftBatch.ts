@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmResource, ParseDownloadResult, ScanDownloadProgress, ScanDownloadResult, VideoFormat, VideoPreview } from '../lib/types';
-import { videoConfirmation } from '../lib/webVideo';
+import { videoConfirmation, preferredVideoFormatIds } from '../lib/webVideo';
+import { taskFileResourcePath } from '../lib/taskFileTree';
 import { t } from '../i18n';
 import { cloudProviderLabel } from '../i18n/cloudProviderLabel';
 
-export type DownloadDraftStatus = 'parsing' | 'ready' | 'access_code_required' | 'failed' | 'browser_share';
+export type DownloadDraftStatus = 'parsing' | 'ready' | 'access_code_required' | 'authorization_required' | 'failed' | 'browser_share';
 
 export interface DownloadDraftItem {
   id: string;
@@ -16,6 +17,8 @@ export interface DownloadDraftItem {
   selected: boolean;
   result?: ParseDownloadResult;
   error?: string;
+  /** Stable key of the last parse failure, when the backend reported one. */
+  errorCode?: string;
   /** Neutral hint for a `browser_share` draft; it is not an error. */
   note?: string;
   accessCode: string;
@@ -38,12 +41,14 @@ export interface DraftSubmissionFailure {
   id: string;
   message: string;
   resourceIds?: string[];
+  /** The browser owns the next step; retain the row without presenting an error. */
+  pending?: boolean;
 }
 
 type WorkItem = { id: string; generation: number; accessCodeRetry?: boolean; superseded?: string; videos?: VideoPreview[] };
 
 function sizeKey(format: VideoFormat): string {
-  return `${format.width}x${format.height}`;
+  return `${format.videoId ?? format.videoIndex ?? ''}:${format.width}x${format.height}`;
 }
 
 // Extractor format IDs can change when a preview expires. Keep completed
@@ -56,7 +61,7 @@ function refreshVideoSelection(result: ParseDownloadResult, previous: DownloadDr
   if (!formats.length) throw new Error(t('video.error.formatGone'));
   const oldIds = new Set(old?.resources.filter(r => r.selected).map(r => r.id));
   const oldSizes = old?.video && new Set(old.video.formats.filter(f => oldIds.has(f.id)).map(sizeKey));
-  const selected = new Set(formats.filter((f, index) => oldSizes ? oldSizes.has(sizeKey(f)) : index === 0).map(f => f.id));
+  const selected = oldSizes ? new Set(formats.filter(f => oldSizes.has(sizeKey(f))).map(f => f.id)) : preferredVideoFormatIds(formats);
   const available = new Set(formats.map(f => f.id));
   const resources = next.resources.filter(r => available.has(r.id)).map(r => ({ ...r, selected: selected.has(r.id) }));
   return { confirmation: { ...next, video: { ...next.video, formats }, resources } };
@@ -64,6 +69,10 @@ function refreshVideoSelection(result: ParseDownloadResult, previous: DownloadDr
 
 function errorMessage(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
+}
+
+function errorCode(reason: unknown): string | undefined {
+  return reason instanceof Error && 'code' in reason && typeof reason.code === 'string' ? reason.code : undefined;
 }
 
 function isRejectedAccessCode(message: string): boolean {
@@ -90,7 +99,7 @@ export function canExpandDownloadDraft(result: ParseDownloadResult): boolean {
   const task = result.task ?? result.duplicate?.task;
   if (task?.kind === 'folder') return true;
   const resources = result.confirmation?.resources
-    ?? task?.files?.map(file => ({ name: file.path }))
+    ?? task?.files?.map(file => ({ name: taskFileResourcePath(file) }))
     ?? [];
   return hasExpandableResourceTree(resources);
 }
@@ -99,6 +108,18 @@ export function selectedResourceIds(item: DownloadDraftItem): string[] {
   return item.result?.confirmation?.resources
     .filter(resource => resource.selected)
     .map(resource => resource.id) ?? [];
+}
+
+/** A row is actionable only when its actual parse result is ready to submit. */
+export function isDraftReady(item: DownloadDraftItem): boolean {
+  return !item.submitted && (item.status === 'ready' || item.status === 'browser_share')
+    && !(item.result?.confirmation?.isBitTorrent && !item.result.confirmation.resources.length);
+}
+
+export function isDraftSubmittable(item: DownloadDraftItem): boolean {
+  if (!isDraftReady(item)) return false;
+  const resources = item.result?.confirmation?.resources;
+  return !resources?.length || resources.some(resource => resource.selected);
 }
 
 function withResources(item: DownloadDraftItem, resources: ConfirmResource[], selected: boolean): DownloadDraftItem {
@@ -111,7 +132,8 @@ function withResources(item: DownloadDraftItem, resources: ConfirmResource[], se
 function toggledItem(item: DownloadDraftItem): DownloadDraftItem {
   const resources = item.result?.confirmation?.resources ?? [];
   if (item.result?.confirmation?.video) {
-    const choices = resources.some(r => r.selected) ? resources : resources.map((r, i) => ({ ...r, selected: i === 0 }));
+    const preferred = preferredVideoFormatIds(item.result.confirmation.video.formats);
+    const choices = resources.some(r => r.selected) ? resources : resources.map(r => ({ ...r, selected: preferred.has(r.id) }));
     return withResources(item, choices, !item.selected);
   }
   if (!resources.length) return { ...item, selected: !item.selected };
@@ -125,6 +147,7 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
   const queueRef = useRef<WorkItem[]>([]);
   const activeRef = useRef({ video: 0, ordinary: 0 });
   const sessionRef = useRef(0);
+  const appendSequenceRef = useRef(0);
   const consumedVideosRef = useRef(new WeakSet<VideoPreview[]>());
 
   const replaceItems = useCallback((update: (current: DownloadDraftItem[]) => DownloadDraftItem[]) => {
@@ -191,13 +214,15 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
           replaceItems(current => current.flatMap(candidate => {
             if (candidate.id !== work.id || candidate.generation !== work.generation) return [candidate];
             return prepared.map((next, index): DownloadDraftItem => {
+              if (next.shareAuthorizationRequired) {
+                return { ...candidate, result: next, status: 'authorization_required', error: undefined, note: undefined };
+              }
               if (next.shareAccessCodeRequired) {
                 return { ...candidate, result: next, status: 'access_code_required', error: next.shareAccessCodeRequired.message };
               }
               if (next.browserShare) {
-                // The provider's own page is open; the user picks files there and
-                // they are queued as they start, so this draft has nothing to submit.
-                return { ...candidate, result: next, status: 'browser_share', selected: false, error: undefined, note: t('cloud.browserShare.opened', { provider: cloudProviderLabel(next.browserShare.provider, t) }) };
+                // Choose destination and privacy before opening the capture window.
+                return { ...candidate, result: next, status: 'browser_share', error: undefined, note: t('cloud.browserShare.ready', { provider: cloudProviderLabel(next.browserShare.provider, t) }) };
               }
               return {
                 ...candidate,
@@ -207,6 +232,7 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
                 selected: candidate.selected && (!next.confirmation?.video || next.confirmation.resources.some(r => r.selected)),
                 status: 'ready',
                 error: undefined,
+                errorCode: undefined,
                 expanded: candidate.expanded || canExpandDownloadDraft(next),
               };
             });
@@ -219,7 +245,7 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
             if (work.accessCodeRetry && isRejectedAccessCode(message)) {
               return { ...candidate, status: 'access_code_required', accessCode: '', error: message };
             }
-            return { ...candidate, status: 'failed', selected: candidate.probeVideo ? false : candidate.selected, error: message };
+            return { ...candidate, status: 'failed', selected: candidate.probeVideo ? false : candidate.selected, error: message, errorCode: errorCode(reason) };
           }));
         })
         .finally(() => {
@@ -236,6 +262,7 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
     ++sessionRef.current;
     const abandoned = itemsRef.current.filter(item => !item.submitted);
     itemsRef.current = [];
+    setItems([]);
     queueRef.current = [];
     const references = abandoned.flatMap(item => resultReferences(item.result));
     await Promise.allSettled([...new Set(references)].map(reference => discard(reference)));
@@ -245,14 +272,15 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
   discardAllRef.current = discardAll;
   useEffect(() => () => { void discardAllRef.current(); }, []);
 
-  const start = useCallback(async (input: string, videos?: VideoPreview[]) => {
-    void discardAll();
+  const start = useCallback(async (input: string, videos?: VideoPreview[], append = false) => {
+    if (!append) void discardAll();
     // Prepared previews transfer ownership once. Reopening or replaying an
     // effect must extract fresh IDs after the previous session released them.
     const preparedVideos = videos && !consumedVideosRef.current.has(videos) ? videos : undefined;
     if (preparedVideos) consumedVideosRef.current.add(preparedVideos);
     const session = sessionRef.current;
-    setItems([]);
+    const idPrefix = append ? `${session}-append-${++appendSequenceRef.current}` : `${session}`;
+    if (!append) setItems([]);
     if (!input.trim()) return;
     const ids = new Map<number, string>();
     const released = new Set<string>();
@@ -269,7 +297,7 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
         // each row independent and never restore a removed or queued row.
         if (id && (index < 0 || released.has(id))) continue;
         if (!id) {
-          id = `${session}-${position}`;
+          id = `${idPrefix}-${position}`;
           ids.set(position, id);
           index = next.length;
           next.push({ id, input: entry.input, status: 'parsing', selected: entry.valid,
@@ -308,22 +336,34 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
     }
   }, [scan, discardAll, replaceItems]);
 
-  const retry = useCallback((id: string, probeVideo?: boolean) => {
-    let work: WorkItem | undefined;
+  const append = useCallback((input: string, videos?: VideoPreview[]) => start(input, videos, true), [start]);
+
+  const restart = useCallback((matches: (item: DownloadDraftItem) => boolean, probeVideo?: boolean, includeParsing = false) => {
+    const works: WorkItem[] = [];
     replaceItems(current => current.map(item => {
-      if (item.id !== id || item.status === 'parsing' || (probeVideo !== undefined && !item.canProbeVideo)) return item;
+      if (!matches(item) || (item.status === 'parsing' && !includeParsing) || (probeVideo !== undefined && !item.canProbeVideo)) return item;
+      // A newer generation drops the result of a parse still in flight.
       const generation = item.generation + 1;
       const mode = probeVideo ?? item.probeVideo;
       const superseded = item.result?.confirmation?.taskId;
-      work = { id, generation, superseded, accessCodeRetry: item.status === 'access_code_required' };
+      works.push({ id: item.id, generation, superseded, accessCodeRetry: item.status === 'access_code_required' });
       const selected = item.selected || probeVideo !== undefined || (item.status === 'failed' && mode === true);
-      return { ...item, status: 'parsing', selected, probeVideo: mode, error: undefined, result: superseded ? item.result : undefined, generation };
+      return { ...item, status: 'parsing', selected, probeVideo: mode, error: undefined, errorCode: undefined, result: superseded ? item.result : undefined, generation };
     }));
-    if (work) {
-      queueRef.current.push(work);
+    if (works.length) {
+      queueRef.current.push(...works);
       pumpRef.current();
     }
   }, [replaceItems]);
+
+  const retry = useCallback((id: string, probeVideo?: boolean) => {
+    restart(item => item.id === id, probeVideo);
+  }, [restart]);
+
+  /** Parse every matching draft again, including parses still in flight. */
+  const reparse = useCallback((matches: (item: DownloadDraftItem) => boolean) => {
+    restart(matches, undefined, true);
+  }, [restart]);
 
   const remove = useCallback((id: string) => {
     const item = itemsRef.current.find(candidate => candidate.id === id);
@@ -337,13 +377,13 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
   const resolveBrowserShare = useCallback((page: string) => {
     const before = itemsRef.current.length;
     replaceItems(current => current.filter(item => item.result?.browserShare?.page !== page));
-    return { removed: before - itemsRef.current.length, remaining: itemsRef.current.length };
+    return { removed: before - itemsRef.current.length, remaining: itemsRef.current.length, inputs: [...new Set(itemsRef.current.map(item => item.input))] };
   }, [replaceItems]);
 
   // The window was closed without a capture: keep the draft, point at the action.
   const markBrowserShareClosed = useCallback((page: string) => {
     replaceItems(current => current.map(item => item.result?.browserShare?.page === page
-      ? { ...item, note: t('cloud.browserShare.closed', { provider: cloudProviderLabel(item.result.browserShare.provider, t) }) }
+      ? { ...item, submitted: false, note: t('cloud.browserShare.closed', { provider: cloudProviderLabel(item.result.browserShare.provider, t) }) }
       : item));
   }, [replaceItems]);
 
@@ -372,7 +412,7 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
     }));
   }, [replaceItems]);
 
-  const updateResources = useCallback((id: string, resources: readonly ConfirmResource[], fileListPending = false) => {
+  const updateResources = useCallback((id: string, resources: readonly ConfirmResource[], title: string) => {
     replaceItems(current => current.map(item => {
       if (item.id !== id || !item.result?.confirmation) return item;
       return {
@@ -381,7 +421,8 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
         result: {
           confirmation: {
             ...item.result.confirmation,
-            fileListPending,
+            title,
+            fileListPending: false,
             resources: resources.map(resource => ({
               ...resource,
               selected: item.result?.confirmation?.resources.find(existing => existing.index === resource.index || existing.id === resource.id)?.selected ?? resource.selected,
@@ -404,6 +445,7 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
       if (!attempted.has(item.id)) return [item];
       const failure = rejected.get(item.id);
       if (!failure) return [];
+      if (failure.pending) return [{ ...item, submitted: true, error: undefined, note: failure.message }];
       const confirmation = item.result?.confirmation;
       if (!confirmation || !failure.resourceIds) return [{ ...item, submitted: false, error: failure.message }];
       const failedIds = new Set(failure.resourceIds);
@@ -416,13 +458,22 @@ export function useDownloadDraftBatch({ scan, prepare, discard, concurrency = 4,
       }
       return [{ ...item, completedVideoSizes, submitted: false, error: failure.message, result: { confirmation: { ...confirmation, video, resources } } }];
     }));
+    return { remaining: itemsRef.current.length, inputs: [...new Set(itemsRef.current.map(item => item.input))] };
   }, [replaceItems]);
 
-  const canSubmit = useMemo(() => {
-    const selected = items.filter(item => item.selected);
-    return selected.length > 0 && selected.every(item => item.status === 'ready'
-      && (!item.result?.confirmation?.resources.length || item.result.confirmation.resources.some(resource => resource.selected)));
-  }, [items]);
+  const selectedReadyItems = useMemo(() => items.filter(item => item.selected && isDraftSubmittable(item)), [items]);
+  const canSubmit = selectedReadyItems.length > 0;
+  const selectReadyItems = useCallback((selected: boolean) => {
+    replaceItems(current => current.map(item => {
+      // Keep selections for unresolved rows so a successful retry restores them.
+      if (item.submitted || (item.status !== 'ready' && item.status !== 'browser_share')) return item;
+      const resources = item.result?.confirmation?.resources;
+      if (item.result?.confirmation?.isBitTorrent && !resources?.length) return item;
+      if (resources?.length && !item.result?.confirmation?.video) return withResources(item, resources.map(resource => ({ ...resource, selected })), selected);
+      if (item.selected === selected) return item;
+      return toggledItem(item);
+    }));
+  }, [replaceItems]);
 
-  return { items, canSubmit, start, retry, remove, resolveBrowserShare, markBrowserShareClosed, toggleItem, setAccessCode, toggleExpanded, toggleResource, updateResources, markSubmitted, applySubmissionFailures, discardAll };
+  return { items, canSubmit, selectedReadyItems, selectReadyItems, start, append, retry, reparse, remove, resolveBrowserShare, markBrowserShareClosed, toggleItem, setAccessCode, toggleExpanded, toggleResource, updateResources, markSubmitted, applySubmissionFailures, discardAll };
 }

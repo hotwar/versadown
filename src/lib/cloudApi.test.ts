@@ -122,6 +122,20 @@ it('uses the share management command contract for creating, listing, and cancel
   expect(native.invoke).toHaveBeenNthCalledWith(3, 'cloud_cancel_shares', { provider: 'quark', shareIds: ['share-1'] });
 });
 
+it('binds a Baidu upload authorization and its resumed native upload to the same expected account', async () => {
+  const api = await import('./cloudApi');
+  native.invoke.mockClear();
+  await api.beginCloudAuthorization('baidu');
+  await api.beginCloudAuthorization('baidu', 'owner');
+  await api.uploadCloudFiles('baidu', 'original-folder', ['C:/test.txt'], undefined, 'owner');
+  expect(native.invoke).toHaveBeenNthCalledWith(1, 'cloud_begin_authorization', { provider: 'baidu' });
+  expect(native.invoke).toHaveBeenNthCalledWith(2, 'cloud_begin_authorization', { provider: 'baidu', expectedAccountId: 'owner' });
+  expect(native.invoke).toHaveBeenNthCalledWith(3, 'cloud_upload_files', {
+    provider: 'baidu', parentId: 'original-folder', paths: ['C:/test.txt'], expectedAccountId: 'owner',
+    uploadId: expect.any(String), onProgress: expect.any(Object),
+  });
+});
+
 it('opens Baidu operation verification and captures the same account afterward', async () => {
   const api = await import('./cloudApi');
   native.invoke.mockClear();
@@ -248,11 +262,44 @@ it('selects upload paths before invoking an upload so authorization retries can 
   dialog.open
     .mockResolvedValueOnce(['C:\\a.txt', 'C:\\b.txt'])
     .mockResolvedValueOnce('C:\\folder')
+    .mockResolvedValueOnce(null)
     .mockResolvedValueOnce(null);
 
   expect(await api.pickCloudUploadFiles()).toEqual(['C:\\a.txt', 'C:\\b.txt']);
   expect(await api.pickCloudUploadDirectory()).toBe('C:\\folder');
   expect(await api.pickCloudUploadFiles()).toEqual([]);
+  expect(await api.pickCloudUploadDirectory()).toBeNull();
   expect(dialog.open).toHaveBeenNthCalledWith(1, { directory: false, multiple: true, title: '选择上传文件' });
-  expect(dialog.open).toHaveBeenNthCalledWith(2, { directory: true, multiple: false, title: '选择上传目录' });
+  expect(dialog.open).toHaveBeenNthCalledWith(2, { directory: true, multiple: false, title: '选择上传文件夹' });
+});
+
+it('localizes the system upload picker titles with the active language', async () => {
+  const api = await import('./cloudApi');
+  const { setLocalePreference } = await import('../i18n');
+  await setLocalePreference('en');
+  try {
+    dialog.open.mockClear().mockResolvedValue(null);
+    await api.pickCloudUploadFiles();
+    await api.pickCloudUploadDirectory();
+    expect(dialog.open.mock.calls).toEqual([
+      [{ directory: false, multiple: true, title: 'Select files to upload' }],
+      [{ directory: true, multiple: false, title: 'Select folder to upload' }],
+    ]);
+  } finally { await setLocalePreference('auto'); }
+});
+
+it('binds search directory reads to the selected account', async () => {
+  const api = await import('./cloudApi');
+  await api.listCloudDirectory('quark', 'nested', 'owner');
+  expect(native.invoke).toHaveBeenLastCalledWith('cloud_list_directory', {
+    provider: 'quark', parentId: 'nested', expectedAccountId: 'owner'
+  });
+});
+
+it('passes the name and opaque pagination cursor only to the requested account', async () => {
+  const api = await import('./cloudApi');
+  await api.searchCloudNames('aliyun', 'owner', '报价', 'a+b/c');
+  expect(native.invoke).toHaveBeenLastCalledWith('cloud_search_names', {
+    provider: 'aliyun', expectedAccountId: 'owner', keyword: '报价', cursor: 'a+b/c'
+  });
 });

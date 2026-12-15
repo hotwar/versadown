@@ -10,9 +10,15 @@ import tempfile
 import threading
 
 
-def check(tools):
+def check(tools, js_runtime="quickjs"):
+    if js_runtime not in {"quickjs", "node"}:
+        raise ValueError("Supported JS runtimes: quickjs, node")
     def tool(name):
         path = tools / (name + (".exe" if os.name == "nt" else ""))
+        if sys.platform == "darwin" and name == "yt-dlp":
+            path = tools / "yt-dlp-macos" / name
+            if not (path.parent / "_internal").is_dir():
+                raise FileNotFoundError(path.parent / "_internal")
         if not path.is_file():
             raise FileNotFoundError(path)
         return str(path)
@@ -41,23 +47,24 @@ def check(tools):
             try:
                 output = root / "merged.mp4"
                 command = [tool("yt-dlp"), "--ignore-config", "--no-plugin-dirs", "--no-cache-dir",
-                           "--verbose", "--no-js-runtimes", "--js-runtimes", "quickjs:" + tool("qjs"),
+                           "--verbose", "--no-js-runtimes", "--js-runtimes",
+                           js_runtime + ":" + tool("qjs" if js_runtime == "quickjs" else "node"),
                            "--ffmpeg-location", tool("ffmpeg"), "--downloader", "m3u8,dash:native",
                            "--proxy", "", "--no-playlist",
                            "-f", "bv[height=1080]+ba", "--merge-output-format", "mp4", "-o", str(output),
                            f"http://127.0.0.1:{server.server_port}/test.mpd"]
                 result = subprocess.run(command, cwd=root, env=environment, capture_output=True,
                                         text=True, timeout=100)
-                if result.returncode or not re.search(r"JS runtimes:.*quickjs", result.stderr, re.I):
+                if result.returncode or not re.search(r"JS runtimes:.*" + js_runtime, result.stderr, re.I):
                     raise RuntimeError(result.stderr)
                 streams = subprocess.run([tool("ffmpeg"), "-hide_banner", "-i", str(output)],
                                          env=environment, capture_output=True, text=True, timeout=20).stderr
                 if not (re.search(r"Video: h264[^\n]*1920x1080", streams) and "Audio: aac" in streams):
                     raise RuntimeError(streams)
-                print("Bundled yt-dlp recognized QuickJS and merged H.264 1920x1080 + AAC with bundled FFmpeg.")
+                print(f"Bundled yt-dlp recognized {js_runtime} and merged H.264 1920x1080 + AAC with bundled FFmpeg.")
             finally:
                 server.shutdown()
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]).resolve())
+    check(Path(sys.argv[1]).resolve(), sys.argv[2] if len(sys.argv) > 2 else "quickjs")

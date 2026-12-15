@@ -24,6 +24,7 @@
 .video-site i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .video-site i[data-site="YouTube"] { background: #df3445; }
 .video-site i[data-site="Bilibili"] { background: #de5c88; }
+.video-site i[data-site="WeChat"] { background: #12a35a; }
 .video-option-card .video-heading label.video-select { display: inline-flex; align-items: center; gap: 6px; width: fit-content; margin: 0; color: var(--muted); font-size: 11px; cursor: pointer; }
 .video-select input,.video-format-choice input { margin: 0; width: 14px; height: 14px; accent-color: var(--accent); }
 .video-remove { align-self: flex-start; padding: 1px 7px; border: none; border-radius: 5px; background: transparent; color: var(--muted); font-size: 19px; cursor: pointer; }
@@ -47,3 +48,6 @@
 .batch-video-probe button, .video-submit-error button { padding: 4px 8px; background: transparent; color: var(--accent-text); border: 0; border-radius: 6px; font: inherit; font-size: 12px; cursor: pointer; }
 .batch-video-probe button:hover, .video-submit-error button:hover { background: var(--accent-soft); }
 .video-submit-error { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; color: var(--danger); font-size: 12px; }
+.wechat-recovery { padding: 0 12px 10px; color: var(--muted); font-size: 12px; }
+.wechat-recovery p { margin: 0 0 6px; line-height: 1.5; }
+.wechat-recovery button { padding: 4px 8px; background: transparent; color: var(--accent-text); border: 1px solid var(--border); border-radius: 6px; font: inherit; cursor: pointer; }

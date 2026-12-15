@@ -17,6 +17,9 @@ impl DriveOps for AliyunDriver<'_> {
     fn storage_capacity(&mut self) -> Result<CloudStorageCapacity, CloudError> {
         aliyun::AliyunClient::new(&self.store, &self.http).storage_capacity()
     }
+    fn search_names(&mut self, keyword: &str, cursor: &str) -> Result<search::SearchPage, CloudError> {
+        aliyun::AliyunClient::new(&self.store, &self.http).search_names(keyword, cursor)
+    }
     fn list_directory(&mut self, parent_id: &str) -> Result<CloudDirectory, CloudError> {
         let provider = CloudProvider::Aliyun;
         let store = &self.store;
@@ -156,14 +159,11 @@ impl ProviderAuth for AliyunDriver<'_> {
 impl UploadOps for AliyunDriver<'_> {
     fn upload(
         &mut self,
-        s: &CloudState,
         upload_http: &dyn UploadHttp,
         parent_id: &str,
         path: &Path,
     ) -> Result<CloudFile, CloudError> {
         let h = UploadHttpRef(upload_http);
-        s.with_upload_session(CloudProvider::Aliyun, &h, |store| {
-            aliyun::AliyunClient::new(store, &h).upload_file(&parent_id, &path)
-        })
+        aliyun::AliyunClient::new(&self.store, &h).upload_file(parent_id, path)
     }
 }

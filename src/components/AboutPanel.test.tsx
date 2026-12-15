@@ -29,7 +29,7 @@ it('disables manual checking while checking and distinguishes failure from no up
 
   rerender(<AboutPanel icon="/icon.png" checkStatus="error" onCheckUpdate={onCheckUpdate} />);
   expect(check).toBeEnabled();
-  expect(screen.getByRole('status')).toHaveTextContent('暂时无法检查更新，请稍后重试。');
+  expect(screen.getByRole('alert')).toHaveTextContent('暂时无法检查更新，请稍后重试。');
   expect(screen.queryByText('当前没有可用更新。')).not.toBeInTheDocument();
   await userEvent.click(check);
   expect(onCheckUpdate).toHaveBeenCalledOnce();
@@ -47,4 +47,14 @@ it('shows release notes as text and a localized fallback when they are empty', (
 
   rerender(<AboutPanel icon="/icon.png" update={{ ...update, notes: '' }} checkStatus="available" />);
   expect(screen.getByText('前往官网查看本次更新内容。')).toBeVisible();
+
+  rerender(<AboutPanel icon="/icon.png" update={update} checkStatus="error" openUpdateFailed />);
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
+  expect(screen.getByRole('alert')).toHaveTextContent('无法打开官网，请重试或在浏览器中访问 www.versadown.com。');
+  expect(screen.queryByText('暂时无法检查更新，请稍后重试。')).not.toBeInTheDocument();
+  rerender(<AboutPanel icon="/icon.png" update={update} checkStatus="error" openUpdateFailed hideFeedback />);
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  expect(screen.getByText('<b>Release notes</b>')).toBeVisible();
+  expect(screen.getByRole('button', { name: '去官网下载' })).toBeVisible();
 });

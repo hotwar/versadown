@@ -1,7 +1,12 @@
 export type TaskStatus = 'draft' | 'parsing' | 'awaiting_user' | 'queued' | 'downloading' | 'processing' | 'completed' | 'failed' | 'cancelled' | 'recycled' | 'paused';
 export type TaskKind = 'file' | 'folder' | 'magnet' | 'torrent' | 'ed2k' | 'ftp' | 'hls' | 'dash' | 'cloud' | 'web_video';
 export type DuplicateDownloadState = 'existing_active' | 'resume_available' | 'completed_files_present' | 'completed_files_missing' | 'overwrite_required';
-export type TaskCommand = 'pause' | 'resume' | 'cancel' | 'retry' | 'reauthorize' | 'reopen_share' | 'retry_cleanup' | 'open_directory' | 'open_file' | 'play_videos' | 'copy_link' | 'details' | 'delete' | 'move_to_private' | 'move_to_normal';
+export type TaskCommand = 'pause' | 'resume' | 'cancel' | 'retry' | 'retry_direct' | 'retry_proxy' | 'reauthorize' | 'reopen_share' | 'retry_cleanup' | 'open_directory' | 'open_file' | 'play_videos' | 'copy_link' | 'details' | 'delete' | 'move_to_private' | 'move_to_normal';
+export type BtFileAction = 'pause' | 'resume' | 'exclude';
+export type BtFileIntent = 'included' | 'paused' | 'excluded';
+
+/** A task's own network choice; `follow` uses the proxy settings. */
+export type TaskNetwork = 'follow' | 'direct' | 'proxy';
 
 export interface QueueTask {
   id: string;
@@ -36,6 +41,8 @@ export interface QueueTask {
   p2p_sharing?: boolean;
   is_private?: boolean;
   post_processing_note?: string;
+  output_directory?: string;
+  network?: TaskNetwork;
   files?: readonly DownloadFile[];
   file_index?: number;
   selected?: boolean;
@@ -55,6 +62,10 @@ export interface QueueTaskInput extends Omit<QueueTask, 'children'> {
 export interface DownloadFile {
   index: number;
   path: string;
+  /** Backend-resolved path relative to the resource root; never an output-directory path. */
+  resource_relative_path?: string;
+  /** Persistent user intent; selected describes only the current engine selection. */
+  intent?: BtFileIntent;
   length: number;
   completed_length: number;
   selected: boolean;
@@ -70,6 +81,10 @@ export interface TaskActionResult {
   duplicate?: DuplicateDownload;
   /** Durable cloud-directory actions return their authoritative recursive root here. */
   queueTask?: QueueTask;
+}
+
+export interface DeleteTasksOutcome {
+  outcomes: Array<{ taskId: string; deleted: boolean; error?: string }>;
 }
 
 export interface CloudShareBatchFailure {
@@ -92,6 +107,13 @@ export interface DownloadGlobalStat {
   num_stopped_total?: number;
 }
 
+export interface XunleiEngineStatus {
+  detected: boolean;
+  available: boolean;
+  version?: string;
+  reason?: 'not_installed' | 'unsupported_version' | 'unavailable' | 'unsupported_platform';
+}
+
 export interface DownloadEngineState {
   available: boolean;
   retrying: boolean;
@@ -108,6 +130,9 @@ export interface ConfirmResource {
 
 export interface VideoFormat {
   id: string;
+  videoId?: string;
+  videoIndex?: number;
+  videoCount?: number;
   width: number;
   height: number;
   ext: string;
@@ -157,6 +182,12 @@ export interface CloudShareAccessCodeRequired {
   message: string;
 }
 
+/** A resumable share parse; authorization does not create a download. */
+export interface CloudShareAuthorizationRequired {
+  provider: CloudShareProvider;
+  reason: 'not_authorized' | 'credentials_expired' | 'web_auth_required';
+}
+
 export interface BrowserShareOpened {
   provider: CloudShareProvider;
   /** The canonical share page the window shows; capture events name the same page. */
@@ -164,19 +195,25 @@ export interface BrowserShareOpened {
 }
 
 export type ParseDownloadResult =
-  | { task: QueueTask; confirmation?: never; shareAccessCodeRequired?: never; duplicate?: never; videos?: never; browserShare?: never }
-  | { confirmation: ParseResult; task?: never; shareAccessCodeRequired?: never; duplicate?: never; videos?: never; browserShare?: never }
-  | { shareAccessCodeRequired: CloudShareAccessCodeRequired; task?: never; confirmation?: never; duplicate?: never; videos?: never; browserShare?: never }
-  | { duplicate: DuplicateDownload; task?: never; confirmation?: never; shareAccessCodeRequired?: never; videos?: never; browserShare?: never }
-  | { videos: VideoPreview[]; task?: never; confirmation?: never; shareAccessCodeRequired?: never; duplicate?: never; browserShare?: never }
-  /** The share opened in the provider's own browser window; the user picks files there. */
-  | { browserShare: BrowserShareOpened; task?: never; confirmation?: never; shareAccessCodeRequired?: never; duplicate?: never; videos?: never };
+  | { task: QueueTask; confirmation?: never; shareAccessCodeRequired?: never; duplicate?: never; videos?: never; browserShare?: never; shareAuthorizationRequired?: never }
+  | { confirmation: ParseResult; task?: never; shareAccessCodeRequired?: never; duplicate?: never; videos?: never; browserShare?: never; shareAuthorizationRequired?: never }
+  | { shareAccessCodeRequired: CloudShareAccessCodeRequired; task?: never; confirmation?: never; duplicate?: never; videos?: never; browserShare?: never; shareAuthorizationRequired?: never }
+  | { duplicate: DuplicateDownload; task?: never; confirmation?: never; shareAccessCodeRequired?: never; videos?: never; browserShare?: never; shareAuthorizationRequired?: never }
+  | { videos: VideoPreview[]; task?: never; confirmation?: never; shareAccessCodeRequired?: never; duplicate?: never; browserShare?: never; shareAuthorizationRequired?: never }
+  /** A share that needs a browser capture after destination/privacy confirmation. */
+  | { browserShare: BrowserShareOpened; task?: never; confirmation?: never; shareAccessCodeRequired?: never; duplicate?: never; videos?: never; shareAuthorizationRequired?: never }
+  | { shareAuthorizationRequired: CloudShareAuthorizationRequired; task?: never; confirmation?: never; shareAccessCodeRequired?: never; duplicate?: never; videos?: never; browserShare?: never };
 
 export type ProxyProtocol = 'http' | 'https';
 export type LauncherVisibility = 'always' | 'downloading' | 'hidden';
 
+export type ProxyMode = 'system' | 'manual' | 'direct';
+
 export interface ProxySettings {
+  /** Manual proxy. Ignored when `direct` is set. */
   enabled: boolean;
+  /** Use no proxy at all, not even the system or environment proxy. */
+  direct?: boolean;
   protocol: ProxyProtocol;
   host: string;
   port: number;
@@ -215,8 +252,32 @@ export interface Aria2Settings {
   p2pUploadLimit: number;
 }
 
+export interface AgentCloudGrant {
+  provider: import('./cloudTypes').CloudProvider;
+  accountId: string;
+  accountLabel?: string;
+}
+
+export interface AgentConnectionInfo {
+  executablePath: string;
+  executableExists: boolean;
+  configJson: string;
+  installationPrompt: string;
+}
+
+export interface AgentAccessSettings {
+  enabled: boolean;
+  allowedDirectories: string[];
+  uploadDirectories: string[];
+  cloudGrants: AgentCloudGrant[];
+}
+
 export interface AppSettings {
+  xunleiNativeEnabled?: boolean;
+  /** Fixed default; creating a task never overwrites this value. */
   downloadDirectory: string;
+  lastDownloadDirectory?: string;
+  useLastDownloadDirectory?: boolean;
   launcherVisibility: LauncherVisibility;
   proxy: ProxySettings;
   videoCookieFile?: string;
@@ -228,6 +289,7 @@ export interface AppSettings {
   associateDownloadLinks?: boolean;
   privacyDownloadEnabled?: boolean;
   privacyPasswordConfigured?: boolean;
+  agentAccess?: AgentAccessSettings;
   cloudUploadLimit?: number;
 }
 

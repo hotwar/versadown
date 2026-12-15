@@ -2,6 +2,87 @@ use super::*;
 use std::time::Duration;
 
 #[tokio::test]
+async fn wechat_direct_preview_does_not_load_external_tools_or_cookie_files() {
+    let store = Arc::new(TaskStore::open_in_memory().unwrap());
+    let downloads = VideoDownloads::new(store, 1, |_| {});
+    let page = playback_url(
+        &"https://mpvideo.qpic.cn/test.mp4?auth_key=signature"
+            .parse()
+            .unwrap(),
+    )
+    .unwrap();
+    let preview = downloads
+        .prepare(
+            page,
+            &VideoOptions {
+                cookie_file: Some(PathBuf::from("/missing/wechat-does-not-need-cookies.txt")),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(preview.site, "WeChat");
+    assert_eq!(preview.formats.len(), 1);
+    assert_eq!(preview.formats[0].ext, "mp4");
+}
+
+#[tokio::test]
+#[ignore = "requires VD_WECHAT_ARTICLE_URL and network access"]
+async fn live_wechat_task_queue() {
+    let source = std::env::var("VD_WECHAT_ARTICLE_URL").expect("provide one WeChat article URL");
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(TaskStore::open_in_memory().unwrap());
+    let downloads = VideoDownloads::new(store.clone(), 1, |_| {});
+    let page = routing::resolve(&source, true).await.unwrap().unwrap();
+    let preview = downloads
+        .prepare(page, &VideoOptions::default())
+        .await
+        .unwrap()
+        .remove(0);
+    let best = &preview.formats[0];
+    let task = downloads
+        .submit(
+            preview.preview_id,
+            &best.id,
+            directory.path(),
+            false,
+            None,
+            TaskNetwork::Follow,
+            VideoOptions {
+                cookie_file: Some(PathBuf::from("/missing/wechat-does-not-need-cookies.txt")),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(120), async {
+        loop {
+            let record = store.find(task.id).unwrap();
+            if matches!(record.status, TaskStatus::Completed | TaskStatus::Failed) {
+                break record;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    downloads.shutdown().await;
+    let record = result.expect("native WeChat queue timed out");
+    assert_eq!(record.status, TaskStatus::Completed, "{:?}", record.error);
+    assert_eq!(record.progress, 100);
+    let output = store.reserved_output_path(task.id).unwrap().unwrap();
+    assert_eq!(
+        std::fs::metadata(&output).unwrap().len(),
+        record.completed_length
+    );
+    assert!(!transfer::staging(&output, task.id).exists());
+    println!(
+        "WeChat queue completed: {} bytes, {}x{}",
+        record.completed_length, best.width, best.height
+    );
+}
+
+#[tokio::test]
 #[ignore = "requires prepared bundled tools, VERSADOWN_VIDEO_TEST_URL and public network"]
 async fn bundled_tools_download_a_public_page_with_audio() {
     use sha2::{Digest, Sha256};
@@ -27,7 +108,9 @@ async fn bundled_tools_download_a_public_page_with_audio() {
     let proxy = std::env::var("VERSADOWN_VIDEO_TEST_PROXY")
         .ok()
         .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty());
+        .filter(|value| !value.is_empty())
+        .map(crate::network_proxy::ProxyRoute::Manual)
+        .unwrap_or_default();
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(TaskStore::open_in_memory().unwrap());
     let engine = VideoDownloads::new(store.clone(), 1, |_| {});
@@ -74,6 +157,7 @@ async fn bundled_tools_download_a_public_page_with_audio() {
             directory.path(),
             false,
             None,
+            crate::network_proxy::TaskNetwork::Follow,
             options,
         )
         .await
@@ -231,6 +315,7 @@ async fn public_pages_download_with_selected_resolution_and_audio() {
                     directory.path(),
                     false,
                     None,
+                    crate::network_proxy::TaskNetwork::Follow,
                     VideoOptions {
                         rate: if preview.site == "Bilibili" { 96_000 } else { 0 },
                         ..Default::default()
@@ -435,6 +520,9 @@ fn confirmation_uses_only_the_source_and_formats_from_that_preview() {
         ext: "mp4".into(),
         bytes: None,
         estimated: false,
+        video_index: None,
+        video_count: None,
+        video_id: None,
     };
     let video = VideoPreview {
         media_id: "clip-1".into(),
@@ -522,7 +610,7 @@ async fn a_manually_probed_article_downloads_its_embedded_video() {
     let store = Arc::new(TaskStore::open_in_memory().unwrap());
     let engine = VideoDownloads::new(store.clone(), 1, |_| {});
     let url = "http://embedded.example.test/article";
-    let options = VideoOptions { proxy: Some(proxy), ..Default::default() };
+    let options = VideoOptions { proxy: crate::network_proxy::ProxyRoute::Manual(proxy), ..Default::default() };
     let scanned = routing::scan(url).await;
     assert!(scanned[0].can_probe_video);
     assert_eq!(scanned[0].kind, Some(crate::CandidateKind::Direct));
@@ -546,6 +634,7 @@ async fn a_manually_probed_article_downloads_its_embedded_video() {
             dir.path(),
             false,
             None,
+            crate::network_proxy::TaskNetwork::Follow,
             options,
         )
         .await
@@ -670,7 +759,7 @@ async fn installed_extractor_aria2_reports_progress_and_resumes_with_a_fresh_url
             .to_string(),
         )
         .unwrap();
-        let mut cmd = transfer::transfer_command(None, 0).unwrap();
+        let mut cmd = transfer::transfer_command(&crate::network_proxy::ProxyRoute::System, 0).unwrap().0;
         cmd.env("no_proxy", "127.0.0.1,localhost")
             .args(["--proxy", "", "--load-info-json"])
             .arg(&metadata);
@@ -811,7 +900,7 @@ async fn installed_extractor_preserves_and_resumes_a_rejected_download() {
             .to_string(),
         )
         .unwrap();
-        let mut cmd = transfer::transfer_command(None, 0).unwrap();
+        let mut cmd = transfer::transfer_command(&crate::network_proxy::ProxyRoute::System, 0).unwrap().0;
         cmd.args(["--proxy", "", "--load-info-json"]).arg(&metadata);
         let (_hold, stop) = oneshot::channel();
         let result = tokio::time::timeout(
@@ -891,7 +980,7 @@ async fn installed_extractor_rejects_missing_fragments_without_publishing() {
         let started = std::time::Instant::now();
         println!("Missing-fragment fixture: starting {engine:?}");
         missing_requests.store(0, Ordering::SeqCst);
-        let mut cmd = transfer::transfer_command(None, 0).unwrap();
+        let mut cmd = transfer::transfer_command(&crate::network_proxy::ProxyRoute::System, 0).unwrap().0;
         cmd.args(["--proxy", "", "--fragment-retries", "0", "--load-info-json"])
             .arg(&metadata);
         let output = dir.path().join("complete.mp4");
@@ -957,7 +1046,7 @@ async fn installed_extractor_selects_later_videos_from_the_same_page() {
     )
     .unwrap();
     for index in [2, 3, 4] {
-        let mut cmd = transfer::transfer_command(None, 0).unwrap();
+        let mut cmd = transfer::transfer_command(&crate::network_proxy::ProxyRoute::System, 0).unwrap().0;
         // Loading a cleaned info file drops entries, which would turn this
         // offline playlist fixture into an empty collection.
         cmd.args(["--enable-file-urls", "--no-clean-info-json", "--load-info-json"])
@@ -1017,7 +1106,7 @@ async fn installed_extractor_rejects_changed_media_before_reusing_staging() {
     )
     .unwrap();
     let cmd = || {
-        let mut cmd = transfer::transfer_command(None, 0).unwrap();
+        let mut cmd = transfer::transfer_command(&crate::network_proxy::ProxyRoute::System, 0).unwrap().0;
         cmd.args(["--enable-file-urls", "--load-info-json"])
             .arg(&metadata);
         cmd
@@ -1122,4 +1211,20 @@ fn opening_an_older_video_task_preserves_its_selected_format() {
         reopened.video_selector(task.id).unwrap(),
         ("18".to_owned(), None)
     );
+}
+
+/// Live check for a site that rejects the inherited (environment) proxy:
+/// `http_proxy=… VERSADOWN_LIVE_PROXY_PAGE=https://www.bilibili.com/video/… \
+///  cargo test --lib live_direct_route -- --ignored`
+#[tokio::test]
+#[ignore = "requires yt-dlp on PATH, VERSADOWN_LIVE_PROXY_PAGE and an inherited proxy the site rejects"]
+async fn live_direct_route_bypasses_an_inherited_proxy_the_site_rejects() {
+    use crate::network_proxy::ProxyRoute;
+    let source = std::env::var("VERSADOWN_LIVE_PROXY_PAGE").expect("provide a playback page");
+    let page = || async { routing::resolve(&source, false).await.unwrap().expect("supported page") };
+    let followed = extractor::inspect(page().await, &ProxyRoute::System, None).await;
+    assert_eq!(followed.unwrap_err(), "video.error.accessDeniedProxy");
+    let direct = extractor::inspect(page().await, &ProxyRoute::Direct, None).await.unwrap();
+    assert!(!direct.is_empty() && !direct[0].formats.is_empty());
+    println!("VD-LIVE-DIRECT {} formats", direct[0].formats.len());
 }

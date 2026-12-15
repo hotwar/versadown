@@ -25,6 +25,7 @@ export const cloudCatalog: ProviderDescriptor[] = cloudCatalogRows.map(([
 ]) => ({
   provider: provider as CloudProvider, displayName, rootDirectoryId,
   account: true,
+  nameSearch: !['gofile', 'tianyi'].includes(provider),
   publicSharesUnofficial: 'none',
   authorizationConfigured: true,
   shareDisplayName: displayName + '网盘',

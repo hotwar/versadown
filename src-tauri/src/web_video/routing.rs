@@ -106,6 +106,36 @@ mod tests {
     use tokio::sync::Notify;
 
     #[tokio::test]
+    async fn wechat_articles_and_signed_media_are_ready_without_offline_matching() {
+        let urls = [
+            "https://mp.weixin.qq.com/s/example",
+            "https://mp.weixin.qq.com/s?__biz=MzABC==&mid=12345&idx=1&sn=abc",
+            "https://mpvideo.qpic.cn/test.f10002.mp4?dis_k=secret&auth_key=signature",
+        ];
+        let entries = scan_with_classifier(
+            &urls.join("\n"),
+            |entries, pending| {
+                assert!(pending.is_empty());
+                assert!(entries
+                    .iter()
+                    .all(|e| e.valid && e.kind == Some(CandidateKind::WebVideo)));
+            },
+            |_| async { panic!("WeChat URLs must bypass the extractor matcher") },
+        )
+        .await;
+        for (entry, input) in entries.iter().zip(urls) {
+            assert_eq!(entry.input, input, "signed queries must be preserved");
+            let page = resolve_with_classifier(input, true, |_| async {
+                panic!("WeChat parsing must bypass the extractor matcher")
+            })
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(page.site, "WeChat");
+        }
+    }
+
+    #[tokio::test]
     async fn webpages_route_to_extraction_without_needing_the_matcher() {
         let urls = [
             "https://www.acfun.cn/v/ac35457073",

@@ -1,5 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { t } from '../i18n';
 import type { LocalUploadListing } from './localUpload';
 import type { XunleiAccountProfile, CloudAccountCapacity, CloudAuthorizationStateEvent, CloudCapacityInvalidated, CloudUploadAction, CloudUploadProgress } from './cloudTypes';
 import type { DuplicateDownloadState, QueueTask, TaskActionResult } from './types';
@@ -8,7 +9,8 @@ import type { ProviderDescriptor, CloudAccount, CloudAuthorization, CloudAuthori
 export const getCloudProviderCatalog = () => invoke<ProviderDescriptor[]>('cloud_provider_catalog');
 
 export const getCloudAuthorizationCapabilities = (provider: CloudProvider) => invoke<CloudAuthorizationCapabilities>('cloud_provider_capabilities', { provider });
-export const beginCloudAuthorization = (provider: CloudProvider) => invoke<CloudAuthorization>('cloud_begin_authorization', { provider });
+export const beginCloudAuthorization = (provider: CloudProvider, expectedAccountId?: string) =>
+  invoke<CloudAuthorization>('cloud_begin_authorization', { provider, ...(expectedAccountId ? { expectedAccountId } : {}) });
 export const openCloudOperationVerification = (provider: CloudProvider, expectedAccountId: string, locale?: string) => invoke<void>('cloud_open_operation_verification', { provider, expectedAccountId, locale });
 export const completeCloudOperationVerification = (provider: CloudProvider, expectedAccountId: string) => invoke<CloudAccount>('cloud_complete_operation_verification', { provider, expectedAccountId });
 export const completeCloudAuthorization = (provider: CloudProvider) => invoke<CloudAccount>('cloud_complete_authorization', { provider });
@@ -71,13 +73,15 @@ export async function subscribeCloudCapacityInvalidated(provider: CloudProvider,
     }
   };
 }
-export async function listCloudDirectory(provider: CloudProvider, parentId?: string): Promise<CloudDirectory> {
+export const searchCloudNames: import('./cloudSearch').NameSearch = (provider, expectedAccountId, keyword, cursor) =>
+  invoke('cloud_search_names', { provider, expectedAccountId, keyword, cursor });
+export async function listCloudDirectory(provider: CloudProvider, parentId?: string, expectedAccountId?: string): Promise<CloudDirectory> {
   if (parentId === undefined) {
     const descriptor = (await getCloudProviderCatalog()).find(item => item.provider === provider);
     if (!descriptor) throw { code: 'provider_unsupported', message: '网盘目录中没有此服务商' };
     parentId = descriptor.rootDirectoryId;
   }
-  return invoke<CloudDirectory>('cloud_list_directory', { provider, parentId });
+  return invoke<CloudDirectory>('cloud_list_directory', { provider, parentId, ...(expectedAccountId === undefined ? {} : { expectedAccountId }) });
 }
 export const createCloudDirectory = (provider: CloudProvider, parentId: string, name: string) => invoke<CloudFile>('cloud_create_directory', { provider, parentId, name });
 export const renameCloudFile = (provider: CloudProvider, fileId: string, name: string) => invoke<void>('cloud_rename', { provider, fileId, name });
@@ -131,7 +135,8 @@ async function invokeCloudUpload(command: string, args: Record<string, unknown>,
   }
 }
 export const controlCloudUpload = (provider: CloudProvider, uploadId: string, action: CloudUploadAction) => invoke<void>('cloud_control_upload', { provider, uploadId, action });
-export const uploadCloudFiles = (provider: CloudProvider, parentId: string, paths?: string[], onProgress?: (progress: CloudUploadProgress) => void) => invokeCloudUpload('cloud_upload_files', { provider, parentId, paths: paths ?? null }, onProgress);
+export const uploadCloudFiles = (provider: CloudProvider, parentId: string, paths?: string[], onProgress?: (progress: CloudUploadProgress) => void, expectedAccountId?: string) =>
+  invokeCloudUpload('cloud_upload_files', { provider, parentId, paths: paths ?? null, ...(expectedAccountId ? { expectedAccountId } : {}) }, onProgress);
 export const listLocalUploadEntries = (path?: string) => invoke<LocalUploadListing>('local_upload_entries', { path: path ?? null });
 export const pickAndUploadFiles = (provider: CloudProvider, parentId: string) => uploadCloudFiles(provider, parentId);
 export const uploadCloudDirectory = (provider: CloudProvider, parentId: string, path?: string, onProgress?: (progress: CloudUploadProgress) => void) => invokeCloudUpload('cloud_upload_directory', { provider, parentId, path: path ?? null }, onProgress);
@@ -139,13 +144,13 @@ export const pickAndUploadDirectory = (provider: CloudProvider, parentId: string
 
 export async function pickCloudUploadFiles(): Promise<string[]> {
   const { open } = await import('@tauri-apps/plugin-dialog');
-  const selected = await open({ directory: false, multiple: true, title: '选择上传文件' });
+  const selected = await open({ directory: false, multiple: true, title: t('ui.cloud.pickUploadFiles') });
   if (Array.isArray(selected)) return selected;
   return selected ? [selected] : [];
 }
 
 export async function pickCloudUploadDirectory(): Promise<string | null> {
   const { open } = await import('@tauri-apps/plugin-dialog');
-  const selected = await open({ directory: true, multiple: false, title: '选择上传目录' });
+  const selected = await open({ directory: true, multiple: false, title: t('ui.cloud.pickUploadFolder') });
   return typeof selected === 'string' ? selected : null;
 }

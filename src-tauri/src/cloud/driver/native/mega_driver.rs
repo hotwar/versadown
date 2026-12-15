@@ -24,6 +24,12 @@ impl DriveOps for MegaDriver<'_> {
     fn storage_capacity(&mut self) -> Result<CloudStorageCapacity, CloudError> {
         self.client().storage_capacity()
     }
+    fn search_names(&mut self, keyword: &str, cursor: &str) -> Result<search::SearchPage, CloudError> {
+        if !cursor.is_empty() {
+            return Err(CloudError::InvalidResponse);
+        }
+        self.client().search_names(keyword)
+    }
     fn list_directory(&mut self, parent_id: &str) -> Result<CloudDirectory, CloudError> {
         self.client().list(parent_id)
     }
@@ -72,15 +78,12 @@ impl ShareOps for MegaDriver<'_> {
 impl UploadOps for MegaDriver<'_> {
     fn upload(
         &mut self,
-        state: &CloudState,
         upload_http: &dyn UploadHttp,
         parent_id: &str,
         path: &Path,
     ) -> Result<CloudFile, CloudError> {
         let http = UploadHttpRef(upload_http);
-        state.with_upload_session(CloudProvider::Mega, &http, |store| {
-            MegaAccountClient::new(&http, store).upload_file(&http, parent_id, path)
-        })
+        MegaAccountClient::new(&http, &self.store).upload_file(&http, parent_id, path)
     }
 }
 // A MEGA session cannot be renewed without the password, which is never

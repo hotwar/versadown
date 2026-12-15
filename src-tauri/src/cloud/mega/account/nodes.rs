@@ -383,6 +383,37 @@ pub struct Subtree {
     pub unreadable: usize,
 }
 
+/// Visit only decryptable descendants of the personal root. The root itself
+/// is a special node with no encrypted attributes and cannot be decrypted.
+pub(super) fn visit_drive(
+    listing: &Value,
+    keyring: &Keyring,
+    mut visitor: impl FnMut(&str, ListedNode),
+) -> Result<bool, QuarkError> {
+    let root = drive_root(listing)?;
+    let mut children: HashMap<&str, Vec<&Value>> = HashMap::new();
+    for node in raw_nodes(listing)? {
+        if let Some(parent) = node["p"].as_str() {
+            children.entry(parent).or_default().push(node);
+        }
+    }
+    let mut queue = vec![root];
+    let mut partial = false;
+    while let Some(parent) = queue.pop() {
+        for raw in children.remove(parent.as_str()).unwrap_or_default() {
+            if let Some(node) = decrypt(keyring, raw) {
+                if !node.is_file {
+                    queue.push(node.handle.clone());
+                }
+                visitor(&parent, node);
+            } else {
+                partial = true;
+            }
+        }
+    }
+    Ok(partial)
+}
+
 pub fn subtree(listing: &Value, keyring: &Keyring, root: &str) -> Result<Subtree, QuarkError> {
     let nodes = raw_nodes(listing)?;
     let mut below: HashMap<&str, Vec<&Value>> = HashMap::new();

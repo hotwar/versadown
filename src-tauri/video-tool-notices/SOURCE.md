@@ -1,5 +1,7 @@
 # Web video tools and corresponding source
 
+[中文](./SOURCE.zh-CN.md) | [English](./SOURCE.md)
+
 VersaDown invokes the following tools as separate command-line programs.
 
 Download `VersaDown-video-tool-sources.tar.gz` alongside the installers for the upstream source archives, packaging scripts and license notices. For CI test builds, download the `video-tool-sources` artifact from the same GitHub Actions run.
