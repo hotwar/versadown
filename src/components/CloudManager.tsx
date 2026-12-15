@@ -135,6 +135,10 @@ function cloudActionAvailable(action: CloudMenuAction, capabilities: ProviderCap
   }
 }
 
+// Virtual folders of the Google Drive root; the backend lists them by these ids.
+const GDRIVE_SHARED_WITH_ME_ID = '__versa_down_gdrive_shared_with_me__';
+const GDRIVE_SHARED_DRIVES_ID = '__versa_down_gdrive_shared_drives__';
+
 const authorizationWatchdogMs = 10_000;
 
 const unavailableClient: CloudManagerClient = {
@@ -756,7 +760,7 @@ export function CloudManager({ searchLocation, onReturnToSearch, provider, descr
   const lastReveal = useRef<CloudHit | null>(null);
   const pendingRevealScroll = useRef<CloudHit | null>(null);
   const authorizationCompletionInFlight = useRef<number | null>(null);
-  const browserOAuth = provider === 'onedrive';
+  const browserOAuth = provider === 'gdrive' || provider === 'onedrive';
   const [exchangingCode, setExchangingCode] = useState(false);
   const webAuthorizationActive = useRef(false);
   const authorizationGeneration = useRef(0);
@@ -780,11 +784,11 @@ export function CloudManager({ searchLocation, onReturnToSearch, provider, descr
   const incomingSharesId = descriptor.incomingSharesDirectoryId;
   // Everything under the "shared with me" virtual folder is read-only: no upload / new folder.
   const isReadOnlyDirectory = Boolean(incomingSharesId) && breadcrumbs.some((crumb) => crumb.id === incomingSharesId);
-  const isVirtualIncomingSharesItem = (item: CloudFile | undefined) => Boolean(incomingSharesId) && item?.id === incomingSharesId;
-  const isVirtualDirectoryItem = (item: CloudFile | undefined) => isVirtualRecycleBinItem(item) || isVirtualMySharesItem(item) || isVirtualIncomingSharesItem(item);
+  const isVirtualGdriveItem = (item: CloudFile | undefined) => item?.id === GDRIVE_SHARED_WITH_ME_ID || item?.id === GDRIVE_SHARED_DRIVES_ID || (Boolean(incomingSharesId) && item?.id === incomingSharesId);
+  const isVirtualDirectoryItem = (item: CloudFile | undefined) => isVirtualRecycleBinItem(item) || isVirtualMySharesItem(item) || isVirtualGdriveItem(item);
   const selectedVirtualRecycleBin = selected.some(isVirtualRecycleBinItem);
   // Any other open-only virtual folder behaves like "my shares" for selection rules.
-  const selectedVirtualMyShares = selected.some((item) => isVirtualMySharesItem(item) || isVirtualIncomingSharesItem(item));
+  const selectedVirtualMyShares = selected.some((item) => isVirtualMySharesItem(item) || isVirtualGdriveItem(item));
   const selectableItems = sortedItems.filter((item) => !isVirtualDirectoryItem(item));
   const operationBusy = uploadPickerPending || operationRunning || operation?.kind === 'working';
   const passwordSession = activeAccount?.authMethod === 'password';
@@ -1020,6 +1024,10 @@ export function CloudManager({ searchLocation, onReturnToSearch, provider, descr
         ? [
           ...next.items,
       ...(!incomingSharesId || next.items.some((item) => item.id === incomingSharesId) ? [] : [{ id: incomingSharesId, parentId: rootId, name: t('cloud.incomingShares'), kind: 'folder' as const }]),
+      ...(provider === 'gdrive' ? [
+        { id: GDRIVE_SHARED_WITH_ME_ID, parentId: rootId, name: t('cloud.gdrive.sharedWithMe'), kind: 'folder' as const },
+        { id: GDRIVE_SHARED_DRIVES_ID, parentId: rootId, name: t('cloud.gdrive.sharedDrives'), kind: 'folder' as const },
+      ] : []),
         ]
         : next.items;
       const items = rootItems;

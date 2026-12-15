@@ -99,7 +99,7 @@ export function ParseConfirmDialog({ result, placement = 'modal', downloadDirect
   const allSelected = resources.length > 0 && selected.length === resources.length;
   const providerKey = cloudShareProvider(result.taskId);
   const unofficialScope = useUnofficialShareScope(providerKey);
-  const unofficialShare = unofficialScope === 'all';
+  const unofficialShare = unofficialScope === 'all' || (unofficialScope === 'folders' && Boolean(result.shareRootDirectory));
   useEffect(() => {
     setShowProcessing(false);
     setShowPassword(false);

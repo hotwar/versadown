@@ -117,6 +117,7 @@ fn error_kind(error: &CloudError) -> &'static str {
         CloudError::ShareTransferDownloadUnavailable => "transfer-saved-download-unavailable",
         CloudError::ProviderUnsupported => "provider-unsupported",
         CloudError::Mega(_) => "mega-link-error",
+        CloudError::Gdrive(_) => "gdrive-link-error",
         CloudError::Onedrive(_) => "onedrive-link-error",
         CloudError::Gofile(_) => "gofile-link-error",
         CloudError::BaiduUploadPrecreateRejected { .. } => "baidu-upload-precreate-rejected",

@@ -435,7 +435,9 @@ fn fail_session(app: &AppHandle, id: &str) {
 
 fn authorization_provider(key: &str) -> Result<CloudProvider, &'static str> {
     let provider = provider(key)?;
-    if !ProviderRegistry::global().get(provider).authorization.web {
+    // The Agent authorization lifecycle tracks an embedded WebView. OAuth
+    // uses the system browser and desktop polling; authorize there first.
+    if provider.uses_oauth() || !ProviderRegistry::global().get(provider).authorization.web {
         return Err("CLOUD_DESKTOP_LOGIN_REQUIRED");
     }
     Ok(provider)
@@ -793,6 +795,10 @@ mod tests {
         assert_eq!(provider("gofile"), Err("UNSUPPORTED"));
         assert_eq!(provider("mega"), Ok(CloudProvider::Mega));
         assert_eq!(authorization_provider("mega"), Err("CLOUD_DESKTOP_LOGIN_REQUIRED"));
+        for key in ["gdrive", "onedrive"] {
+            assert!(provider(key).is_ok());
+            assert_eq!(authorization_provider(key), Err("CLOUD_DESKTOP_LOGIN_REQUIRED"));
+        }
         assert_eq!(authorization_provider("baidu"), Ok(CloudProvider::Baidu));
         let error = ApiError::new("CLOUD_DESKTOP_LOGIN_REQUIRED", "en");
         assert_eq!(error.next_action.as_deref(), Some("sign_in_in_vd"));

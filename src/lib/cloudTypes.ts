@@ -1,6 +1,6 @@
 import type { TaskActionResult } from './types';
 
-export type CloudProvider = 'quark' | 'pikpak' | 'baidu' | 'tianyi' | 'aliyun' | 'xunlei' | 'uc' | 'mega' | 'onedrive' | 'gofile';
+export type CloudProvider = 'quark' | 'pikpak' | 'baidu' | 'tianyi' | 'aliyun' | 'xunlei' | 'uc' | 'mega' | 'gdrive' | 'onedrive' | 'gofile';
 export type CloudAuthMethod = 'web' | 'password';
 
 export interface ProviderCapabilities {
@@ -23,7 +23,7 @@ export interface SharePassCodeConstraint {
   characterSet: SharePassCodeCharacterSet;
   hint: string;
 }
-export type UnofficialShareScope = 'none' | 'all';
+export type UnofficialShareScope = 'none' | 'all' | 'folders';
 export interface ProviderDescriptor {
   nameSearch?: boolean;
   provider: CloudProvider;

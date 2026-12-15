@@ -415,7 +415,7 @@ pub(super) struct AuthorizationBinding {
 }
 
 impl AuthorizationBinding {
-    fn capture(
+    pub(super) fn capture(
         store: &impl CredentialStore,
         supervisor: &auth_supervisor::AuthSupervisor,
         provider: CloudProvider,
@@ -449,7 +449,7 @@ impl AuthorizationBinding {
 
     // The provider lock spans validation and publication. Window closure and
     // Agent cancellation may still occur on another thread during validation.
-    fn complete(
+    pub(super) fn complete(
         &self,
         store: &impl CredentialStore,
         supervisor: &auth_supervisor::AuthSupervisor,
@@ -500,7 +500,7 @@ pub(crate) async fn begin_authorization_for(
 ) -> Result<CloudAuthorization, QuarkError> {
     require_connected_provider(provider)?;
     if provider.uses_oauth() {
-        return begin_oauth_authorization(app, provider).await;
+        return begin_oauth_authorization(app, provider, owner).await;
     }
     // Providers without an official web sign-in use their own login form.
     if !provider_capabilities(provider).web {
@@ -1457,7 +1457,8 @@ fn bound_baidu_web_login_cannot_replace_another_or_newer_session() {
 fn task_reconnection_publishes_only_the_expected_account_even_after_logout() {
     let store = MemoryCredentialStore::default();
     let supervisor = auth_supervisor::AuthSupervisor::default();
-    for provider in [CloudProvider::Baidu, CloudProvider::Quark, CloudProvider::Tianyi] {
+    for provider in [CloudProvider::Baidu, CloudProvider::Quark, CloudProvider::Tianyi,
+        CloudProvider::Gdrive, CloudProvider::Onedrive] {
         let intended = "original-owner";
         supervisor.ready(&store, provider, Some(intended.into()), Some(CloudAuthMethod::Web), None).unwrap();
         supervisor.disconnect(&store, provider).unwrap();

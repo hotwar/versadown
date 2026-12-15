@@ -2596,7 +2596,7 @@ it('disables OneDrive sign-in with an explanation when this build has no applica
   expect(client.beginCloudAuthorization).not.toHaveBeenCalled();
 });
 
-it.each(['onedrive'] as const)('allows a fresh %s browser sign-in after token exchange times out', async provider => {
+it.each(['gdrive', 'onedrive'] as const)('allows a fresh %s browser sign-in after token exchange times out', async provider => {
   await setLocalePreference('en');
   try {
     const user = userEvent.setup();
@@ -2606,7 +2606,7 @@ it.each(['onedrive'] as const)('allows a fresh %s browser sign-in after token ex
         .mockRejectedValueOnce({ code: 'authorization_pending' })
         .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; })),
     });
-    const descriptor = onedriveCatalog(true).at(-1)!;
+    const descriptor = provider === 'gdrive' ? cloudCatalog.find(d => d.provider === provider)! : onedriveCatalog(true).at(-1)!;
     render(<NativeCloudManager descriptor={descriptor} provider={provider} client={client} restoreOnMount={false} />);
     const start = screen.getByRole('button', { name: t('cloud.webAuthorization') });
     await user.click(start);
@@ -2659,7 +2659,8 @@ it('offers only reading and downloading for a read-only drive such as OneDrive',
   // No virtual recycle bin / my-shares folders and no write actions.
   expect(screen.queryByText(t('cloud.recycleBin'))).not.toBeInTheDocument();
   expect(screen.queryByText(t('cloud.myShares'))).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: t('cloud.action.upload'), exact: true })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: t('ui.cloud.uploadFiles'), exact: true })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: t('ui.cloud.uploadFolder'), exact: true })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: t('cloud.action.newFolder') })).not.toBeInTheDocument();
   await user.pointer({ keys: '[MouseRight]', target: screen.getByText('报告.pdf') });
   const menu = await screen.findByRole('menu');
@@ -3162,6 +3163,33 @@ it('keeps the signed-in card and withholds profile details belonging to another 
   expect(screen.queryByRole('heading', { name: /别的账号/ })).not.toBeInTheDocument();
 });
 
+it('browses Google Drive read-only: shared folders instead of recycle bin and shares, no upload or editing', async () => {
+  const user = userEvent.setup();
+  const gdrive = cloudCatalog.find(d => d.provider === 'gdrive')!;
+  const readOnly = {
+    ...gdrive,
+    capabilities: { ...gdrive.capabilities, createDirectory: false, rename: false, move: false, copy: false, trash: false, delete: false, restore: false, upload: false, shareCreate: false, shareList: false, shareCancel: false },
+  };
+  const client = createCloudFake({
+    listCloudDirectory: vi.fn().mockResolvedValue({ id: 'root', items: [{ id: 'file-1', parentId: 'root', name: 'movie.mkv', kind: 'file', size: 2048 }] }),
+  });
+  render(<NativeCloudManager provider="gdrive" descriptor={readOnly} client={client} initialAccount={{ id: 'g', displayName: 'ada@example.com', provider: 'gdrive', authMethod: 'web' }} restoreOnMount={false} />);
+  expect(await screen.findByText('movie.mkv')).toBeVisible();
+  expect(screen.getByText('与我共享')).toBeVisible();
+  expect(screen.getByText('共享云端硬盘')).toBeVisible();
+  expect(screen.queryByText('回收站')).not.toBeInTheDocument();
+  expect(screen.queryByText('我的分享')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '上传文件', exact: true })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '上传文件夹', exact: true })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '新建目录' })).not.toBeInTheDocument();
+  // Selecting a file offers download but no delete or overflow menu.
+  await user.click(screen.getByText('movie.mkv'));
+  const toolbar = await screen.findByRole('toolbar', { name: /已选/ });
+  expect(within(toolbar).getByRole('button', { name: '下载' })).toBeVisible();
+  expect(within(toolbar).queryByRole('button', { name: '删除' })).not.toBeInTheDocument();
+  expect(within(toolbar).queryByRole('button', { name: '更多文件操作' })).not.toBeInTheDocument();
+});
+
 const incomingSharesId = '__versa_down_mega_incoming_shares__';
 const megaAccount = { id: 'm', displayName: 'me@example.com', provider: 'mega' as const, authMethod: 'password' as const };
 
@@ -3269,4 +3297,12 @@ it('keeps share creation failures in the active dialog feedback region', async (
   await user.click(within(dialog).getByRole('button', { name: '创建分享链接' }));
   expect(await within(dialog).findByRole('alert')).toHaveTextContent('分享服务不可用');
   expect(screen.getAllByRole('alert')).toHaveLength(1);
+});
+
+it('tells a Google build without sign-in credentials why it cannot connect', async () => {
+  const gdrive = cloudCatalog.find(d => d.provider === 'gdrive')!;
+  const unconfigured = { ...gdrive, authorizationConfigured: false };
+  render(<NativeCloudManager provider="gdrive" descriptor={unconfigured} client={createCloudFake()} restoreOnMount={false} />);
+  expect(await screen.findByRole('button', { name: '使用网页授权' })).toBeDisabled();
+  expect(screen.getByRole('status')).toHaveTextContent('未内置 Google Drive 的登录凭据');
 });
