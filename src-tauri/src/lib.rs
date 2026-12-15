@@ -774,6 +774,7 @@ pub fn run() -> i32 {
             cloud::commands::cloud_account,
             cloud::commands::cloud_account_capacity,
             cloud::commands::cloud_xunlei_account_profile,
+            cloud::commands::cloud_search_names,
             cloud::commands::cloud_list_directory,
             cloud::commands::cloud_create_share,
             cloud::commands::cloud_list_shares,

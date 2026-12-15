@@ -24,6 +24,12 @@ impl DriveOps for MegaDriver<'_> {
     fn storage_capacity(&mut self) -> Result<CloudStorageCapacity, CloudError> {
         self.client().storage_capacity()
     }
+    fn search_names(&mut self, keyword: &str, cursor: &str) -> Result<search::SearchPage, CloudError> {
+        if !cursor.is_empty() {
+            return Err(CloudError::InvalidResponse);
+        }
+        self.client().search_names(keyword)
+    }
     fn list_directory(&mut self, parent_id: &str) -> Result<CloudDirectory, CloudError> {
         self.client().list(parent_id)
     }

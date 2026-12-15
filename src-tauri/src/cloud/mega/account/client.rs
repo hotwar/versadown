@@ -244,6 +244,23 @@ impl<'a> MegaAccountClient<'a> {
             .with_incoming_shares(&listing.incoming_keys))
     }
 
+    /// Match decrypted node names in memory, restricted to the personal root.
+    pub(crate) fn search_names(&self, keyword: &str) -> Result<crate::cloud::search::SearchPage, QuarkError> {
+        let session = MegaSession::load(self.store)?;
+        let listing = self.listing(&session)?;
+        let keyring = Self::keyring(&session, &listing)?;
+        let root = drive_root(&listing)?;
+        let keyword = keyword.to_lowercase();
+        let mut result = crate::cloud::search::SearchPage::default();
+        result.partial = super::nodes::visit_drive(&listing, &keyring, |parent, node| {
+            if node.name.to_lowercase().contains(&keyword) {
+                let parent = if parent == root { special_ids().root } else { parent };
+                result.items.push(cloud_file(node, parent));
+            }
+        })?;
+        Ok(result)
+    }
+
     /// `parent_id` is the registry's id for the drive root, the recycle bin or
     /// the incoming shares, otherwise a node handle from an earlier listing.
     pub fn list(&self, parent_id: &str) -> Result<CloudDirectory, QuarkError> {

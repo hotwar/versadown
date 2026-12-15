@@ -2338,6 +2338,38 @@ impl<'a, T: CloudHttpTransport + ?Sized> BaiduClient<'a, T> {
         baidu_json(&response)
     }
 
+    pub(crate) fn search_names(&self, keyword: &str, cursor: &str) -> Result<super::search::SearchPage, QuarkError> {
+        use super::search::*;
+        let page = number(cursor)?;
+        let url = format!("{PAN}/api/search?web=1&recursion=1&order=time&desc=1&key={}&num={PAGE_SIZE}&page={page}&clienttype=0", encoded(keyword));
+        let value = self.personal_get(url, self.pan_headers(), None)?;
+        let list = value["list"].as_array().ok_or(QuarkError::InvalidResponse)?;
+        let mut result = SearchPage::default();
+        for file in list {
+            let path = required(file, "path")?;
+            let id = encode_reference(BaiduFileReference {
+                fsid: file.get("fs_id").or_else(|| file.get("fsid")).and_then(string_or_number).ok_or(QuarkError::InvalidResponse)?,
+                path: path.clone(),
+            })?;
+            let mut names: Vec<_> = path.split('/').filter(|s| !s.is_empty()).map(str::to_owned).collect();
+            let name = names.pop().ok_or(QuarkError::InvalidResponse)?;
+            let parent_id = if names.is_empty() { "/".to_owned() } else { String::new() };
+            result.paths.insert(id.clone(), names);
+            result.items.push(CloudFile {
+                id, parent_id, name,
+                kind: if baidu_is_directory(file) { "folder" } else { "file" }.into(),
+                size: file.get("size").and_then(Value::as_u64),
+                modified_at: file.get("server_mtime").and_then(string_or_number),
+            });
+        }
+        result.next = match value.get("has_more") {
+            Some(flag) if flag == true || flag == 1 => Some((page + 1).to_string()),
+            Some(flag) if flag == false || flag == 0 => None,
+            _ => next_number(page, list.len(), PAGE_SIZE, None),
+        };
+        Ok(result)
+    }
+
     pub fn directory(&self, parent: &str) -> Result<CloudDirectory, QuarkError> {
         self.list_directory(parent, false, |url| self.personal_get(url, self.pan_headers(), None))
     }

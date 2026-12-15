@@ -17,6 +17,9 @@ impl DriveOps for QuarkDriver<'_> {
     fn storage_capacity(&mut self) -> Result<CloudStorageCapacity, CloudError> {
         QuarkClient::new(cookie(&self.store)?, &self.http).storage_capacity()
     }
+    fn search_names(&mut self, keyword: &str, cursor: &str) -> Result<search::SearchPage, CloudError> {
+        QuarkClient::new(cookie(&self.store)?, &self.http).search_names(keyword, cursor)
+    }
     fn list_directory(&mut self, parent_id: &str) -> Result<CloudDirectory, CloudError> {
         let provider = CloudProvider::Quark;
         let store = &self.store;

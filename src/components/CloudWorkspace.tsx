@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type PointerEvent as ReactPointerEvent, type SetStateAction } from 'react';
+import { clearDriveIndex } from '../lib/cloudNameIndex';
+import type { CloudHit, SearchDrive } from '../lib/cloudSearch';
 import type { CloudAccount, CloudProvider, ProviderDescriptor, XunleiAccountProfile } from '../lib/cloudTypes';
 import { accountRecoveryAction, CloudManager, CloudManagerClient, errorMessage } from './CloudManager';
 import { useTranslation } from '../i18n';
@@ -12,6 +14,9 @@ export interface CloudWorkspaceProps {
   visible?: boolean;
   activePage: CloudWorkspacePage;
   onPageChange: Dispatch<SetStateAction<CloudWorkspacePage>>;
+  onSearchDrivesChange?(drives: readonly SearchDrive[]): void;
+  searchLocation?: CloudHit | null;
+  onReturnToSearch?(): void;
   onProvidersChange(providers: readonly ProviderDescriptor[]): void;
   onDownloadTask?(task: unknown): void;
   onOpenNetworkSettings?(): void;
@@ -69,7 +74,7 @@ function saveProviderCardOrder(order: readonly CloudProvider[]) {
 
 type AccountRecoveryError = { action: 'retry' | 'expired' | 'web'; message: string; network: boolean };
 
-export function CloudWorkspace({ authorizedAccount, visible = true, client, activePage, onPageChange, onProvidersChange, onDownloadTask, onOpenNetworkSettings, feedbackHost, privacyDownloadEnabled = false }: CloudWorkspaceProps) {
+export function CloudWorkspace({ authorizedAccount, visible = true, client, activePage, onPageChange, onProvidersChange, onSearchDrivesChange, searchLocation, onReturnToSearch, onDownloadTask, onOpenNetworkSettings, feedbackHost, privacyDownloadEnabled = false }: CloudWorkspaceProps) {
   const { t } = useTranslation();
   const [accounts, setAccounts] = useState<readonly CloudAccount[]>([]);
   const [catalog, setCatalog] = useState<readonly ProviderDescriptor[]>([]);
@@ -112,6 +117,12 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
   useEffect(() => { onProvidersChange(authorizedProviders); }, [authorizedProviders, onProvidersChange]);
 
   useEffect(() => {
+    onSearchDrivesChange?.(authorizedProviders.filter(d => d.capabilities.list).map(descriptor => ({
+      descriptor, accountId: accounts.find(a => a.provider === descriptor.provider)!.id,
+    })));
+  }, [accounts, authorizedProviders, onSearchDrivesChange]);
+
+  useEffect(() => {
     setVisitedAccounts(current => {
       const next = new Set(accounts.map(accountKey).filter(key => current.has(key) || key === activeKey));
       return next.size === current.size && [...next].every(key => current.has(key)) ? current : next;
@@ -126,6 +137,7 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
 
   function acceptAccount(account: CloudAccount, source: 'authorization' | 'recovery' = 'authorization') {
     if (source === 'authorization') {
+      clearDriveIndex(account.provider);
       // A new session is authoritative even when startup restoration is pending.
       advanceProviderRevision(account.provider);
       setPendingProviders(current => current.filter(provider => provider !== account.provider));
@@ -193,6 +205,7 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
         return next;
       });
       if (action === 'authorize') {
+        clearDriveIndex(provider);
         setAccounts(current => current.filter(account => account.provider !== provider));
         onPageChange(current => current === provider ? 'management' : current);
       }
@@ -255,6 +268,7 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
   }, [client, onPageChange]);
 
   function removeAccount(provider: CloudProvider) {
+    clearDriveIndex(provider);
     advanceProviderRevision(provider);
     setPendingProviders(current => current.filter(item => item !== provider));
     setAccounts((current) => current.filter((account) => account.provider !== provider));
@@ -453,6 +467,9 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
       provider={account.provider}
       client={client}
       initialAccount={account}
+      searchLocation={searchLocation?.drive.descriptor.provider === account.provider &&
+        searchLocation.drive.accountId === account.id ? searchLocation : null}
+      onReturnToSearch={onReturnToSearch}
       workspaceVisible={visible && accountKey(account) === activeKey}
       feedbackHost={feedbackHost}
       privacyDownloadEnabled={privacyDownloadEnabled}

@@ -452,6 +452,22 @@ fn nested_directories_use_own_and_share_keys() {
 }
 
 #[test]
+fn search_names_uses_one_encrypted_listing_for_files_and_folders() {
+    let http = drive_server();
+    let store = signed_in_store();
+    let cache = ListingCache::default();
+    let client = MegaAccountClient::new(&http, &store).with_cache(&cache);
+    let matches = client.search_names("NOTES 笔记").unwrap();
+    assert_eq!(matches.items.len(), 1);
+    assert_eq!(matches.items[0].parent_id, "DIRAAAAA");
+    let folders = client.search_names("documents").unwrap();
+    assert_eq!(folders.items[0].parent_id, "0");
+    assert_eq!(folders.items[0].kind, CloudFileKind::Folder);
+    assert_eq!(http.commands("f").len(), 1);
+    assert!(!http.all_traffic().contains("NOTES"));
+}
+
+#[test]
 fn walking_a_tree_fetches_the_node_listing_once_per_session() {
     let http = drive_server();
     let store = signed_in_store();

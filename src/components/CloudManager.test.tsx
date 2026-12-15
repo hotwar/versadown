@@ -17,6 +17,42 @@ function driveRow(name: string) {
   return row;
 }
 
+it.each(['列表', '缩略图'])('scrolls the committed search hit into view once in %s', async viewMode => {
+  const user = userEvent.setup();
+  const account = { id: 'ali', provider: 'aliyun', displayName: 'alice', authMethod: 'web' } as const;
+  const descriptor = cloudCatalog.find(d => d.provider === account.provider)!;
+  const file = { id: 'target', parentId: 'trips', kind: 'file', name: '行程.pdf' } as const;
+  const hit = { drive: { descriptor, accountId: account.id }, file, parents: [{ id: 'trips', name: '行程' }] };
+  const client = createCloudFake();
+  const props = { provider: account.provider, client, initialAccount: account, restoreOnMount: false };
+  const view = render(<CloudManager {...props} />);
+  await screen.findByText('报告.pdf');
+  await user.click(screen.getByRole('button', { name: viewMode, exact: true }));
+  const others = Array.from({ length: 60 }, (_, i) => ({ ...file, id: String(i), name: i + '.pdf' }));
+  client.listCloudDirectory.mockResolvedValueOnce({ id: 'trips', items: [...others, file] });
+  const scroll = vi.fn();
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll });
+  // The browser may run the next frame before React commits a large directory.
+  const frame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => { callback(0); return 1; });
+  try {
+    view.rerender(<CloudManager {...props} searchLocation={hit} />);
+    await screen.findByText(file.name);
+    const target = driveRow(file.name);
+    expect(target).toHaveAttribute('aria-selected', 'true');
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ block: 'center' }));
+    expect(scroll.mock.contexts[0]).toBe(target);
+    fireEvent.click(driveRow('0.pdf'));
+    fireEvent.click(target);
+    expect(scroll).toHaveBeenCalledTimes(1);
+  } finally {
+    frame.mockRestore();
+    if (original) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+  }
+});
+
 it('renders Lucide file and closed-folder icons in the drive list and thumbnails', async () => {
   const user = userEvent.setup();
   render(<CloudManager provider="xunlei" client={createCloudFake()} initialAccount={{ id: 'x-1', provider: 'xunlei', displayName: 'alice', authMethod: 'web' }} restoreOnMount={false} />);

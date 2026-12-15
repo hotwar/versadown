@@ -48,6 +48,7 @@ import { t, useTranslation } from './i18n';
 import { BrandWordmark } from './ui/BrandMark';
 import { Dialog, GlassActionButton, Icon, StatusRegion, TooltipProvider, useFeedback } from './ui';
 import { version } from '../src-tauri/tauri.conf.json';
+import type { CloudHit, SearchDrive } from './lib/cloudSearch';
 import { TaskSearchDialog } from './components/TaskSearchDialog';
 import { GettingStarted, guideDismissedKey } from './components/GettingStarted';
 import { CloudAuthorizationDialog } from './components/CloudAuthorizationDialog';
@@ -314,6 +315,8 @@ export function App() {
   }));
   const taskSorts = taskOrderPreferences.sorts;
   const taskOrders = taskOrderPreferences.orders;
+  const [searchDrives, setSearchDrives] = useState<readonly SearchDrive[]>([]);
+  const [searchLocation, setSearchLocation] = useState<CloudHit | null>(null);
   const [searchInput, setSearchInput] = useState('');
   const [headerPanel, setHeaderPanel] = useState<HeaderPanelMode>(null);
   const [settings, setSettings] = useState<AppSettings>(defaultSettings);
@@ -971,6 +974,9 @@ export function App() {
     });
     setDetailsTaskId((id) => id && findQueueTask(privacyVisibleTasks, id) ? id : null);
     if (!wasUnlocked) return;
+    setHeaderPanel(null);
+    setSearchLocation(null);
+    setSearchInput('');
     setConfirmation(null);
     setDuplicateQueue([]);
     setPendingPurgeTaskIds(null);
@@ -1606,6 +1612,19 @@ export function App() {
     }
   }
 
+  useEffect(() => {
+    if (searchLocation && (view !== 'cloud' || cloudPage !== searchLocation.drive.descriptor.provider ||
+      !searchDrives.includes(searchLocation.drive))) setSearchLocation(null);
+  }, [view, cloudPage, searchDrives, searchLocation]);
+
+  function revealCloudHit(hit: CloudHit) {
+    if (!searchDrives.includes(hit.drive)) return;
+    setSearchLocation({ ...hit });
+    setCloudPage(hit.drive.descriptor.provider);
+    setView('cloud');
+    setHeaderPanel(null);
+  }
+
   function selectSearchResult(task: QueueTask) {
     setSelectedTaskId(task.id);
     revealQueueTask(task.id, taskTabForSearchResult(task));
@@ -1775,8 +1794,8 @@ export function App() {
           <h1>{pageTitle}</h1>
           <div className="workspace-feedback" ref={setHeaderFeedbackHost} data-window-no-drag>{workspaceFeedback}</div>
           <div ref={searchDropTarget} className="workspace-top-actions" data-window-no-drag>
-            <GlassActionButton type="button" className="open-new" aria-label={t('ui.workspace.new')} data-tooltip={t('ui.workspace.new') + ' · ⌘/Ctrl+N'} aria-keyshortcuts="Meta+N Control+N" aria-haspopup="dialog" onClick={() => setNewDownloadOpen(true)}><Icon name="plus" size={14} />{t('ui.workspace.newShort')}</GlassActionButton>
             <button type="button" className="vd-secondary open-search" aria-label={t('ui.workspace.search')} data-tooltip={t('ui.workspace.search') + ' · ⌘/Ctrl+K'} aria-keyshortcuts="Meta+K Control+K" aria-haspopup="dialog" onClick={() => setHeaderPanel('search')}><Icon name="search" /></button>
+            <GlassActionButton type="button" className="open-new" aria-label={t('ui.workspace.new')} data-tooltip={t('ui.workspace.new') + ' · ⌘/Ctrl+N'} aria-keyshortcuts="Meta+N Control+N" aria-haspopup="dialog" onClick={() => setNewDownloadOpen(true)}><Icon name="plus" size={14} />{t('ui.workspace.new')}</GlassActionButton>
           </div>
           <div className="window-controls" aria-label={t('window.controls')}>
             <button aria-label={t('window.minimize')} title={t('window.minimize')} onClick={() => void runWindowAction('minimize')}><Icon name="minus" size={14} /></button>
@@ -1838,13 +1857,17 @@ export function App() {
             }))} />
           </section>
         </section>}
-        <section className="view-panel" hidden={view !== 'cloud'}><CloudWorkspace feedbackHost={view === 'cloud' ? pageFeedbackHost : null} visible={view === 'cloud'} authorizedAccount={authorizedAccount} client={cloudClient} activePage={cloudPage} onPageChange={setCloudPage} onProvidersChange={setAuthorizedCloudProviders} onDownloadTask={acceptCloudDownload} onOpenNetworkSettings={() => { setSettingsCategory('network'); setSettingsExpanded(true); setView('settings'); }} privacyDownloadEnabled={settings.privacyDownloadEnabled ?? false} /></section>
+        <section className="view-panel" hidden={view !== 'cloud'}><CloudWorkspace feedbackHost={view === 'cloud' ? pageFeedbackHost : null} visible={view === 'cloud'} authorizedAccount={authorizedAccount} client={cloudClient} activePage={cloudPage} onPageChange={setCloudPage} onProvidersChange={setAuthorizedCloudProviders}
+          onSearchDrivesChange={setSearchDrives} searchLocation={searchLocation} onReturnToSearch={() => setHeaderPanel('search')} onDownloadTask={acceptCloudDownload} onOpenNetworkSettings={() => { setSettingsCategory('network'); setSettingsExpanded(true); setView('settings'); }} privacyDownloadEnabled={settings.privacyDownloadEnabled ?? false} /></section>
         <section hidden={view !== 'settings'} className="view-panel settings-view-panel"><SettingsPanel feedbackHost={view === 'settings' ? pageFeedbackHost : null} category={settingsCategory} onCategoryChange={setSettingsCategory} hideNavigation initial={settings} onChange={saveSettings} directoryOptions={directoryOptions} browseDirectory={browseDownloadDirectory} browseVideoCookieFile={browseVideoCookieFile} saveAiSettings={saveAiConfiguration} loadAiModels={listAiModels} configurePrivacyDownload={savePrivacyConfiguration} configureAgentAccess={saveAgentConfiguration} /></section>
         {view === 'about' && <section className="view-panel about-view-panel" aria-label={t('about.title')}><button type="button" className="replay-guide" onClick={() => { setGuideVisible(true); setView('downloads'); }}>{t('ui.workspace.guideReplay')}</button><AboutPanel hideFeedback icon={resolvedTheme === 'dark' ? darkMintIcon : mintWhiteIcon} update={appUpdate} checkStatus={appUpdateStatus} openUpdateFailed={openUpdateFailed} onCheckUpdate={() => { void checkUpdates(); }} onOpenUpdate={(update) => { void openAppUpdate(update); }} /></section>}
         </div>
 
       </div>
-      <TaskSearchDialog open={headerPanel === 'search'} query={searchInput} tasks={taskSearchResults} onQuery={setSearchInput} onSelect={selectSearchResult} onClose={() => setHeaderPanel(null)} />
+      <TaskSearchDialog open={headerPanel === 'search'} query={searchInput} tasks={taskSearchResults} onQuery={setSearchInput} onSelect={selectSearchResult}
+        drives={searchDrives} searchNames={cloudClient.searchCloudNames} returning={!!searchLocation}
+        onReveal={revealCloudHit} onManage={() => { setCloudPage('management'); setView('cloud'); }}
+        onClose={() => { setHeaderPanel(null); setSearchLocation(null); }} />
       {authorizationDescriptor && <CloudAuthorizationDialog descriptor={authorizationDescriptor} client={cloudClient} onAuthorized={account => closeDraftAuthorization(account)} onClose={() => closeDraftAuthorization()} />}
       {confirmation && <ParseConfirmDialog key={confirmationGeneration.current} result={confirmation} downloadDirectory={effectiveDownloadDirectory(settings)} directoryOptions={directoryOptions} browseDirectory={browseDownloadDirectory} privacyEnabled={settings.privacyDownloadEnabled ?? false} onConfirm={confirm} onSelectionChange={(selectedIds) => setConfirmation((current) => current ? {
         ...current,

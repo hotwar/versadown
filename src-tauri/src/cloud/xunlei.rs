@@ -3291,7 +3291,7 @@ impl<'a, T: CloudHttpTransport> XunleiClient<'a, T> {
         }
     }
 
-    fn file(value: &Value, parent: &str) -> Result<CloudFile, QuarkError> {
+    pub(super) fn file(value: &Value, parent: &str) -> Result<CloudFile, QuarkError> {
         let kind = required(value, "kind")?;
         Ok(CloudFile {
             id: required(value, "id")?,

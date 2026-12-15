@@ -1,5 +1,7 @@
 import { FormEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { clearDriveIndex } from '../lib/cloudNameIndex';
+import { MY_SHARES_DIRECTORY_ID, type NameSearch, type CloudHit } from '../lib/cloudSearch';
 import { CloudCapacityController, formatCloudCapacity, type CloudCapacityViewState } from '../lib/cloudCapacity';
 import type { XunleiAccountProfile, CloudUploadAction, CloudUploadProgress } from '../lib/cloudTypes';
 import type { CloudAuthorizationStateEvent, CloudCapacityInvalidated } from '../lib/cloudTypes';
@@ -33,7 +35,8 @@ export interface CloudManagerClient {
   getXunleiAccountProfile?(): Promise<XunleiAccountProfile>;
   getCloudAccountCapacity?(provider: CloudProvider): Promise<import('../lib/cloudTypes').CloudAccountCapacity>;
   subscribeCloudCapacityInvalidated?(provider: CloudProvider, receive: (event: CloudCapacityInvalidated) => void): Promise<() => void>;
-  listCloudDirectory(provider: CloudProvider, parentId?: string): Promise<CloudDirectory>;
+  searchCloudNames?: NameSearch;
+  listCloudDirectory(provider: CloudProvider, parentId?: string, expectedAccountId?: string): Promise<CloudDirectory>;
   createCloudDirectory(provider: CloudProvider, parentId: string, name: string): Promise<CloudFile | void>;
   renameCloudFile(provider: CloudProvider, fileId: string, name: string): Promise<void>;
   moveCloudFiles(provider: CloudProvider, fileIds: string[], targetParentId: string): Promise<void>;
@@ -58,6 +61,8 @@ export interface CloudManagerClient {
 }
 
 export interface CloudManagerProps {
+  searchLocation?: CloudHit | null;
+  onReturnToSearch?(): void;
   descriptor: ProviderDescriptor;
   recoveryAuthorization?: 'expired' | 'web';
   provider: CloudProvider;
@@ -129,7 +134,6 @@ function cloudActionAvailable(action: CloudMenuAction, capabilities: ProviderCap
     default: return true;
   }
 }
-const MY_SHARES_DIRECTORY_ID = '__versa_down_my_shares__';
 
 const authorizationWatchdogMs = 10_000;
 
@@ -689,7 +693,7 @@ function CloudDestinationPicker({ action, provider, descriptor, client, excluded
   </div>, document.body);
 }
 
-export function CloudManager({ provider, descriptor, client = unavailableClient, initialAccount = null, recoveryAuthorization, onDownloadTask, authorizationOnly = false, restoreOnMount = true, showSessionActions = true, workspaceVisible = true, feedbackHost, privacyDownloadEnabled = false, authorizationCardDrag, onAccountAuthorized, onAccountLoggedOut }: CloudManagerProps) {
+export function CloudManager({ searchLocation, onReturnToSearch, provider, descriptor, client = unavailableClient, initialAccount = null, recoveryAuthorization, onDownloadTask, authorizationOnly = false, restoreOnMount = true, showSessionActions = true, workspaceVisible = true, feedbackHost, privacyDownloadEnabled = false, authorizationCardDrag, onAccountAuthorized, onAccountLoggedOut }: CloudManagerProps) {
   const { t } = useTranslation();
   const label = cloudProviderLabel(provider, t);
   const rootId = descriptor.rootDirectoryId;
@@ -749,6 +753,8 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
   const [createdShare, setCreatedShare] = useState<CloudShare | null>(null);
   const [destinationAction, setDestinationAction] = useState<DestinationAction | null>(null);
   const directoryRequestSequence = useRef(0);
+  const lastReveal = useRef<CloudHit | null>(null);
+  const pendingRevealScroll = useRef<CloudHit | null>(null);
   const authorizationCompletionInFlight = useRef<number | null>(null);
   const webAuthorizationActive = useRef(false);
   const authorizationGeneration = useRef(0);
@@ -795,6 +801,18 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
     observer.observe(list);
     return () => observer.disconnect();
   }, [directoryState]);
+
+  // A frame scheduled from the network response can precede React's commit.
+  // Consume the reveal only once the selected row is in the visible workspace.
+  useLayoutEffect(() => {
+    const hit = pendingRevealScroll.current;
+    if (!hit || hit !== searchLocation || !workspaceVisible || directoryState !== 'ready' ||
+      selectedIds.length !== 1 || selectedIds[0] !== hit.file.id) return;
+    const row = fileListRef.current?.querySelector('[data-cloud-file-row][aria-selected="true"]');
+    if (!row) return;
+    pendingRevealScroll.current = null;
+    row.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+  }, [directory, directoryState, searchLocation, selectedIds, workspaceVisible]);
 
   function queueAuthorizationContinuation(name: string, resume: () => Promise<void>, message: string, options?: { accountId?: string; showOperation?: boolean; directoryRead?: boolean; bindUploadAccount?: boolean }) {
     const accountId = options?.accountId ?? activeAccount?.id;
@@ -937,15 +955,20 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
     return () => { current = false; };
   }, [activeAccount?.id, authorizationOnly, client, provider]);
 
-  useEffect(() => () => { directoryRequestSequence.current += 1; }, [client, provider]);
+  useEffect(() => () => {
+    directoryRequestSequence.current += 1;
+    lastReveal.current = null;
+  }, [client, provider]);
 
   async function loadDirectory(
     account: CloudAccount,
     parentId: string,
     nextBreadcrumbs: readonly Breadcrumb[],
-    purpose: 'browse' | 'confirmUpload' = 'browse'
+    purpose: 'browse' | 'confirmUpload' = 'browse',
+    reveal?: CloudHit
   ) {
     const requestId = ++directoryRequestSequence.current;
+    pendingRevealScroll.current = null;
     if (purpose === 'browse') {
       if (pendingAuthorizationAction.current?.directoryRead) {
         pendingAuthorizationAction.current = null;
@@ -959,6 +982,23 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
     setContextMenu(null);
     selectionAnchor.current = null;
     try {
+      // Baidu search supplies a path but its folder operations require real
+      // fsids. Resolve just the ancestors of the selected hit, never the tree.
+      if (reveal && reveal.parents.some(parent => !parent.id)) {
+        const resolved = [nextBreadcrumbs[0]];
+        let currentId = rootId;
+        for (const parent of reveal.parents) {
+          const directory = await client.listCloudDirectory(provider, currentId, reveal.drive.accountId);
+          if (requestId !== directoryRequestSequence.current) return null;
+          const folder = directory.items.find(f => f.kind === 'folder' && f.name === parent.name);
+          if (!folder) throw { code: 'source_file_missing', message: t('search.moved') };
+          resolved.push({ id: folder.id, name: folder.name });
+          currentId = folder.id;
+        }
+        if (reveal.file.kind === 'folder') resolved.push({ id: reveal.file.id, name: reveal.file.name });
+        nextBreadcrumbs = resolved;
+        parentId = resolved.at(-1)!.id;
+      }
       const next = parentId === MY_SHARES_DIRECTORY_ID
         ? { id: MY_SHARES_DIRECTORY_ID, items: (await client.listCloudShares(provider)).map((share) => ({
           id: `__versa_down_share__:${share.id}`,
@@ -970,7 +1010,8 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
           shareUrl: share.url,
           sharePassCode: share.passCode,
         })) }
-        : await client.listCloudDirectory(provider, parentId);
+        : reveal ? await client.listCloudDirectory(provider, parentId, reveal.drive.accountId)
+          : await client.listCloudDirectory(provider, parentId);
       if (requestId !== directoryRequestSequence.current) return null;
       const incomingSharesId = descriptor.incomingSharesDirectoryId;
       const rootItems = parentId === rootId
@@ -982,6 +1023,13 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
       const items = rootItems;
       const visibleDirectory = { ...next, items };
       setDirectory(visibleDirectory);
+      if (reveal?.file.kind === 'file') {
+        if (items.some(item => item.id === reveal.file.id)) {
+          selectionAnchor.current = reveal.file.id;
+          pendingRevealScroll.current = reveal;
+          setSelectedIds([reveal.file.id]);
+        } else setOperation({ kind: 'error', message: t('search.moved') });
+      }
       setBreadcrumbs(nextBreadcrumbs);
       setDirectoryState(items.some(item => item.id !== descriptor.recycleBinDirectoryId && item.id !== MY_SHARES_DIRECTORY_ID) ? 'ready' : 'empty');
       return visibleDirectory;
@@ -1103,8 +1151,30 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
   }
 
   useEffect(() => {
-    if (!authorizationOnly && activeAccount && directoryState === 'idle') void loadDirectory(activeAccount, rootId, [{ id: rootId, name: t('cloud.root') }]);
-  }, [activeAccount, authorizationOnly, directoryState]);
+    if (!searchLocation && !authorizationOnly && activeAccount && directoryState === 'idle') {
+      void loadDirectory(activeAccount, rootId, [{ id: rootId, name: t('cloud.root') }]);
+    }
+  }, [activeAccount, authorizationOnly, directoryState, searchLocation]);
+
+  useEffect(() => {
+    if (!searchLocation) { lastReveal.current = null; return; }
+    if (!activeAccount || operationBusy || !workspaceVisible || lastReveal.current === searchLocation ||
+      activeAccount.id !== searchLocation.drive.accountId || provider !== searchLocation.drive.descriptor.provider) return;
+    // StrictMode replays mount effects on a drive's first visit. Only the
+    // surviving effect should consume the hit and start the directory read.
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      lastReveal.current = searchLocation;
+      const { file, parents } = searchLocation;
+      const path = [{ id: rootId, name: t('cloud.root') }, ...parents];
+      if (file.kind === 'folder') path.push({ id: file.id, name: file.name });
+      setOperation(null);
+      setUploadResult(null);
+      void loadDirectory(activeAccount, path.at(-1)!.id, path, 'browse', searchLocation);
+    });
+    return () => { cancelled = true; };
+  }, [activeAccount, client, operationBusy, provider, searchLocation, workspaceVisible]);
 
   useEffect(() => {
     if (authorizationOnly || !restoreOnMount) return;
@@ -1326,6 +1396,7 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
     setOperation({ kind: 'working', message: t('cloud.operation.working', { name: operationLabel }) });
     try {
       const result = await action();
+      if (refresh) clearDriveIndex(provider);
       if (name.startsWith('上传') && isCloudUploadOutcome(result)) {
         if (!result.cancelled && result.uploaded.length === 0 && result.failures.length === 0) {
           setOperation(null);
@@ -1876,6 +1947,8 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
     {operationStatus()}
     <div className="cloud-filebar">
       <div className="cloud-pathbar">
+        {searchLocation && <button type="button" className="cloud-icon-button" aria-label={t('search.back')}
+          data-tooltip={t('search.back')} onClick={onReturnToSearch}><Icon name="chevronLeft" size={15} /></button>}
         <div className="cloud-breadcrumbs" role="navigation" aria-label={t('cloud.currentDirectory', { name: breadcrumbs.at(-1)?.name ?? '' })}>{breadcrumbs.map((crumb, index) => <span key={`${crumb.id}-${index}`}><button title={crumb.name} aria-current={index === breadcrumbs.length - 1 ? 'page' : undefined} disabled={index === breadcrumbs.length - 1 || operationBusy} onClick={() => navigateToDirectory(crumb.id, breadcrumbs.slice(0, index + 1))}>{crumb.name}</button>{index < breadcrumbs.length - 1 && <Icon name="chevronRight" size={12} />}</span>)}</div>
       </div>
     <div className="vd-cloud-selection" hidden={!selected.length} role="toolbar" aria-label={t('cloud.selectedFileActions', { count: selected.length })}>
@@ -1998,7 +2071,18 @@ export function CloudManager({ provider, descriptor, client = unavailableClient,
     {contextMenu && <CloudContextMenu capabilities={descriptor.capabilities} state={contextMenu} selectedCount={selected.length} recycleBin={isRecycleBin} readOnlyDirectory={isReadOnlyDirectory} virtualDirectory={contextMenu.kind === 'selection' && isVirtualDirectoryItem(contextMenu.item)} myShares={isMyShares} canUpdateSharePassCode={Boolean(descriptor.capabilities.shareUpdatePassCode)} onClose={() => setContextMenu(null)} onAction={runContextAction} />}
     {selectionMenuAnchor && selectionOverflowItems.length > 0 && <CloudSelectionOverflowMenu items={selectionOverflowItems} anchor={selectionMenuAnchor} disabled={Boolean(operationBusy)} onClose={() => setSelectionMenuAnchor(null)} onAction={runSelectionOverflowAction} />}
     {shareItems && <CloudShareDialog provider={provider} items={shareItems} share={createdShare} busy={operationBusy} notice={operation} linkOnly={descriptor.capabilities.shareConfigurable === false} sharePassCodeConstraint={descriptor.sharePassCodeConstraint} onUpdatePassCode={descriptor.capabilities.shareUpdatePassCode ? updateSharePassCode : undefined} onCreate={submitCloudShare} onCopy={copyShareLink} onClose={() => { setShareItems(null); setCreatedShare(null); }} />}
-    {destinationAction && <CloudDestinationPicker action={destinationAction} descriptor={descriptor} provider={provider} client={client} excludedIds={selectedIds} onOfficialWebAuthorizationRequired={(error) => { const action = destinationAction; setDestinationAction(null); queueAuthorizationContinuation(`选择${action === 'copy' ? '复制' : '移动'}目标`, async () => { setDestinationAction(action); }, errorMessage(error, `读取${action === 'copy' ? '复制' : '移动'}目标目录需要网页验证。`)); }} onClose={() => setDestinationAction(null)} onChoose={(targetParentId) => { const action = destinationAction; const sourceIds = selectedIds.slice(); setDestinationAction(null); if (action === 'move') void runOperation('移动', () => client.moveCloudFiles(provider, sourceIds, targetParentId), true, undefined, (directory) => sourceIds.every((id) => !directory.items.some((item) => item.id === id))); else void runOperation('复制', () => client.copyCloudFiles(provider, sourceIds, targetParentId)); }} />}
+    {destinationAction && <CloudDestinationPicker action={destinationAction} descriptor={descriptor} provider={provider} client={client} excludedIds={selectedIds} onOfficialWebAuthorizationRequired={(error) => { const action = destinationAction; setDestinationAction(null); queueAuthorizationContinuation(`选择${action === 'copy' ? '复制' : '移动'}目标`, async () => { setDestinationAction(action); }, errorMessage(error, `读取${action === 'copy' ? '复制' : '移动'}目标目录需要网页验证。`)); }} onClose={() => setDestinationAction(null)} onChoose={(targetParentId) => {
+      const action = destinationAction;
+      const sourceIds = selectedIds.slice();
+      setDestinationAction(null);
+      const transfer = async () => {
+        if (action === 'move') await client.moveCloudFiles(provider, sourceIds, targetParentId);
+        else await client.copyCloudFiles(provider, sourceIds, targetParentId);
+        clearDriveIndex(provider);
+      };
+      if (action === 'move') void runOperation('移动', transfer, true, undefined, (directory) => sourceIds.every((id) => !directory.items.some((item) => item.id === id)));
+      else void runOperation('复制', transfer);
+    }} />}
   </section>;
 }
 

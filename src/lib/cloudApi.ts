@@ -73,13 +73,15 @@ export async function subscribeCloudCapacityInvalidated(provider: CloudProvider,
     }
   };
 }
-export async function listCloudDirectory(provider: CloudProvider, parentId?: string): Promise<CloudDirectory> {
+export const searchCloudNames: import('./cloudSearch').NameSearch = (provider, expectedAccountId, keyword, cursor) =>
+  invoke('cloud_search_names', { provider, expectedAccountId, keyword, cursor });
+export async function listCloudDirectory(provider: CloudProvider, parentId?: string, expectedAccountId?: string): Promise<CloudDirectory> {
   if (parentId === undefined) {
     const descriptor = (await getCloudProviderCatalog()).find(item => item.provider === provider);
     if (!descriptor) throw { code: 'provider_unsupported', message: '网盘目录中没有此服务商' };
     parentId = descriptor.rootDirectoryId;
   }
-  return invoke<CloudDirectory>('cloud_list_directory', { provider, parentId });
+  return invoke<CloudDirectory>('cloud_list_directory', { provider, parentId, ...(expectedAccountId === undefined ? {} : { expectedAccountId }) });
 }
 export const createCloudDirectory = (provider: CloudProvider, parentId: string, name: string) => invoke<CloudFile>('cloud_create_directory', { provider, parentId, name });
 export const renameCloudFile = (provider: CloudProvider, fileId: string, name: string) => invoke<void>('cloud_rename', { provider, fileId, name });

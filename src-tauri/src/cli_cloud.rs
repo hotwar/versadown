@@ -94,7 +94,7 @@ async fn prepare(app:&AppHandle,input:&CloudPrepareInput)->CodeResult<CloudPrepa
             }
             validate_target(app,&target).await?;
             let (_,_,id,_,_)=target_fields(&target)?;
-            let listing=crate::cloud::commands::cloud_list_directory(app.clone(),provider,id.to_owned()).await.map_err(cloud_code)?;
+            let listing=crate::cloud::commands::cloud_list_directory(app.clone(),provider,id.to_owned(),Some(account.to_owned())).await.map_err(cloud_code)?;
             if listing.items.iter().any(|f|names.contains(&f.name.to_lowercase())){return Err("FILE_CONFLICT")}
             plan.targets.push(target);
         }

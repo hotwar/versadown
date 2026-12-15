@@ -92,6 +92,9 @@ impl DriveOps for UcDriver<'_> {
     fn storage_capacity(&mut self) -> Result<CloudStorageCapacity, CloudError> {
         with_uc_client(&self.store, &self.http, |client| client.storage_capacity())
     }
+    fn search_names(&mut self, keyword: &str, cursor: &str) -> Result<search::SearchPage, CloudError> {
+        with_uc_client(&self.store, &self.http, |client| client.search_names(keyword, cursor))
+    }
     fn list_directory(&mut self, parent_id: &str) -> Result<CloudDirectory, CloudError> {
         let provider = CloudProvider::Uc;
         let store = &self.store;

@@ -24,6 +24,7 @@ export interface SharePassCodeConstraint {
   hint: string;
 }
 export interface ProviderDescriptor {
+  nameSearch?: boolean;
   provider: CloudProvider;
   /** False for providers that only serve public share links: no sign-in, no personal drive. */
   account: boolean;

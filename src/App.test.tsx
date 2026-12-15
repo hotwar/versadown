@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { StrictMode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import { App } from './App';
@@ -25,6 +26,7 @@ const cloudApiMocks = vi.hoisted(() => ({
   })),
   subscribeCloudCapacityInvalidated: vi.fn().mockResolvedValue(() => {}),
   listCloudDirectory: vi.fn(),
+  searchCloudNames: vi.fn(),
   createCloudDirectory: vi.fn(),
   renameCloudFile: vi.fn(),
   moveCloudFiles: vi.fn(),
@@ -110,8 +112,13 @@ it('adds a sidebar cloud submenu after authorization and removes it after logout
 it('renders the compact download-manager layout without browser navigation controls', async () => {
   render(<App />);
   expect(screen.getByRole('heading', { name: '下载任务', level: 1 })).toBeVisible();
-  expect(screen.getByRole('button', { name: '新建下载', exact: true })).toBeVisible();
-  expect(screen.getByRole('button', { name: '搜索任务', exact: true })).toBeVisible();
+  const create = screen.getByRole('button', { name: '新建下载', exact: true });
+  const search = screen.getByRole('button', { name: '搜索任务', exact: true });
+  expect(create).toBeVisible();
+  expect(create).toHaveTextContent('新建下载');
+  expect(search).toBeVisible();
+  expect(search.nextElementSibling).toBe(create);
+  expect(create).toBe(create.closest('.workspace-top-actions')?.lastElementChild);
   expect(screen.getByRole('tab', { name: /全部/ })).toBeVisible();
   expect(screen.getByRole('tab', { name: /下载中/ })).toBeVisible();
   expect(screen.getByRole('tab', { name: /完成/ })).toBeVisible();
@@ -282,4 +289,149 @@ it('opens task details from either its name or context-menu command', async () =
   await user.click(screen.getByRole('button', { name: '关闭任务详情' }));
   await user.click(search);
   expect(screen.getByRole('dialog', { name: '搜索任务' })).toBeVisible();
+});
+
+it('searches only connected drives, switches without fetching again and reveals a nested file', async () => {
+  const user = userEvent.setup();
+  const list = cloudApiMocks.listCloudDirectory;
+  list.mockClear();
+  cloudApiMocks.downloadCloudFile.mockClear();
+  cloudApiMocks.getCloudAccount.mockImplementation(async (provider: string) => {
+    if (!['quark', 'baidu'].includes(provider)) throw { code: 'not_authorized' };
+    return { provider, id: provider + '-account', displayName: provider, authMethod: 'web' };
+  });
+  const search = cloudApiMocks.searchCloudNames;
+  search.mockReset().mockImplementation(async (provider: string, _id: string, keyword: string) => ({
+    items: keyword === '报告'
+      ? [{ id: 'same', parentId: provider === 'quark' ? 'nested' : '/', name: '报告.pdf', kind: 'file' }]
+      : provider === 'quark' ? [{ id: 'nested', parentId: '0', name: '项目文档', kind: 'folder' }] : [],
+  }));
+  list.mockImplementation(async (_provider: string, id: string) => ({
+    id, items: [{ id: 'same', parentId: id, name: '报告.pdf', kind: 'file' }],
+  }));
+  render(<App />);
+  await screen.findByRole('button', { name: '百度网盘' });
+  await user.click(screen.getByRole('button', { name: '搜索任务' }));
+  const input = screen.getByRole('searchbox');
+  await user.type(input, 'https://example.org/a?token=private');
+  const dialog = within(screen.getByRole('dialog'));
+  await user.click(dialog.getByRole('button', { name: '我的网盘' }));
+  expect(search).not.toHaveBeenCalled();
+  await user.click(dialog.getByRole('button', { name: '下载任务' }));
+  await user.clear(input);
+  await user.type(input, '报告');
+  expect(list).not.toHaveBeenCalled();
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '我的网盘' }));
+  const panel = within(screen.getByRole('dialog', { name: '搜索我的网盘' }));
+  await waitFor(() => expect(panel.getAllByText('报告.pdf')).toHaveLength(2));
+  expect(search).toHaveBeenCalledTimes(2);
+  expect(search).toHaveBeenCalledWith('baidu', 'baidu-account', '报告', '');
+  expect(search).toHaveBeenCalledWith('quark', 'quark-account', '报告', '');
+  await user.click(panel.getByRole('button', { name: /百度网盘/ }));
+  expect(panel.queryByText(/…/)).toBeNull();
+  await user.click(panel.getByRole('button', { name: /夸克网盘/ }));
+  expect(panel.getByText(/…/)).toBeVisible();
+  expect(list).not.toHaveBeenCalled();
+  expect(search).toHaveBeenCalledTimes(2);
+  await user.keyboard('{Enter}');
+  expect(await screen.findByRole('treeitem', { name: /报告.pdf/ })).toHaveAttribute('aria-selected', 'true');
+  expect(list).toHaveBeenCalledWith('quark', 'nested', 'quark-account');
+  await user.click(screen.getByRole('button', { name: '返回搜索结果' }));
+  expect(screen.getByRole('searchbox')).toHaveValue('报告');
+  const reopened = within(screen.getByRole('dialog'));
+  expect(reopened.getByRole('button', { name: /夸克网盘/ })).toHaveAttribute('aria-pressed', 'true');
+  expect(list).toHaveBeenCalledTimes(1);
+  await user.clear(screen.getByRole('searchbox'));
+  await user.type(screen.getByRole('searchbox'), '文档');
+  expect(list).toHaveBeenCalledTimes(1);
+  await user.keyboard('{Enter}');
+  await user.click(await reopened.findByText('项目文档'));
+  expect(await screen.findByRole('navigation', { name: '当前目录：项目文档' })).toBeVisible();
+  expect(list).toHaveBeenLastCalledWith('quark', 'nested', 'quark-account');
+  expect(cloudApiMocks.downloadCloudFile).not.toHaveBeenCalled();
+});
+
+it.each(['file', 'folder'])('opens an unvisited Aliyun drive from a %s hit on the first click in StrictMode', async kind => {
+  const user = userEvent.setup();
+  cloudApiMocks.getCloudAccount.mockImplementation(async (provider: string) => {
+    if (provider !== 'aliyun') throw { code: 'not_authorized' };
+    return { provider, id: 'ali-account', displayName: provider, authMethod: 'web' };
+  });
+  const file = { id: 'f', name: '行程.pdf', kind: 'file', parentId: 'trips' };
+  const target = kind === 'file' ? file : { id: 'trips', name: '行程资料', kind, parentId: 'root' };
+  cloudApiMocks.searchCloudNames.mockReset().mockResolvedValue({ items: [target] });
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const list = cloudApiMocks.listCloudDirectory.mockReset().mockImplementation(async () => {
+    await pending;
+    return { id: 'trips', items: [file] };
+  });
+  render(<StrictMode><App /></StrictMode>);
+  await screen.findByRole('button', { name: '阿里云盘' });
+  await user.click(screen.getByRole('button', { name: '搜索任务' }));
+  const panel = within(screen.getByRole('dialog'));
+  await user.type(panel.getByRole('searchbox'), '行程');
+  await user.click(panel.getByRole('button', { name: '我的网盘' }));
+  const hit = await panel.findByText(target.name);
+  expect(list).not.toHaveBeenCalled();
+  await user.click(hit);
+  expect(list.mock.calls).toEqual([['aliyun', 'trips', 'ali-account']]);
+  await act(async () => { finish(); });
+  const row = screen.getByRole('treeitem', { name: /行程.pdf/ });
+  expect(row).toBeVisible();
+  if (kind === 'file') expect(row).toHaveAttribute('aria-selected', 'true');
+  else expect(screen.getByRole('navigation', { name: '当前目录：行程资料' })).toBeVisible();
+  expect(list).toHaveBeenCalledTimes(1);
+});
+
+it('automatically pages web search on multiple drives without a directory scan', async () => {
+  const user = userEvent.setup();
+  cloudApiMocks.getCloudAccount.mockImplementation(async (provider: string) => {
+    if (!['quark', 'uc'].includes(provider)) throw { code: 'not_authorized' };
+    return { provider, id: provider + '-account', displayName: provider, authMethod: 'web' };
+  });
+  const list = cloudApiMocks.listCloudDirectory;
+  list.mockClear();
+  const search = cloudApiMocks.searchCloudNames;
+  search.mockReset().mockImplementation(async (_provider: string, _id: string, _query: string, token: string) =>
+    token === '' ? { items: [], next: 'p2' } : { items: [{ id: 'end', parentId: '0', name: 'last.txt', kind: 'file' }] });
+  render(<App />);
+  await screen.findByRole('button', { name: /UC网盘|UC 网盘/ });
+  await user.click(screen.getByRole('button', { name: '搜索任务' }));
+  const panel = within(screen.getByRole('dialog'));
+  await user.click(panel.getByRole('button', { name: '我的网盘' }));
+  await user.type(panel.getByRole('searchbox'), 'last{Enter}');
+  expect(panel.queryByText('全部继续搜索')).toBeNull();
+  await waitFor(() => expect(panel.getAllByText('last.txt')).toHaveLength(2));
+  expect(list).not.toHaveBeenCalled();
+  expect(search).toHaveBeenCalledTimes(4);
+});
+
+it('reveals a native Baidu match by resolving only its ancestors after selection', async () => {
+  const user = userEvent.setup();
+  cloudApiMocks.getCloudAccount.mockImplementation(async (provider: string) => {
+    if (provider !== 'baidu') throw { code: 'not_authorized' };
+    return { provider, id: 'baidu-account', displayName: provider, authMethod: 'web' };
+  });
+  const list = cloudApiMocks.listCloudDirectory;
+  list.mockClear();
+  const file = { id: 'f', name: '报价.pdf', kind: 'file' };
+  list.mockImplementation(async (_provider: string, id: string) => ({
+    id, items: id === '/' ? [{ id: 'docs', name: '资料', parentId: '/', kind: 'folder' }] : [{ ...file, parentId: id }],
+  }));
+  const search = cloudApiMocks.searchCloudNames;
+  search.mockClear();
+  search.mockResolvedValueOnce({ items: [{ ...file, parentId: '' }], paths: { f: ['资料'] } });
+  render(<StrictMode><App /></StrictMode>);
+  await screen.findByRole('button', { name: '百度网盘' });
+  await user.click(screen.getByRole('button', { name: '搜索任务' }));
+  const panel = within(screen.getByRole('dialog'));
+  await user.type(panel.getByRole('searchbox'), '报价');
+  await user.click(panel.getByRole('button', { name: '我的网盘' }));
+  const hit = await panel.findByText('报价.pdf');
+  expect(search).toHaveBeenCalledWith('baidu', 'baidu-account', '报价', '');
+  expect(list).not.toHaveBeenCalled();
+  await user.click(hit);
+  expect(await screen.findByRole('treeitem', { name: /报价.pdf/ })).toHaveAttribute('aria-selected', 'true');
+  expect(list.mock.calls).toEqual([['baidu', '/', 'baidu-account'], ['baidu', 'docs', 'baidu-account']]);
 });
