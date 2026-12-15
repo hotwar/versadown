@@ -213,3 +213,28 @@ it('asks for a file selection without implying that parsed metadata is still loa
   expect(screen.queryByText('正在获取文件信息…')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: /立即下载 0/ })).toBeDisabled();
 });
+
+describe('unofficial share interface notice', () => {
+  const shareResult = (provider: string) => ({ ...result, taskId: `cloud-share://${provider}/plan/entry`, processing: [] });
+  const catalogWith = (provider: string, scope: 'none' | 'all') => cloudCatalog.map((descriptor) => ({ ...descriptor, publicSharesUnofficial: descriptor.provider === provider ? scope : 'none' as const }));
+  const renderShare = (value: ReturnType<typeof shareResult>) => render(<ParseConfirmDialog result={value} onConfirm={() => {}} onSelectionChange={() => {}} onClose={() => {}} />);
+
+  it('notes every share of a provider declared unofficial for all shares', async () => {
+    cloudApi.getCloudProviderCatalog.mockResolvedValue(catalogWith('quark', 'all'));
+    renderShare(shareResult('quark'));
+    expect(await screen.findByText('非官方接口，可能失效')).toBeVisible();
+  });
+
+  it('shows nothing for providers without the declaration or for non-share tasks', async () => {
+    renderShare(shareResult('quark'));
+    await waitFor(() => expect(cloudApi.getCloudProviderCatalog).toHaveBeenCalled());
+    expect(screen.queryByText('非官方接口，可能失效')).not.toBeInTheDocument();
+  });
+
+  it('stays quiet when the catalog cannot be read', async () => {
+    cloudApi.getCloudProviderCatalog.mockRejectedValue(new Error('offline'));
+    renderShare(shareResult('quark'));
+    await waitFor(() => expect(cloudApi.getCloudProviderCatalog).toHaveBeenCalled());
+    expect(screen.queryByText('非官方接口，可能失效')).not.toBeInTheDocument();
+  });
+});

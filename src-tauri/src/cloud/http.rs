@@ -184,7 +184,7 @@ fn cloud_proxy_route() -> Result<ProxyRoute, QuarkError> {
 
 /// Loopback traffic never goes through a proxy; `NO_PROXY` entries are honoured
 /// too, because an explicit `Proxy::all` otherwise ignores them.
-fn proxy_bypass() -> Option<reqwest::NoProxy> {
+pub(super) fn proxy_bypass() -> Option<reqwest::NoProxy> {
     let configured = std::env::var("NO_PROXY")
         .or_else(|_| std::env::var("no_proxy"))
         .unwrap_or_default();
@@ -224,6 +224,14 @@ impl ReqwestTransport {
                     })?
                     .no_proxy(proxy_bypass()),
             );
+        }
+        #[cfg(target_os = "macos")]
+        if *route == ProxyRoute::System {
+            for proxy in crate::network_proxy::macos_http_proxies()
+                .map_err(|_| QuarkError::Transport("代理配置无效".into()))?
+            {
+                builder = builder.proxy(proxy.no_proxy(proxy_bypass()));
+            }
         }
         builder.build().map_err(|error| {
             diagnostics::record_transport("unknown", "client_init", &error);

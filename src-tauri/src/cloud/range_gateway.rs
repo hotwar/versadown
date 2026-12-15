@@ -261,7 +261,14 @@ impl RangeGateway {
             // system proxy does not exclude loopback addresses.
             ProxyRoute::Direct => builder = builder.no_proxy(),
             ProxyRoute::System if loopback => builder = builder.no_proxy(),
-            ProxyRoute::System => {}
+            ProxyRoute::System => {
+                #[cfg(target_os = "macos")]
+                for proxy in crate::network_proxy::macos_http_proxies()
+                    .map_err(|_| GatewayError::InvalidProxy)?
+                {
+                    builder = builder.proxy(proxy.no_proxy(super::http::proxy_bypass()));
+                }
+            }
         }
         let client = builder.build().map_err(|_| GatewayError::Transport)?;
         let mut targets = self.shared.targets.write().unwrap();

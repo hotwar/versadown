@@ -756,6 +756,8 @@ export function CloudManager({ searchLocation, onReturnToSearch, provider, descr
   const lastReveal = useRef<CloudHit | null>(null);
   const pendingRevealScroll = useRef<CloudHit | null>(null);
   const authorizationCompletionInFlight = useRef<number | null>(null);
+  const browserOAuth = provider === 'onedrive';
+  const [exchangingCode, setExchangingCode] = useState(false);
   const webAuthorizationActive = useRef(false);
   const authorizationGeneration = useRef(0);
   const authorizationRegistered = useRef(false);
@@ -1281,7 +1283,7 @@ export function CloudManager({ searchLocation, onReturnToSearch, provider, descr
       if (!webAuthorizationActive.current || generation !== authorizationGeneration.current) return;
       authorizationRegistered.current = true;
       setWebAuthorization(authorization);
-      setAuthorizationStatus(authorization.instructions);
+      setAuthorizationStatus(shareFailureMessage(authorization.instructions) ?? authorization.instructions);
       if (authorizationWakePending.current) authorizationWake.current?.();
     } catch (error) {
       if (generation !== authorizationGeneration.current) return;
@@ -1299,6 +1301,7 @@ export function CloudManager({ searchLocation, onReturnToSearch, provider, descr
     const generation = authorizationGeneration.current;
     if (!webAuthorizationActive.current || !authorizationRegistered.current || authorizationCompletionInFlight.current === generation) return;
     authorizationCompletionInFlight.current = generation;
+    if (browserOAuth) setExchangingCode(true);
     try {
       const account = await client.completeCloudAuthorization(provider);
       if (!webAuthorizationActive.current || generation !== authorizationGeneration.current) return;
@@ -1312,14 +1315,23 @@ export function CloudManager({ searchLocation, onReturnToSearch, provider, descr
         return;
       }
       const boundUpload = pendingAuthorizationAction.current?.bindUploadAccount;
+      // Loopback OAuth consumes the one-time authorization code before the
+      // network exchange. Only authorization_pending can still be polled.
+      const networkFailure = browserOAuth && typeof error === 'object' && error !== null
+        && 'code' in error && error.code === 'network_error';
       const fallback = t('cloud.authorization.webNotCompleted');
-      const message = boundUpload ? uploadAuthorizationError(error, fallback) : errorMessage(error, fallback);
+      const message = networkFailure ? t('cloud.authorization.connectionFailed')
+        : boundUpload ? uploadAuthorizationError(error, fallback) : errorMessage(error, fallback);
       setAuthorizationStatus(message);
       if (boundUpload) {
         webAuthorizationActive.current = false;
         setWebAuthorization(null);
         setOperation({ kind: 'error', message });
         return;
+      }
+      if (browserOAuth) {
+        setWebAuthorization(null);
+        webAuthorizationActive.current = false;
       }
       if (effectiveAuthorizationCapabilities?.passwordLoginMode === 'officialWebView' && isTerminalWebAuthorizationError(error)) {
         // A rejected verification must not automatically start another captcha.
@@ -1336,7 +1348,10 @@ export function CloudManager({ searchLocation, onReturnToSearch, provider, descr
         setWebAuthorization(null);
       }
     } finally {
-      if (authorizationCompletionInFlight.current === generation) authorizationCompletionInFlight.current = null;
+      if (authorizationCompletionInFlight.current === generation) {
+        authorizationCompletionInFlight.current = null;
+        if (browserOAuth) setExchangingCode(false);
+      }
     }
   }
 
@@ -1779,7 +1794,7 @@ export function CloudManager({ searchLocation, onReturnToSearch, provider, descr
       openFolder(selected[0]);
       return;
     }
-    if (event.key === 'F2' && !isRecycleBin && !isMyShares && !selectedVirtualRecycleBin && !selectedVirtualMyShares && selected.length === 1) {
+    if (event.key === 'F2' && descriptor.capabilities.rename && !isRecycleBin && !isMyShares && !selectedVirtualRecycleBin && !selectedVirtualMyShares && selected.length === 1) {
       event.preventDefault();
       openEditor('rename');
       return;
@@ -1813,8 +1828,9 @@ export function CloudManager({ searchLocation, onReturnToSearch, provider, descr
           <input aria-label={t('cloud.password')} placeholder={useSavedPassword ? "******" : t('cloud.password')} type="password" autoComplete="current-password" value={password} onChange={(event) => { passwordFieldsEdited.current = true; passwordInputVersion.current += 1; setSavedUsername(null); setPassword(event.target.value); }} />
           <button className="primary" type="submit" disabled={passwordLoginBusy}>{passwordLoginBusy ? t('cloud.autoLogin') : t('cloud.login')}</button>
         </>}
-        {effectiveAuthorizationCapabilities.web && <button type="button" className="secondary" disabled={passwordLoginBusy} onClick={() => void beginWebAuthorization()}>{t('cloud.webAuthorization')}</button>}
-        {webAuthorization && <button type="button" className="secondary" onClick={() => void completeWebAuthorization()}>{t('cloud.authorizationCompleted')}</button>}
+        {effectiveAuthorizationCapabilities.web && <button type="button" className="secondary" disabled={passwordLoginBusy || (browserOAuth && !!webAuthorization) || !descriptor.authorizationConfigured} onClick={() => void beginWebAuthorization()}>{t('cloud.webAuthorization')}</button>}
+        {effectiveAuthorizationCapabilities.web && !descriptor.authorizationConfigured && <p className="cloud-authorization-feedback" role="status"><span>{t('cloud.authorization.notConfigured', { provider: label })}</span></p>}
+        {webAuthorization && <button type="button" className="secondary" disabled={exchangingCode} onClick={() => void completeWebAuthorization()}>{exchangingCode ? t('cloud.authorization.waitingResult') : t('cloud.authorizationCompleted')}</button>}
       </form>}
       {<StatusRegion scope="dialog" message={showAuthorizationFeedback ? displayedAuthorizationStatus : undefined} kind={showAuthorizationError || (showAuthorizationFeedback && !webAuthorization && !passwordLoginBusy) ? 'error' : 'working'}/> }</>}
     </section>;

@@ -175,7 +175,7 @@ export interface ScanDownloadProgress {
   pending: string[];
 }
 
-export type CloudShareProvider = 'quark' | 'pikpak' | 'baidu' | 'tianyi' | 'aliyun' | 'xunlei' | 'uc' | 'mega' | 'gofile';
+export type CloudShareProvider = 'quark' | 'pikpak' | 'baidu' | 'tianyi' | 'aliyun' | 'xunlei' | 'uc' | 'mega' | 'onedrive' | 'gofile';
 
 export interface CloudShareAccessCodeRequired {
   provider: CloudShareProvider;

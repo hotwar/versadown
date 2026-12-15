@@ -369,3 +369,4 @@ body:not(:has(.v009-workspace)) :is(.brand h1,.speed-summary strong,.transfer-li
 .agent-access .setting-row code { overflow-wrap: anywhere; min-width: 0; }
 .agent-interaction-window h1{font-size:22px}.agent-interaction-window h2{font-size:15px;margin-top:20px}.agent-interaction-window dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 16px}.agent-interaction-window dd{margin:0}.agent-interaction-window p{line-height:1.6}.agent-interaction-window .agent-access-actions{margin-top:20px}.agent-interaction-window li{margin:6px 0}
 .magnet-metadata-hint{margin:4px 12px 12px;color:var(--muted);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.parse-unofficial-notice{margin:0;padding:6px 12px 8px;color:var(--muted);font-size:12px}

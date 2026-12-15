@@ -269,6 +269,14 @@ mod tests {
     }
 
     #[test]
+    fn macos_https_proxy_uses_http_connect_even_without_http_proxy() {
+        let proxies = macos_proxies(
+            "<dictionary> {\n  HTTPEnable : 0\n  HTTPSEnable : 1\n  HTTPSProxy : 127.0.0.1\n  HTTPSPort : 6789\n}",
+        );
+        assert_eq!(proxies, pairs(&[("https", "http://127.0.0.1:6789")]));
+    }
+
+    #[test]
     fn macos_reads_enabled_global_settings_only() {
         let proxies = macos_proxies("<dictionary> {\n  HTTPEnable : 1\n  HTTPProxy : 127.0.0.1\n  HTTPPort : 8080\n  HTTPSEnable : 0\n  HTTPSProxy : disabled.invalid\n  HTTPSPort : 8081\n  __SCOPED__ : <dictionary> {\n    HTTPProxy : ignored.invalid\n  }\n}");
         assert_eq!(proxies, pairs(&[("http", "http://127.0.0.1:8080")]));

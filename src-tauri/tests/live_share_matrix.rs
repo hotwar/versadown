@@ -368,6 +368,7 @@ fn error_state(error: &QuarkError) -> &'static str {
         QuarkError::Mega(_) => "mega-link-error",
         QuarkError::BaiduUploadPrecreateRejected { .. } => "baidu-upload-precreate-rejected",
         QuarkError::BaiduUploadWebSessionRequired => "baidu-upload-web-session-required",
+        QuarkError::Onedrive(_) => "onedrive-link-error",
     }
 }
 

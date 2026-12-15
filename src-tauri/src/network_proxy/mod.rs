@@ -15,6 +15,28 @@ use serde::{Deserialize, Serialize};
 use crate::ProxySettings;
 use discovery::Proxies;
 
+/// This build uses reqwest without its system-proxy feature. Supply the
+/// macOS HTTP(S) settings only if reqwest has no proxy environment to follow.
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_http_proxies() -> Result<Vec<reqwest::Proxy>, reqwest::Error> {
+    let env = discovery::process_environment();
+    if ["https", "http", "all"]
+        .iter()
+        .any(|key| env.contains_key(*key))
+    {
+        return Ok(Vec::new());
+    }
+    let system = discovery::system_proxies();
+    let mut proxies = Vec::new();
+    if let Some(url) = system.get("https") {
+        proxies.push(reqwest::Proxy::https(url.as_str())?);
+    }
+    if let Some(url) = system.get("http") {
+        proxies.push(reqwest::Proxy::http(url.as_str())?);
+    }
+    Ok(proxies)
+}
+
 /// The proxy one outbound connection must use.
 #[derive(Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "mode", content = "url", rename_all = "camelCase")]

@@ -269,6 +269,7 @@ fn provider_error_kind(error: &QuarkError) -> &'static str {
         QuarkError::BaiduDriveVerificationRequired | QuarkError::BaiduOperationVerificationRequired => "baidu-operation-verification-required",
         QuarkError::ProviderUnsupported => "provider-unsupported",
         QuarkError::Mega(_) => "mega-link-error",
+        QuarkError::Onedrive(_) => "onedrive-link-error",
         QuarkError::Gofile(_) => "gofile-link-error",
         QuarkError::BaiduUploadPrecreateRejected { .. } => "baidu-upload-precreate-rejected",
         QuarkError::BaiduUploadWebSessionRequired => "baidu-upload-web-session-required",
