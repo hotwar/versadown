@@ -148,12 +148,39 @@ pub(crate) fn schedule_cloud_capacity_invalidation(
 }
 
 #[tauri::command]
+pub async fn cloud_search_names(
+    app: AppHandle,
+    provider: CloudProvider,
+    expected_account_id: String,
+    keyword: String,
+    cursor: String,
+) -> Result<search::SearchPage, QuarkError> {
+    if !ProviderRegistry::global().get(provider).name_search {
+        return Err(CloudError::ProviderUnsupported);
+    }
+    let browser = app.clone();
+    run_session_work(app, provider, SessionWorkKind::Read, move |s, h| {
+        validate_download_account(s.snapshot.and_then(|session| session.account_id()), &expected_account_id)?;
+        if provider == CloudProvider::Xunlei {
+            return xunlei_search::page(&browser, &expected_account_id, &keyword, &cursor);
+        }
+        ProviderRegistry::global().driver(provider, &s.store, h).search_names(&keyword, &cursor)
+    }).await
+}
+
+#[tauri::command]
 pub async fn cloud_list_directory(
     app: AppHandle,
     provider: CloudProvider,
     parent_id: String,
+    expected_account_id: Option<String>,
 ) -> Result<CloudDirectory, QuarkError> {
     run_session_work(app, provider, SessionWorkKind::Read, move |s, h| {
+        // Resolving a search result may outlive the account that started it.
+        // Check the same snapshot used by the driver, including after renewal.
+        if let Some(expected) = expected_account_id.as_deref() {
+            validate_download_account(s.snapshot.and_then(|session| session.account_id()), expected)?;
+        }
         list_cloud_directory(provider, &s.store, h, &parent_id)
     })
     .await

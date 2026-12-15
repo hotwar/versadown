@@ -31,6 +31,10 @@ impl DriveOps for BaiduDriver<'_> {
         )
         .storage_capacity()
     }
+    fn search_names(&mut self, keyword: &str, cursor: &str) -> Result<search::SearchPage, CloudError> {
+        baidu::BaiduClient::new(load_provider_session(CloudProvider::Baidu, &self.store)?, &self.http)
+            .search_names(keyword, cursor)
+    }
     fn list_directory(&mut self, parent_id: &str) -> Result<CloudDirectory, CloudError> {
         let provider = CloudProvider::Baidu;
         let store = &self.store;

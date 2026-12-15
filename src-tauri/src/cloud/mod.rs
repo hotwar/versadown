@@ -18,6 +18,7 @@ mod pikpak;
 mod quark;
 pub mod range_gateway;
 pub mod registry;
+pub mod search;
 mod session;
 pub mod share;
 pub mod tianyi;

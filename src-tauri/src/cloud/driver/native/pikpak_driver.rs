@@ -17,6 +17,9 @@ impl DriveOps for PikpakDriver<'_> {
     fn storage_capacity(&mut self) -> Result<CloudStorageCapacity, CloudError> {
         PikPakClient::new(&self.http, &self.store).storage_capacity()
     }
+    fn search_names(&mut self, _keyword: &str, cursor: &str) -> Result<search::SearchPage, CloudError> {
+        PikPakClient::new(&self.http, &self.store).name_index_page(cursor)
+    }
     fn list_directory(&mut self, parent_id: &str) -> Result<CloudDirectory, CloudError> {
         let provider = CloudProvider::Pikpak;
         let store = &self.store;

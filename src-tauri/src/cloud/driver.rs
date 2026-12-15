@@ -18,6 +18,9 @@ pub trait DriveOps {
     fn storage_capacity(&mut self) -> Result<CloudStorageCapacity, CloudError> {
         Err(CloudError::ProviderUnsupported)
     }
+    fn search_names(&mut self, _keyword: &str, _cursor: &str) -> Result<search::SearchPage, CloudError> {
+        Err(CloudError::ProviderUnsupported)
+    }
     fn list_directory(&mut self, _parent: &str) -> Result<CloudDirectory, CloudError> {
         Err(CloudError::ProviderUnsupported)
     }
@@ -223,6 +226,11 @@ impl<'a> ProviderDriver<'a> {
     }
     pub fn storage_capacity(&mut self) -> Result<CloudStorageCapacity, CloudError> {
         self.backend.storage_capacity()
+    }
+    pub fn search_names(&mut self, keyword: &str, cursor: &str) -> Result<search::SearchPage, CloudError> {
+        require(self.capabilities.list)?;
+        search::validate_request(keyword, cursor)?;
+        self.backend.search_names(keyword, cursor)
     }
     pub fn list_directory(&mut self, parent: &str) -> Result<CloudDirectory, CloudError> {
         require(self.capabilities.list)?;

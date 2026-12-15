@@ -287,3 +287,19 @@ it('localizes the system upload picker titles with the active language', async (
     ]);
   } finally { await setLocalePreference('auto'); }
 });
+
+it('binds search directory reads to the selected account', async () => {
+  const api = await import('./cloudApi');
+  await api.listCloudDirectory('quark', 'nested', 'owner');
+  expect(native.invoke).toHaveBeenLastCalledWith('cloud_list_directory', {
+    provider: 'quark', parentId: 'nested', expectedAccountId: 'owner'
+  });
+});
+
+it('passes the name and opaque pagination cursor only to the requested account', async () => {
+  const api = await import('./cloudApi');
+  await api.searchCloudNames('aliyun', 'owner', '报价', 'a+b/c');
+  expect(native.invoke).toHaveBeenLastCalledWith('cloud_search_names', {
+    provider: 'aliyun', expectedAccountId: 'owner', keyword: '报价', cursor: 'a+b/c'
+  });
+});

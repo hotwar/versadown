@@ -32,6 +32,7 @@ pub(crate) use browser::*;
 pub use browser_share::*;
 mod download;
 mod drive;
+mod xunlei_search;
 #[path = "commands/mega.rs"]
 mod mega_commands;
 #[path = "commands/share.rs"]

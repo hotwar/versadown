@@ -1288,6 +1288,26 @@ impl<'a, S: CredentialStore + ?Sized, T: CloudHttpTransport + ?Sized> AliyunClie
         Ok(())
     }
 
+    pub(crate) fn search_names(&self, keyword: &str, cursor: &str) -> Result<super::search::SearchPage, QuarkError> {
+        use super::search::*;
+        let session = self.stored()?;
+        let literal = serde_json::to_string(keyword).map_err(|_| QuarkError::InvalidResponse)?;
+        let value = self.api(&session, "/adrive/v3/file/search", json!({
+            "drive_id": session.drive_id, "query": format!("name match {literal}"),
+            "limit": 20, "marker": cursor,
+        }))?;
+        let files = value["items"].as_array().ok_or(QuarkError::InvalidResponse)?;
+        let items = files.iter().map(|f| {
+            let parent = required(f, "parent_file_id")?;
+            parse_file(f, &parent)
+        }).collect::<Result<_, _>>()?;
+        Ok(SearchPage {
+            items,
+            next: value["next_marker"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
+            ..Default::default()
+        })
+    }
+
     pub fn directory(&self, parent: &str) -> Result<CloudDirectory, QuarkError> {
         if parent == ALIYUN_RECYCLE_BIN_ID {
             return self.list_recycle_bin();
