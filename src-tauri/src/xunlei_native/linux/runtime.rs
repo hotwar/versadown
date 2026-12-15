@@ -15,21 +15,6 @@ const STAT_LIBRARY_NAME: &str = "libxl_stat.so";
 const NODE_LIBRARY_NAME: &str = "libnode.so";
 const AXDL_ADDON_RELATIVE_PATH: &str = "resources/bin/ThunderKernel.node";
 
-const SUPPORTED_AXDL_FINGERPRINTS: &[(&str, &str, &str, &str)] = &[
-    (
-        "61bd630d03333149c34c6d0f83fc88d316c508d4e6ae9e7389dd556e0a27eb59",
-        "6f8fa291b82a287bb690ab326f4f2aa6b1121ebf3891feb5451745458e7e87ee",
-        "f6edaccd68eab37a171f53d3cfaafa26f3c38e1494fd849ad8c88c8c622cf277",
-        "d6f8a46883185393c744d12e4724240daaf21e35f3639e9523f0a084440683c2",
-    ),
-    (
-        "61bd630d03333149c34c6d0f83fc88d316c508d4e6ae9e7389dd556e0a27eb59",
-        "6f8fa291b82a287bb690ab326f4f2aa6b1121ebf3891feb5451745458e7e87ee",
-        "f6edaccd68eab37a171f53d3cfaafa26f3c38e1494fd849ad8c88c8c622cf277",
-        "153fe8e22f5e1254c10cf4baf6ee4cc47e28ce9ff46acffe1043db28044bf639",
-    ),
-];
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum LinuxRuntimeSource {
     Deb,
@@ -67,31 +52,6 @@ impl LinuxXunleiRuntime {
             version: self.version.clone(),
         }
     }
-
-    pub(super) fn supports_axdl_bridge(&self) -> bool {
-        is_supported_axdl_fingerprint(
-            &self.node_sha256,
-            &self.stat_sha256,
-            &self.sdk_sha256,
-            &self.axdl_addon_sha256,
-        )
-    }
-}
-
-pub(super) fn is_supported_axdl_fingerprint(
-    node: &str,
-    stat: &str,
-    sdk: &str,
-    addon: &str,
-) -> bool {
-    SUPPORTED_AXDL_FINGERPRINTS.iter().any(
-        |(expected_node, expected_stat, expected_sdk, expected_addon)| {
-            node == *expected_node
-                && stat == *expected_stat
-                && sdk == *expected_sdk
-                && addon == *expected_addon
-        },
-    )
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -100,6 +60,8 @@ struct VersionKey(Vec<u64>);
 impl VersionKey {
     fn parse(value: &str) -> Option<Self> {
         let mut parts = value
+            .split(['-', '+'])
+            .next()?
             .split('.')
             .map(str::parse::<u64>)
             .collect::<Result<Vec<_>, _>>()
@@ -256,7 +218,9 @@ fn runtime_candidate(
     version: String,
     root: PathBuf,
 ) -> Option<LinuxXunleiRuntime> {
-    VersionKey::parse(&version)?;
+    if version.trim().is_empty() || version.contains('\0') {
+        return None;
+    }
     let sdk_library = root.join(SDK_LIBRARY_NAME);
     let stat_library = root.join(STAT_LIBRARY_NAME);
     let node_library = root.join(NODE_LIBRARY_NAME);
@@ -533,24 +497,21 @@ mod tests {
     }
 
     #[test]
-    fn only_the_observed_library_triple_is_accepted_for_private_axdl_calls() {
-        assert!(super::is_supported_axdl_fingerprint(
-            "61bd630d03333149c34c6d0f83fc88d316c508d4e6ae9e7389dd556e0a27eb59",
-            "6f8fa291b82a287bb690ab326f4f2aa6b1121ebf3891feb5451745458e7e87ee",
-            "f6edaccd68eab37a171f53d3cfaafa26f3c38e1494fd849ad8c88c8c622cf277",
-            "d6f8a46883185393c744d12e4724240daaf21e35f3639e9523f0a084440683c2",
-        ));
-        assert!(!super::is_supported_axdl_fingerprint(
-            "61bd630d03333149c34c6d0f83fc88d316c508d4e6ae9e7389dd556e0a27eb59",
-            "6f8fa291b82a287bb690ab326f4f2aa6b1121ebf3891feb5451745458e7e87ef",
-            "f6edaccd68eab37a171f53d3cfaafa26f3c38e1494fd849ad8c88c8c622cf277",
-            "d6f8a46883185393c744d12e4724240daaf21e35f3639e9523f0a084440683c2",
-        ));
-        assert!(super::is_supported_axdl_fingerprint(
-            "61bd630d03333149c34c6d0f83fc88d316c508d4e6ae9e7389dd556e0a27eb59",
-            "6f8fa291b82a287bb690ab326f4f2aa6b1121ebf3891feb5451745458e7e87ee",
-            "f6edaccd68eab37a171f53d3cfaafa26f3c38e1494fd849ad8c88c8c622cf277",
-            "153fe8e22f5e1254c10cf4baf6ee4cc47e28ce9ff46acffe1043db28044bf639",
-        ));
+    fn new_versions_and_changed_binaries_are_discovered_without_a_release_allowlist() {
+        let mut environment = FixtureEnvironment::with_deb("9.42.0-beta.1+vendor");
+        environment.add_linyaps("older", XUNLEI_ID, "1.0.0.6", ElfKind::X86_64);
+        let original = discover_with(&environment).expect("new package version");
+        assert_eq!(original.version, "9.42.0-beta.1+vendor");
+        let mut addon = fs::read(&original.axdl_addon).unwrap();
+        addon.extend_from_slice(b"new vendor build");
+        fs::write(&original.axdl_addon, addon).unwrap();
+        let updated = discover_with(&environment).expect("updated binary");
+        assert_ne!(updated.axdl_addon_sha256, original.axdl_addon_sha256);
+        // Fingerprints still identify the exact files sent to the isolated
+        // loader, but do not act as a list of approved product versions.
+        assert_eq!(
+            updated.axdl_addon_sha256,
+            super::sha256_file(&updated.axdl_addon).unwrap()
+        );
     }
 }

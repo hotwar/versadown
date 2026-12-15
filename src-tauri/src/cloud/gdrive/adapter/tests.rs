@@ -135,6 +135,44 @@ fn file_link() -> String {
 }
 
 #[test]
+fn html_attachment_is_a_file_even_if_it_contains_a_form() {
+    let html = reply(
+        206,
+        &[
+            ("content-disposition", "attachment; filename=page.html"),
+            ("content-range", "bytes 0-0/2048"),
+        ],
+        "text/html; charset=UTF-8",
+        &scan_page(FILE_ID).response.body,
+    );
+    let http = google(vec![(FILE_ID.into(), html)]);
+    let plan = inspect(&http, file_link()).unwrap();
+    assert_eq!(plan.entries[0].name, "page.html");
+    assert_eq!(plan.entries[0].size, Some(2048));
+    assert_eq!(http.requests.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn confirmed_legacy_download_passes_direct_url_validation() {
+    use crate::cloud::share::validate_direct_url;
+    let confirmation = reply(
+        200,
+        &[],
+        "text/html",
+        &format!(r#"<a id="uc-download-link" href="https://drive.google.com/uc?export=download&amp;confirm=abc&amp;id={FILE_ID}">Download</a>"#),
+    );
+    let http = google(vec![
+        ("confirm=abc".into(), file_head("large.zip", 1024)),
+        (FILE_ID.into(), confirmation),
+    ]);
+    let plan = inspect(&http, file_link()).unwrap();
+    let download = resolve(&http, &plan, &plan.entries[0]).unwrap();
+    assert!(download.url.starts_with("https://drive.google.com/uc?"));
+    validate_direct_url(&download.url).unwrap();
+    assert!(validate_direct_url(&download.url.replace("confirm=abc&", "")).is_err());
+}
+
+#[test]
 fn a_small_public_file_is_inspected_with_its_name_and_size_and_resolves_to_the_bytes_endpoint() {
     let http = google(vec![(FILE_ID.into(), file_head("spam.txt", 5))]);
     let plan = inspect(&http, file_link()).unwrap();

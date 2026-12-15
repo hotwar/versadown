@@ -432,6 +432,34 @@ impl<'a, T: CloudHttpTransport + ?Sized> UcClient<'a, T> {
         self.verified_account_id()
     }
 
+    // UC Web 2.21.6, /1/clouddrive/file/search. Keep this on the UC
+    // session so a rotated cookie is handled exactly as on a directory read.
+    pub(crate) fn search_names(
+        &self,
+        keyword: &str,
+        cursor: &str,
+    ) -> Result<super::search::SearchPage, QuarkError> {
+        use super::search::{next_number, number, SearchPage, FILE_SEARCH_SIZE};
+        let page = number(cursor)?;
+        let query = format!(
+            "q={}&_page={page}&_size={FILE_SEARCH_SIZE}&_fetch_total=1&_sort=file_type%3Aasc%2Cupdated_at%3Adesc&_is_hl=1",
+            encoded(keyword)
+        );
+        let value = self.request_json("GET", "file/search", &query, None)?;
+        let files = value.pointer("/data/list")
+            .and_then(Value::as_array)
+            .ok_or(QuarkError::InvalidResponse)?;
+        let items = files.iter()
+            .map(|file| parse_file(file, &required(file, "pdir_fid")?))
+            .collect::<Result<_, _>>()?;
+        let total = value.pointer("/metadata/_total").and_then(Value::as_u64);
+        Ok(SearchPage {
+            items,
+            next: next_number(page, files.len(), FILE_SEARCH_SIZE, total),
+            ..Default::default()
+        })
+    }
+
     pub fn directory(&self, parent: &str) -> Result<CloudDirectory, QuarkError> {
         if parent.is_empty() || parent.contains(['?', '#', '\r', '\n']) {
             return Err(QuarkError::InvalidInput("目录 ID 无效".into()));

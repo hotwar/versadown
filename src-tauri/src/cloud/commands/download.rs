@@ -623,6 +623,8 @@ pub async fn queue_cloud_dispatch(
                 },
                 |resolved| async move {
                     let state = submit_app.state::<AppState>();
+                    crate::cli_resources::authorize_task(&submit_app,id)
+                        .map_err(|_|QuarkError::InvalidInput("agent.error.forbidden".into()))?;
                     if !share {
                         check_dispatch_owner(&submit_app, &state.store, provider, id)?;
                     }
@@ -630,12 +632,16 @@ pub async fn queue_cloud_dispatch(
                     // configured proxy intact, including authentication and routing.
                     let current = crate::commands::download_submission_options(&state)
                         .map_err(|_| QuarkError::Storage)?;
-                    let configured_connections = state
-                        .settings
-                        .lock()
-                        .map_err(|_| QuarkError::Storage)?
-                        .aria2
-                        .max_connections_per_server;
+                    let (configured_connections, xunlei_native_enabled) = {
+                        let settings = state
+                            .settings
+                            .lock()
+                            .map_err(|_| QuarkError::Storage)?;
+                        (
+                            settings.aria2.max_connections_per_server,
+                            settings.xunlei_native_enabled,
+                        )
+                    };
                     configured.proxy = current.proxy;
                     let configured = if provider == CloudProvider::Quark {
                         let connections = crate::cloud::quark_initial_connection_count(
@@ -655,7 +661,9 @@ pub async fn queue_cloud_dispatch(
                     } else {
                         apply_cloud_download_policy(provider, configured_connections, configured)
                     };
-                    let fallback_notice = if provider == CloudProvider::Xunlei {
+                    let fallback_notice = if provider == CloudProvider::Xunlei
+                        && crate::xunlei_native::should_use_native(xunlei_native_enabled, &configured)
+                    {
                         use crate::xunlei_native::NativeSubmitError;
 
                         let resume_gid = configured.native_resume_gid.as_deref();
@@ -681,7 +689,6 @@ pub async fn queue_cloud_dispatch(
                                     crate::cloud::XunleiNativeDownloadFailure::SubmitFailed,
                                 ));
                             }
-                            #[cfg(target_os = "macos")]
                             Err(NativeSubmitError::ProxyCheckpoint) => {
                                 return Err(QuarkError::XunleiNativeDownload(
                                     crate::cloud::XunleiNativeDownloadFailure::ProxyCheckpoint,
@@ -873,7 +880,8 @@ pub(crate) fn register_stable_range_gateway_download(
     }
     .map_err(|_| QuarkError::DownloadSubmissionFailed)?;
     options.headers.clear();
-    options.proxy = None;
+    // aria2 only talks to the loopback gateway, which applies the route above.
+    options.proxy = crate::network_proxy::ProxyRoute::Direct;
     options.direct_loopback = true;
     Ok((registration.url().to_owned(), options, registration))
 }
@@ -1090,11 +1098,20 @@ fn fixed_directory_download_failure_fields(
             "pikpak_operation_verification_required",
             "PikPak 需要官方操作验证，请在我的网盘中完成验证后重试",
         ),
+        QuarkError::BaiduDriveVerificationRequired => (
+            "baidu_drive_verification_required",
+            "cloud.verification.baidu.drive",
+        ),
         QuarkError::BaiduOperationVerificationRequired => (
             "baidu_operation_verification_required",
             "baidu_operation_verification_required",
         ),
         QuarkError::BaiduUploadAuthorizationRequired(stage) => (stage.code(), stage.message()),
+        QuarkError::BaiduUploadWebSessionRequired => ("baidu_upload_web_session_required", "HTTP 200, errno -6"),
+        QuarkError::BaiduUploadPrecreateRejected { .. } => (
+            "baidu_upload_precreate_rejected",
+            "cloud.upload.baiduPrecreateRejected",
+        ),
         QuarkError::SourceFileMissing => (
             "source_file_missing",
             "网盘中的源文件已不存在，请刷新网盘列表后重新创建下载",
@@ -1278,7 +1295,9 @@ pub(crate) fn cloud_directory_group_task_outcome(
                 p2p_sharing: false,
                 is_private: group.is_private,
                 post_processing_note: None,
+                network: Default::default(),
             },
+            output_directory: queue_task.output_directory.clone(),
             files: Vec::new(),
             cleanup_pending: false,
             reauthorization_required: false,
@@ -2037,10 +2056,7 @@ mod tests {
         let notice = macos_xunlei_fallback_notice(None).unwrap();
         assert_eq!(
             notice,
-            format!(
-                "download.xunlei.unsupportedFallback:{}",
-                crate::xunlei_native::macos_supported_versions()
-            )
+            "download.xunlei.incompatibleFallback"
         );
         let completed = store
             .apply_transfer_snapshot(DownloadTask {
@@ -2104,10 +2120,7 @@ mod tests {
         let message = error.to_string();
         assert_eq!(
             message,
-            format!(
-                "download.xunlei.unsupportedCheckpoint:{}",
-                crate::xunlei_native::macos_supported_versions()
-            )
+            "download.xunlei.incompatibleCheckpoint"
         );
         assert_eq!(directory_download_failure_fields(&error).1, message);
         let failed = dispatch

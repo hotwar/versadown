@@ -12,13 +12,14 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
 use crate::downloader::load_torrent_base64;
-use crate::models::{CloudDirectoryGroup, CloudDirectoryGroupItem, QueueTaskPayload};
+use crate::models::{CloudDirectoryGroup, CloudDirectoryGroupItem, QueueFilePayload, QueueTaskPayload};
+use crate::network_proxy::TaskNetwork;
 use crate::{
     cloud::{share::CloudShareConfirmation, CloudProvider, CredentialStore, SystemCredentialStore},
     confirm_download, duplicate_state, prepare_download, resolve_magnet_metadata,
     retry_duplicate_state, AiSettings, AiSettingsInput, AppSettings, DownloadAction,
     DownloadServiceError, DownloadTask, DuplicateDownloadState, LauncherVisibility, ParseOutcome,
-    ParseResource, ProxySettings, TaskStatus, TaskStore, TransferFile, UriSubmissionOptions,
+    ParseResource, TaskStatus, TaskStore, UriSubmissionOptions,
 };
 
 #[derive(Serialize)]
@@ -32,6 +33,10 @@ pub enum ParseDownloadOutcome {
     BrowserShare {
         provider: CloudProvider,
         url: String,
+    },
+    AuthorizationRequired {
+        provider: CloudProvider,
+        reason: &'static str,
     },
     AccessCodeRequired {
         provider: CloudProvider,
@@ -58,7 +63,9 @@ pub struct AppState {
 pub struct DownloadTaskPayload {
     #[serde(flatten)]
     pub task: DownloadTask,
-    pub files: Vec<TransferFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_directory: Option<String>,
+    pub files: Vec<QueueFilePayload>,
     pub cleanup_pending: bool,
     /// A queue-safe action hint for callers that receive a task-action result
     /// before the next list projection arrives.
@@ -265,14 +272,15 @@ pub(crate) fn task_payload_with_cleanup(
         } else {
             false
         };
-    let files = store.files(task.id).map_err(|error| error.to_string())?;
+    let paths = crate::task_paths::queue_task_paths(store, &task).map_err(|error| error.to_string())?;
     let reauthorization_required = crate::cloud::commands::requires_cloud_reauthorization_failure(
         task.failure_code.as_deref(),
     );
     redact_ftp_credentials(&mut task);
     Ok(DownloadTaskPayload {
         task,
-        files,
+        output_directory: paths.output_directory,
+        files: paths.files,
         cleanup_pending,
         reauthorization_required,
     })
@@ -304,37 +312,6 @@ fn share_action_parse_outcome(action: TaskActionOutcome) -> ParseDownloadOutcome
     })
 }
 
-pub(crate) fn proxy_url(proxy: &ProxySettings) -> Result<Option<String>, String> {
-    if !proxy.enabled {
-        return Ok(None);
-    }
-    if !matches!(proxy.protocol.as_str(), "http" | "https") {
-        return Err("aria2 仅支持 HTTP/HTTPS 代理".into());
-    }
-    if proxy.host.trim().is_empty() || proxy.host.contains("://") || proxy.port == 0 {
-        return Err("代理服务器地址或端口无效".into());
-    }
-    let host = proxy.host.trim();
-    let host = if host.contains(':') && !host.starts_with('[') {
-        format!("[{host}]")
-    } else {
-        host.to_string()
-    };
-    let mut value = url::Url::parse(&format!("{}://{}:{}", proxy.protocol, host, proxy.port))
-        .map_err(|_| "代理服务器地址无效".to_string())?;
-    if !proxy.username.is_empty() {
-        value
-            .set_username(&proxy.username)
-            .map_err(|_| "代理用户名无效".to_string())?;
-    }
-    if !proxy.password.is_empty() {
-        value
-            .set_password(Some(&proxy.password))
-            .map_err(|_| "代理密码无效".to_string())?;
-    }
-    Ok(Some(value.to_string()))
-}
-
 fn validated_download_directory(value: &str) -> Result<PathBuf, String> {
     let directory = PathBuf::from(value.trim());
     if directory.as_os_str().is_empty() || !directory.is_absolute() {
@@ -345,33 +322,10 @@ fn validated_download_directory(value: &str) -> Result<PathBuf, String> {
 }
 
 fn magnet_preview_task_directory_name(task_name: &str) -> String {
-    #[cfg(windows)]
-    {
-        task_name
-            .chars()
-            .map(|character| {
-                if character.is_control()
-                    || matches!(
-                        character,
-                        '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
-                    )
-                {
-                    '_'
-                } else {
-                    character
-                }
-            })
-            .collect::<String>()
-            .trim_end_matches(|character| character == ' ' || character == '.')
-            .to_owned()
-    }
-    #[cfg(not(windows))]
-    {
-        task_name.to_owned()
-    }
+    crate::task_paths::torrent_directory_name(task_name, cfg!(windows))
 }
 
-fn magnet_preview_file_path(
+pub(crate) fn magnet_preview_file_path(
     download_directory: &Path,
     task_name: &str,
     metadata_path: &str,
@@ -430,87 +384,18 @@ fn magnet_preview_file_path(
     Ok(path)
 }
 
-fn magnet_preview_relative_path(
-    task_name: &str,
-    stored_path: &Path,
-    multi_file: bool,
-) -> Result<PathBuf, String> {
-    let unsafe_path = || "磁链文件路径不安全，无法创建任务".to_string();
-    if !stored_path.is_absolute() {
-        return stored_path
-            .components()
-            .all(|component| matches!(component, Component::Normal(_)))
-            .then(|| stored_path.to_path_buf())
-            .ok_or_else(unsafe_path);
-    }
-    if !multi_file {
-        return stored_path
-            .file_name()
-            .map(PathBuf::from)
-            .ok_or_else(unsafe_path);
-    }
-
-    let components = stored_path.components().collect::<Vec<_>>();
-    let original_root = task_name.trim();
-    let normalized_root = magnet_preview_task_directory_name(original_root);
-    let Some(root_index) = components.iter().rposition(|component| {
-        matches!(component, Component::Normal(name) if {
-            let name = name.to_string_lossy();
-            name == original_root || name == normalized_root
-        })
-    }) else {
-        return Err(unsafe_path());
-    };
-    let mut relative = PathBuf::new();
-    for component in &components[root_index + 1..] {
-        let Component::Normal(name) = component else {
-            return Err(unsafe_path());
-        };
-        relative.push(name);
-    }
-    (!relative.as_os_str().is_empty())
-        .then_some(relative)
-        .ok_or_else(unsafe_path)
-}
-
-fn rebase_magnet_preview_files(
-    store: &TaskStore,
-    task: &DownloadTask,
-    download_directory: &Path,
-) -> Result<(), String> {
-    if !matches!(task.kind.as_str(), "magnet" | "torrent") {
-        return Ok(());
-    }
-    let files = store.files(task.id).map_err(|error| error.to_string())?;
-    let multi_file = files.len() > 1;
-    let rebased = files
-        .into_iter()
-        .map(|file| {
-            let relative =
-                magnet_preview_relative_path(&task.name, Path::new(&file.path), multi_file)?;
-            let path = magnet_preview_file_path(
-                download_directory,
-                &task.name,
-                &relative.to_string_lossy(),
-                multi_file,
-            )?;
-            Ok((
-                file.index,
-                path.to_string_lossy().into_owned(),
-                file.length,
-                file.completed_length,
-                file.selected,
-            ))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    store
-        .upsert_files(task.id, &rebased)
-        .map_err(|error| error.to_string())
-}
-
 pub(crate) fn download_submission_options_for_directory(
     state: &AppState,
     destination_directory: Option<&str>,
+) -> Result<UriSubmissionOptions, String> {
+    download_submission_options_for_network(state, destination_directory, TaskNetwork::Follow)
+}
+
+/// Submission options for a task with its own network choice.
+pub(crate) fn download_submission_options_for_network(
+    state: &AppState,
+    destination_directory: Option<&str>,
+    network: TaskNetwork,
 ) -> Result<UriSubmissionOptions, String> {
     let settings = state
         .settings
@@ -518,8 +403,8 @@ pub(crate) fn download_submission_options_for_directory(
         .map_err(|_| "设置锁不可用".to_string())?;
     let directory = destination_directory
         .map(str::to_owned)
-        .unwrap_or_else(|| settings.download_directory.clone());
-    let proxy = proxy_url(&settings.proxy)?;
+        .unwrap_or_else(|| settings.effective_download_directory().to_owned());
+    let proxy = crate::network_proxy::task_route(&settings.proxy, network)?;
     drop(settings);
     Ok(UriSubmissionOptions {
         directory: Some(validated_download_directory(&directory)?),
@@ -669,6 +554,39 @@ pub(crate) fn parse_share_error_string(error: crate::cloud::QuarkError) -> Strin
     }
 }
 
+/// Only explicit account/session failures are resumable through authorization.
+/// Provider verification challenges and inaccessible shares keep their own errors.
+fn share_authorization_reason(error: &crate::cloud::QuarkError) -> Option<&'static str> {
+    use crate::cloud::QuarkError;
+    match error {
+        QuarkError::NotAuthorized => Some("not_authorized"),
+        QuarkError::AuthorizationExpired => Some("credentials_expired"),
+        QuarkError::WebAuthorizationRequired => Some("web_auth_required"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod share_authorization_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_session_failures_are_resumable_but_verification_is_not() {
+        use crate::cloud::QuarkError;
+        assert_eq!(share_authorization_reason(&QuarkError::NotAuthorized), Some("not_authorized"));
+        assert_eq!(share_authorization_reason(&QuarkError::AuthorizationExpired), Some("credentials_expired"));
+        assert_eq!(share_authorization_reason(&QuarkError::WebAuthorizationRequired), Some("web_auth_required"));
+        assert_eq!(share_authorization_reason(&QuarkError::CaptchaRequired), None);
+        assert_eq!(share_authorization_reason(&QuarkError::AccountMismatch), None);
+        let payload = serde_json::to_value(ParseDownloadOutcome::AuthorizationRequired {
+            provider: CloudProvider::Quark, reason: "credentials_expired",
+        }).unwrap();
+        assert_eq!(payload["kind"], "authorization_required");
+        assert_eq!(payload["provider"], "quark");
+        assert_eq!(payload["reason"], "credentials_expired");
+    }
+}
+
 /// The production preparation route after cloud-share handling. Keep ordinary
 /// task preparation here so UI acceptance exercises the same fallback as IPC.
 pub(crate) async fn prepare_non_share_download(
@@ -707,8 +625,12 @@ pub async fn parse_download(
     access_code: Option<String>,
     require_confirmation: Option<bool>,
     probe_video: Option<bool>,
+    network: Option<TaskNetwork>,
     state: State<'_, AppState>,
 ) -> Result<ParseDownloadOutcome, String> {
+    // The new-download dialog's network choice covers parsing too, so the
+    // extraction and the later transfer use the same route.
+    let network = network.unwrap_or_default();
     if let Some(candidate) =
         crate::parser::extract_cloud_share_candidate(&input, access_code.as_deref())
             .map_err(|error| error.to_string())?
@@ -728,10 +650,16 @@ pub async fn parse_download(
                 url: page.into(),
             });
         }
-        return match crate::cloud::commands::inspect_cloud_share(app.clone(), candidate)
-            .await
-            .map_err(parse_share_error_string)?
-        {
+        let inspected = match crate::cloud::commands::inspect_cloud_share(app.clone(), candidate).await {
+            Ok(inspected) => inspected,
+            Err(error) => {
+                if let Some(reason) = share_authorization_reason(&error) {
+                    return Ok(ParseDownloadOutcome::AuthorizationRequired { provider, reason });
+                }
+                return Err(parse_share_error_string(error));
+            }
+        };
+        return match inspected {
             crate::cloud::share::ShareConfirmationOutcome::Confirmation(plan) => {
                 Ok(ParseDownloadOutcome::ShareConfirmation(plan))
             }
@@ -779,7 +707,7 @@ pub async fn parse_download(
         &input,
         &state.store,
         &state.web_video,
-        || crate::web_video::network_options(&state),
+        || crate::web_video::network_options(&state, network),
         probe_video,
         require_confirmation.unwrap_or(false),
     )
@@ -793,13 +721,22 @@ pub async fn parse_download(
         ensure_private_task_access(&state, &outcome.task)?;
         return Ok(ParseDownloadOutcome::Task(outcome));
     }
+    let network = if accepts_task_network(&outcome.task) {
+        network
+    } else {
+        TaskNetwork::Follow
+    };
+    outcome.task = state
+        .store
+        .set_task_network(outcome.task.id, network)
+        .map_err(|error| error.to_string())?;
     if outcome.task.kind == "torrent" {
         let service = state
             .runtime
             .service()
             .await
             .map_err(|error| error.to_string())?;
-        let options = download_submission_options(&state)?
+        let options = download_submission_options_for_network(&state, None, network)?
             .into_aria2_options()
             .map_err(|error| error.to_string())?;
         let encoded = match load_torrent_base64(&outcome.task.source).await {
@@ -822,7 +759,7 @@ pub async fn parse_download(
         };
         outcome.resources = parse_resources(&state.store, outcome.task.id)?;
     } else if !outcome.requires_confirmation {
-        let options = download_submission_options(&state)?;
+        let options = download_submission_options_for_network(&state, None, network)?;
         outcome.task = match state
             .runtime
             .submit_uri_with_options(outcome.task.id, vec![outcome.task.source.clone()], options)
@@ -843,107 +780,71 @@ pub async fn parse_download(
             .service()
             .await
             .map_err(|error| error.to_string())?;
-        let options = download_submission_options(&state)?;
+        let options = download_submission_options_for_network(&state, None, network)?;
         let metadata_settings = state
             .settings
             .lock()
             .map_err(|_| "设置锁不可用".to_string())?
             .magnet_metadata
             .clone();
-        if let Ok(Some(resolved)) =
-            resolve_magnet_metadata(&metadata_settings, &outcome.task.source).await
-        {
-            if let Some(title) = resolved.title {
-                outcome.task.name = title;
-                outcome.task = state
-                    .store
-                    .apply_transfer_snapshot(outcome.task)
-                    .map_err(|error| error.to_string())?;
-            }
-            if let Some(torrent) = resolved.torrent {
-                outcome.task = service
-                    .submit_torrent(
-                        outcome.task.id,
-                        torrent,
-                        vec![],
-                        options
-                            .into_aria2_options()
-                            .map_err(|error| error.to_string())?,
-                    )
-                    .await
-                    .map_err(|error| fail_engine_submission(&state.store, &outcome.task, error))?;
-            } else {
-                let download_directory = options
-                    .directory
-                    .as_deref()
-                    .ok_or_else(|| "磁链任务缺少下载目录".to_string())?;
-                let multi_file = resolved.files.len() > 1;
-                let preview_files = resolved
-                    .files
-                    .iter()
-                    .map(|file| {
-                        magnet_preview_file_path(
-                            download_directory,
-                            &outcome.task.name,
-                            &file.path,
-                            multi_file,
-                        )
-                        .map(|path| {
-                            (
-                                file.index,
-                                path.to_string_lossy().into_owned(),
-                                file.length,
-                                0,
-                                true,
-                            )
-                        })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                state
-                    .store
-                    .upsert_files(outcome.task.id, &preview_files)
-                    .map_err(|error| error.to_string())?;
-                outcome.task = service
-                    .prepare_magnet_with_options(
-                        outcome.task.id,
-                        outcome.task.source.clone(),
-                        options,
-                    )
-                    .await
-                    .map_err(|error| fail_engine_submission(&state.store, &outcome.task, error))?;
-                if preview_files.is_empty() {
-                    match service
-                        .wait_for_metadata(outcome.task.id, std::time::Duration::from_secs(12))
-                        .await
-                    {
-                        Ok(task) => outcome.task = task,
-                        Err(DownloadServiceError::MetadataTimeout) => {}
-                        Err(error) => {
-                            return Err(fail_engine_submission(&state.store, &outcome.task, error))
-                        }
-                    }
-                }
-            }
-        } else {
-            outcome.task = service
-                .prepare_magnet_with_options(outcome.task.id, outcome.task.source.clone(), options)
-                .await
-                .map_err(|error| fail_engine_submission(&state.store, &outcome.task, error))?;
-            match service
-                .wait_for_metadata(outcome.task.id, std::time::Duration::from_secs(12))
-                .await
-            {
-                Ok(task) => outcome.task = task,
-                Err(DownloadServiceError::MetadataTimeout) => {}
-                Err(error) => {
-                    return Err(fail_engine_submission(&state.store, &outcome.task, error))
-                }
-            }
-        }
+        outcome.task = start_magnet_preview(service, &outcome.task, options, metadata_settings)
+            .await
+            .map_err(|error| fail_engine_submission(&state.store, &outcome.task, error))?;
         outcome.resources = parse_resources(&state.store, outcome.task.id)?;
     }
     redact_ftp_credentials(&mut outcome.task);
     Ok(ParseDownloadOutcome::Task(outcome))
+}
+
+/// The dialog polls the persisted preview. Start discovery immediately so an
+/// unavailable index cannot delay a peer that already has the file list.
+async fn start_magnet_preview(
+    service: Arc<crate::DownloadService>,
+    task: &DownloadTask,
+    options: UriSubmissionOptions,
+    settings: crate::MagnetMetadataSettings,
+) -> Result<DownloadTask, DownloadServiceError> {
+    let prepared = match service
+        .prepare_magnet_with_options(task.id, task.source.clone(), options.clone())
+        .await
+    {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            // A compatible engine may reject addUri while accepting addTorrent.
+            // Only try the cached torrent if addUri left no bound engine job.
+            if settings.enabled && service.store().find(task.id)?.aria_gid.is_none() {
+                if let Ok(Some(cached)) =
+                    crate::resolve_magnet_torrent(&settings, &task.source).await
+                {
+                    return service
+                        .submit_torrent(
+                            task.id,
+                            cached.torrent,
+                            vec![],
+                            options.into_aria2_options()?,
+                        )
+                        .await;
+                }
+            }
+            return Err(error);
+        }
+    };
+    if settings.enabled && service.store().files(task.id)?.is_empty() {
+        if let Some(gid) = prepared.metadata_gid.clone() {
+            let id = task.id;
+            let source = task.source.clone();
+            tokio::spawn(async move {
+                if let Ok(Some(resolved)) = resolve_magnet_metadata(&settings, &source).await {
+                    // A late response is only eligible for the original pending
+                    // magnet. The engine continues discovery when the index misses.
+                    let _ = service
+                        .apply_magnet_lookup(id, &gid, resolved, options)
+                        .await;
+                }
+            });
+        }
+    }
+    Ok(prepared)
 }
 
 fn prepared_task_can_be_discarded(status: TaskStatus) -> bool {
@@ -1180,14 +1081,13 @@ where
 }
 
 fn parse_resources(store: &TaskStore, task_id: Uuid) -> Result<Vec<ParseResource>, String> {
-    Ok(store
-        .files(task_id)
+    Ok(crate::task_paths::queue_file_payloads(store, task_id)
         .map_err(|error| error.to_string())?
         .into_iter()
         .map(|file| ParseResource {
             id: file.index.to_string(),
             index: file.index,
-            name: file.path,
+            name: file.resource_relative_path.clone(),
             size: format!("{} B", file.length),
             selected: file.selected,
         })
@@ -1201,6 +1101,7 @@ pub async fn confirm_download_command(
     destination_directory: Option<String>,
     private_download: Option<bool>,
     post_processing_note: Option<String>,
+    network: Option<TaskNetwork>,
     state: State<'_, AppState>,
 ) -> Result<DownloadTaskPayload, String> {
     let private_download = private_download.unwrap_or(false);
@@ -1218,22 +1119,25 @@ pub async fn confirm_download_command(
         .store
         .set_private(id, private_download)
         .map_err(|error| error.to_string())?;
-    let current = state
+    state
         .store
         .set_post_processing_note(id, post_processing_note.as_deref())
         .map_err(|error| error.to_string())?;
-    let options =
-        download_submission_options_for_directory(&state, destination_directory.as_deref())?;
+    let network = network.filter(|_| accepts_task_network(&current)).unwrap_or_default();
+    let current = state
+        .store
+        .set_task_network(id, network)
+        .map_err(|error| error.to_string())?;
+    let options = download_submission_options_for_network(
+        &state,
+        destination_directory.as_deref(),
+        current.network,
+    )?;
     if current.aria_gid.is_some() {
         let indices = selected_ids
             .into_iter()
             .map(|value| value.parse::<u32>().map_err(|_| "文件索引无效".to_string()))
             .collect::<Result<Vec<_>, _>>()?;
-        let download_directory = options
-            .directory
-            .clone()
-            .ok_or_else(|| "磁链任务缺少下载目录".to_string())?;
-        rebase_magnet_preview_files(&state.store, &current, &download_directory)?;
         let task = service
             .select_files_with_options(id, indices, options)
             .await
@@ -1249,6 +1153,36 @@ pub async fn confirm_download_command(
         .await
         .map_err(|error| fail_engine_submission(&state.store, &task, error))?;
     task_payload(&state.store, task)
+}
+
+/// Cloud downloads always follow the global proxy settings.
+fn accepts_task_network(task: &DownloadTask) -> bool {
+    !(task.kind == "cloud"
+        || task.source.starts_with("cloud://")
+        || task.source.starts_with("cloud-share://"))
+}
+
+/// Retry a failed task after switching its own network choice.
+#[tauri::command]
+pub async fn retry_task_with_network(
+    task_id: String,
+    network: TaskNetwork,
+    app: AppHandle,
+) -> Result<TaskActionOutcome, String> {
+    let id = Uuid::parse_str(&task_id).map_err(|_| "任务 ID 无效".to_string())?;
+    let state = app.state::<AppState>();
+    let current = state.store.find(id).map_err(|error| error.to_string())?;
+    ensure_private_task_access(&state, &current)?;
+    if !accepts_task_network(&current)
+        || !matches!(current.status, TaskStatus::Failed | TaskStatus::Cancelled)
+    {
+        return Err("当前任务不能切换网络后重试".to_string());
+    }
+    state
+        .store
+        .set_task_network(id, network)
+        .map_err(|error| error.to_string())?;
+    dispatch_task_action(task_id, "retry".to_string(), app).await
 }
 
 fn unbound_torrent_confirmation_error(task: &DownloadTask) -> Option<&'static str> {
@@ -1270,7 +1204,7 @@ pub async fn list_tasks(
     list_queue_tasks_in_background(Arc::clone(&state.store), cloud, scope, include_private).await
 }
 
-async fn list_queue_tasks_in_background(
+pub(crate) async fn list_queue_tasks_in_background(
     store: Arc<TaskStore>,
     cloud: Option<Arc<crate::cloud::commands::CloudState>>,
     scope: Option<String>,
@@ -1476,7 +1410,7 @@ pub(crate) fn queue_task_payload_from_task(
     store: &TaskStore,
     mut task: DownloadTask,
 ) -> Result<QueueTaskPayload, String> {
-    let files = store.files(task.id).map_err(|error| error.to_string())?;
+    let paths = crate::task_paths::queue_task_paths(store, &task).map_err(|error| error.to_string())?;
     let reauthorization_required = crate::cloud::commands::requires_cloud_reauthorization_failure(
         task.failure_code.as_deref(),
     );
@@ -1509,7 +1443,9 @@ pub(crate) fn queue_task_payload_from_task(
         p2p_sharing: task.p2p_sharing,
         is_private: task.is_private,
         post_processing_note: task.post_processing_note,
-        files,
+        network: task.network,
+        output_directory: paths.output_directory,
+        files: paths.files,
         cleanup_pending: false,
         children: Vec::new(),
     })
@@ -1581,6 +1517,8 @@ fn virtual_cloud_directory_item_payload(
         p2p_sharing: false,
         is_private: group.is_private,
         post_processing_note: None,
+        network: Default::default(),
+        output_directory: Some(group.output_directory.to_string_lossy().into_owned()),
         files: Vec::new(),
         cleanup_pending: false,
         children: Vec::new(),
@@ -1624,6 +1562,8 @@ fn cloud_directory_folder_payload(
         p2p_sharing: false,
         is_private: group.is_private,
         post_processing_note: None,
+        network: Default::default(),
+        output_directory: Some(group.output_directory.to_string_lossy().into_owned()),
         files: Vec::new(),
         cleanup_pending: false,
         children: Vec::new(),
@@ -1659,7 +1599,7 @@ fn linked_cloud_directory_item_payload(
     Ok(payload)
 }
 
-fn selected_transfer_files_total_length(files: &[TransferFile]) -> Option<u64> {
+fn selected_transfer_files_total_length(files: &[QueueFilePayload]) -> Option<u64> {
     files
         .iter()
         .filter(|file| file.selected)
@@ -1904,6 +1844,8 @@ fn aggregate_cloud_directory_folder(
         p2p_sharing: false,
         is_private: group.is_private,
         post_processing_note: folder.post_processing_note,
+        network: Default::default(),
+        output_directory: folder.output_directory,
         files: Vec::new(),
         cleanup_pending: false,
         children,
@@ -2086,6 +2028,16 @@ fn force_cancel_unsubmitted_task(
 
 #[tauri::command]
 pub async fn task_action(
+    task_id: String,
+    action: String,
+    app: AppHandle,
+) -> Result<TaskActionOutcome, String> {
+    dispatch_task_action(task_id, action, app).await
+}
+
+/// Shared task routing for application entry points. Callers must enforce their
+/// own access policy before dispatch; GUI privacy checks remain in this path.
+pub(crate) async fn dispatch_task_action(
     task_id: String,
     action: String,
     app: AppHandle,
@@ -2349,6 +2301,29 @@ async fn run_local_task_action(
     let id = Uuid::parse_str(&task_id).map_err(|_| "任务 ID 无效".to_string())?;
     let mut current = state.store.find(id).map_err(|error| error.to_string())?;
     ensure_private_task_access(&state, &current)?;
+    if matches!(action.as_str(), "pause" | "resume" | "cancel") {
+        if let Some(task) = crate::cli_resources::control_pending(&app, id, &action).await
+            .map_err(|code| format!("agent.error.{code}"))? {
+            let _ = emit_task_update_for_task(&app, &state.store, None, task.clone());
+            return task_action_outcome(&state.store, task, None);
+        }
+        // A resource submission may have finished while the control gate was held.
+        current = state.store.find(id).map_err(|error| error.to_string())?;
+    }
+    if let Some(dispatcher) = app.try_state::<Arc<crate::cli_dispatch::CliDispatcher>>() {
+        let control = match action.as_str() {
+            "pause" => Some(DownloadAction::Pause),
+            "resume" => Some(DownloadAction::Resume),
+            "cancel" => Some(DownloadAction::Cancel),
+            _ => None,
+        };
+        if let Some(control) = control {
+            if let Some(task) = dispatcher.control_pending(id, control).await.map_err(|e| e.to_string())? {
+                let _ = emit_task_update_for_task(&app, &state.store, None, task.clone());
+                return task_action_outcome(&state.store, task, None);
+            }
+        }
+    }
     if current.kind == "web_video" {
         let task = state.web_video.control(&state, current, &action).await?;
         return task_action_outcome(&state.store, task, None);
@@ -2442,6 +2417,11 @@ async fn run_local_task_action(
     if action == "retry" {
         if !matches!(current.status, TaskStatus::Failed | TaskStatus::Cancelled) {
             return Err("当前任务不能重新下载".to_string());
+        }
+        if confirmed_bt_root_retry(&state.store, &current)? {
+            let task = state.runtime.service().await.map_err(|error| error.to_string())?
+                .retry_bt_task(id).await.map_err(|error| error.to_string())?;
+            return task_action_outcome(&state.store, task, None);
         }
         if !cloud_download_requires_signed_url_refresh(&current) {
             if let Some(duplicate) =
@@ -2550,6 +2530,13 @@ pub async fn resolve_duplicate_download(
     task_payload(&state.store, task)
 }
 
+fn confirmed_bt_root_retry(store: &TaskStore, task: &DownloadTask) -> Result<bool, String> {
+    Ok(matches!(task.kind.as_str(), "magnet" | "torrent")
+        && matches!(task.status, TaskStatus::Failed | TaskStatus::Cancelled)
+        && store.selection_confirmed(task.id).map_err(|error| error.to_string())?
+        && !store.files(task.id).map_err(|error| error.to_string())?.is_empty())
+}
+
 pub(crate) async fn resubmit_task(
     app: AppHandle,
     state: &AppState,
@@ -2598,11 +2585,11 @@ pub(crate) async fn resubmit_task(
         options,
     )
     .map_err(|error| error.to_string())?;
-    let configured = download_submission_options(state)?;
+    let configured = download_submission_options_for_network(state, None, task.network)?;
     if options.directory.is_none() {
         options.directory = configured.directory;
     }
-    if options.proxy.is_none() {
+    if options.proxy == crate::network_proxy::ProxyRoute::System {
         options.proxy = configured.proxy;
     }
     if task.source.starts_with("cloud://") || task.source.starts_with("cloud-share://") {
@@ -2649,6 +2636,14 @@ pub(crate) async fn resubmit_task(
         return crate::cloud::commands::queue_cloud_dispatch(app.clone(), state, task, options)
             .await
             .map_err(|e| e.to_string());
+    }
+    if matches!(task.kind.as_str(), "torrent" | "magnet") && options.continue_download
+        && state.store.selection_confirmed(task.id).map_err(|error| error.to_string())?
+        && !state.store.files(task.id).map_err(|error| error.to_string())?.is_empty()
+    {
+        return state.runtime.service().await.map_err(|error| error.to_string())?
+            .control_bt_files(task.id, crate::BtFileScope::All, crate::BtFileAction::Resume)
+            .await.map_err(|error| error.to_string());
     }
     if task.kind == "torrent" {
         return Err("种子任务请重新添加后再选择文件下载".to_string());
@@ -2898,6 +2893,54 @@ fn completed_task_file_paths(store: &TaskStore, task_id: Uuid) -> Result<Vec<Pat
         .collect())
 }
 
+/// Resolve a file scope from persisted records, never from a display path or
+/// a synthetic tree-row ID. A completed leaf can be opened before its siblings.
+fn task_file_scope_paths(
+    store: &TaskStore,
+    task_id: Uuid,
+    indices: &[u32],
+    require_complete: bool,
+) -> Result<Vec<PathBuf>, String> {
+    let task = store.find(task_id).map_err(|error| error.to_string())?;
+    if !matches!(task.kind.as_str(), "torrent" | "magnet") || indices.is_empty() {
+        return Err("download.error.invalidFileScope".into());
+    }
+    let files = store.files(task_id).map_err(|error| error.to_string())?;
+    let mut seen = HashSet::new();
+    let mut paths = Vec::new();
+    for index in indices {
+        if !seen.insert(*index) { continue; }
+        let file = files.iter().find(|file| file.index == *index)
+            .ok_or_else(|| "download.error.invalidFileScope".to_string())?;
+        let path = PathBuf::from(&file.path);
+        if !path.is_absolute() {
+            return Err("download.error.filePathUnavailable".into());
+        }
+        if require_complete {
+            if file.completed_length < file.length {
+                return Err("download.error.fileIncomplete".into());
+            }
+            if !path.is_file() {
+                return Err("download.error.fileUnavailable".into());
+            }
+        }
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
+fn task_file_scope_directory(store: &TaskStore, task_id: Uuid, indices: &[u32]) -> Result<PathBuf, String> {
+    let paths = task_file_scope_paths(store, task_id, indices, false)?;
+    let mut directory = paths[0].parent().ok_or("download.error.filePathUnavailable")?.to_path_buf();
+    for path in &paths[1..] {
+        while !path.starts_with(&directory) {
+            if !directory.pop() { return Err("download.error.filePathUnavailable".into()); }
+        }
+    }
+    if !directory.is_dir() { return Err("download.error.fileUnavailable".into()); }
+    Ok(directory)
+}
+
 fn task_video_paths(store: &TaskStore, task_id: Uuid) -> Result<Vec<PathBuf>, String> {
     Ok(completed_task_file_paths(store, task_id)?
         .into_iter()
@@ -2920,7 +2963,7 @@ fn video_playlist_path(task_id: Uuid, videos: &[PathBuf]) -> Result<PathBuf, Str
 }
 
 #[tauri::command]
-pub fn open_task_directory(task_id: String, state: State<'_, AppState>) -> Result<(), String> {
+pub fn open_task_directory(task_id: String, file_indices: Option<Vec<u32>>, state: State<'_, AppState>) -> Result<(), String> {
     let id = Uuid::parse_str(&task_id).map_err(|_| "任务 ID 无效".to_string())?;
     let directory = match state
         .store
@@ -2929,12 +2972,16 @@ pub fn open_task_directory(task_id: String, state: State<'_, AppState>) -> Resul
     {
         Some(group) => {
             ensure_private_group_access(&state, &group)?;
+            if file_indices.is_some() { return Err("download.error.invalidFileScope".into()); }
             cloud_directory_group_output_root(&group)?
         }
         None => {
             let task = state.store.find(id).map_err(|error| error.to_string())?;
             ensure_private_task_access(&state, &task)?;
-            task_output_directory(&state.store, id)?
+            match file_indices.as_deref() {
+                Some(indices) => task_file_scope_directory(&state.store, id, indices)?,
+                None => task_output_directory(&state.store, id)?,
+            }
         }
     };
     tauri_plugin_opener::open_path(&directory, None::<&str>)
@@ -2943,7 +2990,11 @@ pub fn open_task_directory(task_id: String, state: State<'_, AppState>) -> Resul
 
 fn task_associated_file_path(store: &TaskStore, task_id: Uuid) -> Result<PathBuf, String> {
     let files = completed_task_file_paths(store, task_id)?;
-    let path = match files.as_slice() {
+    associated_file_path(&files)
+}
+
+fn associated_file_path(files: &[PathBuf]) -> Result<PathBuf, String> {
+    let path = match files {
         [path] => path,
         [first, ..] if files.iter().all(|path| is_image_path(path)) => first,
         _ => return Err("该任务包含多个文件，请打开下载目录".to_string()),
@@ -2961,7 +3012,7 @@ fn task_associated_file_path(store: &TaskStore, task_id: Uuid) -> Result<PathBuf
 }
 
 #[tauri::command]
-pub fn open_task_file(task_id: String, state: State<'_, AppState>) -> Result<(), String> {
+pub fn open_task_file(task_id: String, file_indices: Option<Vec<u32>>, state: State<'_, AppState>) -> Result<(), String> {
     let id = Uuid::parse_str(&task_id).map_err(|_| "任务 ID 无效".to_string())?;
     if let Some(group) = state
         .store
@@ -2973,7 +3024,10 @@ pub fn open_task_file(task_id: String, state: State<'_, AppState>) -> Result<(),
         let task = state.store.find(id).map_err(|error| error.to_string())?;
         ensure_private_task_access(&state, &task)?;
     }
-    let path = task_associated_file_path(&state.store, id)?;
+    let path = match file_indices.as_deref() {
+        Some(indices) => associated_file_path(&task_file_scope_paths(&state.store, id, indices, true)?)?,
+        None => task_associated_file_path(&state.store, id)?,
+    };
     tauri_plugin_opener::open_path(&path, None::<&str>)
         .map_err(|error| format!("无法使用系统默认应用打开文件：{error}"))
 }
@@ -2994,7 +3048,7 @@ fn cloud_directory_group_output_root(group: &CloudDirectoryGroup) -> Result<Path
 }
 
 #[tauri::command]
-pub fn play_task_videos(task_id: String, state: State<'_, AppState>) -> Result<(), String> {
+pub fn play_task_videos(task_id: String, file_indices: Option<Vec<u32>>, state: State<'_, AppState>) -> Result<(), String> {
     let id = Uuid::parse_str(&task_id).map_err(|_| "任务 ID 无效".to_string())?;
     if let Some(group) = state
         .store
@@ -3005,11 +3059,15 @@ pub fn play_task_videos(task_id: String, state: State<'_, AppState>) -> Result<(
     } else {
         let task = state.store.find(id).map_err(|error| error.to_string())?;
         ensure_private_task_access(&state, &task)?;
-        if task.status != TaskStatus::Completed {
+        if file_indices.is_none() && task.status != TaskStatus::Completed {
             return Err("仅已完成任务可以播放视频".to_string());
         }
     }
-    let videos = task_video_paths(&state.store, id)?;
+    let videos = match file_indices.as_deref() {
+        Some(indices) => task_file_scope_paths(&state.store, id, indices, true)?
+            .into_iter().filter(|path| is_video_path(path)).collect(),
+        None => task_video_paths(&state.store, id)?,
+    };
     if videos.is_empty() {
         return Err("此任务中没有可播放的视频文件".to_string());
     }
@@ -3100,21 +3158,93 @@ fn recycle_cloud_directory_group(
     cloud_directory_group_queue_task(store, group.id)
 }
 
-fn recycle_local_task_for_permanent_deletion(
-    store: &TaskStore,
-    task_id: Uuid,
-) -> Result<(), String> {
-    let task = store.find(task_id).map_err(|error| error.to_string())?;
-    match task.status {
-        TaskStatus::Recycled | TaskStatus::Cancelled => Ok(()),
-        TaskStatus::Completed | TaskStatus::Failed => {
-            store
-                .transition(task_id, TaskStatus::Recycled)
-                .map_err(|error| error.to_string())?;
-            Ok(())
-        }
-        _ => Err("任务仍在运行，无法删除".to_string()),
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskDeletionOutcome {
+    pub task_id: String,
+    pub deleted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DeleteTasksOutcome {
+    pub outcomes: Vec<TaskDeletionOutcome>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct TaskDeletionTarget {
+    id: Uuid,
+    directory: bool,
+}
+
+fn task_deletion_target(store: &TaskStore, task_id: &str) -> Result<TaskDeletionTarget, String> {
+    let id = Uuid::parse_str(task_id).map_err(|_| "任务 ID 无效".to_string())?;
+    let group = store.cloud_directory_group(id).map_err(|error| error.to_string())?
+        .or(store.cloud_directory_group_for_task(id).map_err(|error| error.to_string())?);
+    if let Some(group) = group {
+        return Ok(TaskDeletionTarget { id: group.id, directory: true });
     }
+    store.find(id).map_err(|error| error.to_string())?;
+    Ok(TaskDeletionTarget { id, directory: false })
+}
+
+async fn settle_task_deletions<F, Fut>(
+    requests: Vec<(String, Result<TaskDeletionTarget, String>)>,
+    mut delete: F,
+) -> DeleteTasksOutcome
+where
+    F: FnMut(TaskDeletionTarget) -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    let mut settled = HashMap::<TaskDeletionTarget, Result<(), String>>::new();
+    let mut outcomes = Vec::with_capacity(requests.len());
+    for (task_id, target) in requests {
+        let result = match target {
+            Ok(target) => {
+                if let Some(result) = settled.get(&target) {
+                    result.clone()
+                } else {
+                    let result = delete(target).await;
+                    settled.insert(target, result.clone());
+                    result
+                }
+            }
+            Err(error) => Err(error),
+        };
+        outcomes.push(TaskDeletionOutcome { task_id, deleted: result.is_ok(), error: result.err() });
+    }
+    DeleteTasksOutcome { outcomes }
+}
+
+async fn delete_task_target(
+    target: TaskDeletionTarget,
+    delete_files: bool,
+    app: &AppHandle,
+    state: &AppState,
+    cloud: &Arc<crate::cloud::commands::CloudState>,
+) -> Result<(), String> {
+    if target.directory {
+        let group = state.store.cloud_directory_group(target.id)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "目录下载任务不存在".to_string())?;
+        ensure_private_group_access(state, &group)?;
+        if task_is_active(group.status) {
+            run_cloud_directory_group_action(app.clone(), state, &group, "cancel").await?;
+        }
+    } else {
+        let task = state.store.find(target.id).map_err(|error| error.to_string())?;
+        ensure_private_task_access(state, &task)?;
+        if task_is_active(task.status) {
+            run_local_task_action(target.id.to_string(), "cancel".to_string(), app.clone()).await?;
+        }
+    }
+    // Do not move stopped tasks to Recycled before cleanup succeeds: a failed
+    // file operation must leave a visible, retryable task with its real status.
+    purge_task_batch(
+        Arc::clone(&state.store), Arc::clone(cloud),
+        vec![target.id.to_string()], delete_files, false,
+    ).await
 }
 
 #[tauri::command]
@@ -3124,78 +3254,17 @@ pub async fn delete_tasks(
     app: AppHandle,
     state: State<'_, AppState>,
     cloud: State<'_, Arc<crate::cloud::commands::CloudState>>,
-) -> Result<(), String> {
-    let mut local_task_ids = Vec::new();
-    let mut group_ids = Vec::new();
-    let mut seen_local_task_ids = HashSet::new();
-    let mut seen_group_ids = HashSet::new();
-
-    for task_id in &task_ids {
-        let id = Uuid::parse_str(task_id).map_err(|_| "任务 ID 无效".to_string())?;
-        if let Some(group) = state
-            .store
-            .cloud_directory_group(id)
-            .map_err(|error| error.to_string())?
-        {
-            ensure_private_group_access(&state, &group)?;
-            if seen_group_ids.insert(group.id) {
-                group_ids.push(group.id);
-            }
-            continue;
-        }
-        if let Some(group) = state
-            .store
-            .cloud_directory_group_for_task(id)
-            .map_err(|error| error.to_string())?
-        {
-            ensure_private_group_access(&state, &group)?;
-            if seen_group_ids.insert(group.id) {
-                group_ids.push(group.id);
-            }
-            continue;
-        }
-        let task = state.store.find(id).map_err(|error| error.to_string())?;
-        ensure_private_task_access(&state, &task)?;
-        if seen_local_task_ids.insert(id) {
-            local_task_ids.push(id);
-        }
-    }
-
-    for group_id in &group_ids {
-        let group = state
-            .store
-            .cloud_directory_group(*group_id)
-            .map_err(|error| error.to_string())?
-            .ok_or_else(|| "目录下载任务不存在".to_string())?;
-        if task_is_active(group.status) {
-            run_cloud_directory_group_action(app.clone(), &state, &group, "cancel").await?;
-        }
-        recycle_cloud_directory_group(&state.store, *group_id)?;
-    }
-
-    for task_id in &local_task_ids {
-        let task = state
-            .store
-            .find(*task_id)
-            .map_err(|error| error.to_string())?;
-        if task_is_active(task.status) {
-            run_local_task_action(task_id.to_string(), "cancel".to_string(), app.clone()).await?;
-        }
-        recycle_local_task_for_permanent_deletion(&state.store, *task_id)?;
-    }
-
-    let purge_ids = group_ids
-        .into_iter()
-        .chain(local_task_ids)
-        .map(|id| id.to_string())
-        .collect();
-    purge_recycled_task_batch(
-        Arc::clone(&state.store),
-        Arc::clone(cloud.inner()),
-        purge_ids,
-        delete_files,
-    )
-    .await
+) -> Result<DeleteTasksOutcome, String> {
+    // Resolve every original selection before deleting a directory root. A root
+    // and its selected children share one operation, but each requested ID gets
+    // an outcome so clients can remove only acknowledged rows.
+    let requests = task_ids.into_iter().map(|task_id| {
+        let target = task_deletion_target(&state.store, &task_id);
+        (task_id, target)
+    }).collect();
+    Ok(settle_task_deletions(requests, |target| {
+        delete_task_target(target, delete_files, &app, state.inner(), cloud.inner())
+    }).await)
 }
 
 fn remove_recorded_download_file(path: &Path) -> Result<(), String> {
@@ -3615,6 +3684,16 @@ async fn purge_recycled_task_batch(
     task_ids: Vec<String>,
     delete_files: bool,
 ) -> Result<(), String> {
+    purge_task_batch(store, cloud, task_ids, delete_files, true).await
+}
+
+async fn purge_task_batch(
+    store: Arc<TaskStore>,
+    cloud: Arc<crate::cloud::commands::CloudState>,
+    task_ids: Vec<String>,
+    delete_files: bool,
+    recycled_only: bool,
+) -> Result<(), String> {
     // A cancelled root can be visible before its in-flight URL resolution
     // returns. Do not delete membership while that submission is still linking.
     let mut locked_groups = Vec::new();
@@ -3665,7 +3744,11 @@ async fn purge_recycled_task_batch(
         }
         let mut groups = Vec::with_capacity(group_ids.len());
         for group_id in group_ids {
-            let (group, tasks) = prepare_cloud_directory_group_for_purge(&store, group_id)?;
+            let (group, tasks) = if recycled_only {
+                prepare_cloud_directory_group_for_purge(&store, group_id)?
+            } else {
+                prepare_cloud_directory_group_for_deletion(&store, group_id)?
+            };
             for task in tasks {
                 if seen_task_ids.insert(task.id) {
                     ids.push(task.id);
@@ -3673,7 +3756,7 @@ async fn purge_recycled_task_batch(
             }
             groups.push(group);
         }
-        purge_recycled_task_records(&store, &cloud.share_plans, &ids, delete_files)?;
+        purge_task_records(&store, &cloud.share_plans, &ids, delete_files, recycled_only)?;
         for group in groups {
             store
                 .remove_cloud_directory_group(group.id)
@@ -3683,6 +3766,28 @@ async fn purge_recycled_task_batch(
     })
     .await
     .map_err(|_| "后台删除任务中断".to_string())?
+}
+
+fn prepare_cloud_directory_group_for_deletion(
+    store: &TaskStore,
+    group_id: Uuid,
+) -> Result<(CloudDirectoryGroup, Vec<DownloadTask>), String> {
+    let group = store.cloud_directory_group(group_id).map_err(|error| error.to_string())?
+        .ok_or_else(|| "目录下载任务不存在".to_string())?;
+    if task_is_active(group.status) {
+        return Err("任务仍在运行，无法删除".to_string());
+    }
+    let mut tasks = Vec::new();
+    for item in store.cloud_directory_group_items(group_id).map_err(|error| error.to_string())? {
+        if let Some(id) = item.task_id {
+            let task = store.find(id).map_err(|error| error.to_string())?;
+            if task_is_active(task.status) {
+                return Err("任务仍在运行，无法删除".to_string());
+            }
+            tasks.push(task);
+        }
+    }
+    Ok((group, tasks))
 }
 
 fn prepare_cloud_directory_group_for_purge(
@@ -3740,11 +3845,22 @@ fn purge_cloud_directory_group(
         .map_err(|error| error.to_string())
 }
 
+#[cfg(test)]
 fn purge_recycled_task_records(
     store: &TaskStore,
     plans: &crate::cloud::share::CloudSharePlanStore,
     ids: &[Uuid],
     delete_files: bool,
+) -> Result<(), String> {
+    purge_task_records(store, plans, ids, delete_files, true)
+}
+
+fn purge_task_records(
+    store: &TaskStore,
+    plans: &crate::cloud::share::CloudSharePlanStore,
+    ids: &[Uuid],
+    delete_files: bool,
+    recycled_only: bool,
 ) -> Result<(), String> {
     if ids.is_empty() {
         return Ok(());
@@ -3752,7 +3868,10 @@ fn purge_recycled_task_records(
     let mut tasks = Vec::with_capacity(ids.len());
     for id in ids {
         let task = store.find(*id).map_err(|error| error.to_string())?;
-        if !matches!(task.status, TaskStatus::Recycled | TaskStatus::Cancelled) {
+        if task_is_active(task.status) {
+            return Err("任务仍在运行，无法删除".to_string());
+        }
+        if recycled_only && !matches!(task.status, TaskStatus::Recycled | TaskStatus::Cancelled) {
             return Err("只有回收站中的任务可以彻底删除".to_string());
         }
         tasks.push(task);
@@ -3801,6 +3920,22 @@ fn purge_recycled_task_records(
 }
 
 #[tauri::command]
+pub async fn control_download_files(
+    task_id: String,
+    indices: Vec<u32>,
+    action: crate::BtFileAction,
+    state: State<'_, AppState>,
+) -> Result<TaskActionOutcome, String> {
+    let id = Uuid::parse_str(&task_id).map_err(|_| "download.error.btFileOperationUnavailable".to_string())?;
+    let current = state.store.find(id).map_err(|error| error.to_string())?;
+    ensure_private_task_access(&state, &current)?;
+    let service = state.runtime.service().await.map_err(|error| error.to_string())?;
+    let task = service.control_bt_files(id, crate::BtFileScope::Indices(indices), action)
+        .await.map_err(|error| error.to_string())?;
+    task_action_outcome(&state.store, task, None)
+}
+
+#[tauri::command]
 pub async fn select_files(
     task_id: String,
     indices: Vec<u32>,
@@ -3845,7 +3980,7 @@ pub async fn cancel_download_file(
         return Err("文件索引无效".to_string());
     }
     let task = service
-        .set_file_selected(id, file_index, false)
+        .control_bt_files(id, crate::BtFileScope::Indices(vec![file_index]), crate::BtFileAction::Exclude)
         .await
         .map_err(|error| error.to_string())?;
     task_payload(&state.store, task)
@@ -3877,6 +4012,16 @@ pub async fn get_download_global_stat(
     state
         .runtime
         .global_stat()
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn get_xunlei_engine_status(
+    state: State<'_, AppState>,
+) -> Result<crate::xunlei_native::XunleiEngineStatus, String> {
+    let backend = std::sync::Arc::clone(&state.xunlei_native_backend);
+    tauri::async_runtime::spawn_blocking(move || backend.engine_status())
         .await
         .map_err(|error| error.to_string())
 }
@@ -4063,6 +4208,12 @@ pub async fn update_settings(
     app: AppHandle,
 ) -> Result<AppSettings, String> {
     settings.download_directory = settings.download_directory.trim().to_string();
+    settings.last_download_directory = settings.last_download_directory.trim().to_string();
+    if !settings.last_download_directory.is_empty()
+        && !Path::new(&settings.last_download_directory).is_absolute()
+    {
+        return Err("上次下载目录必须是绝对路径".into());
+    }
     let download_directory = PathBuf::from(&settings.download_directory);
     if settings.download_directory.is_empty() || !download_directory.is_absolute() {
         return Err("下载目录必须是绝对路径".into());
@@ -4071,7 +4222,7 @@ pub async fn update_settings(
         .map_err(|error| format!("无法创建下载目录：{error}"))?;
     settings.proxy.host = settings.proxy.host.trim().to_string();
     settings.proxy.username = settings.proxy.username.trim().to_string();
-    proxy_url(&settings.proxy)?;
+    crate::network_proxy::global_route(&settings.proxy)?;
     settings.aria2.rpc_token = settings.aria2.rpc_token.trim().to_string();
     settings.aria2.validate()?;
 
@@ -4085,6 +4236,7 @@ pub async fn update_settings(
         crate::web_video::validate_cookie_file(&settings.video_cookie_file)?;
     }
     settings.ai = previous.ai;
+    settings.agent_access = previous.agent_access;
     settings.privacy_download_enabled = previous.privacy_download_enabled;
     settings.privacy_password_configured = previous.privacy_password_configured;
     if settings.aria2 != previous.aria2 {
@@ -4125,11 +4277,18 @@ pub async fn update_settings(
     state
         .runtime
         .set_cloud_upload_limit(settings.cloud_upload_limit);
-    persist_settings(&state.settings_path, &settings)?;
-    *state
-        .settings
-        .lock()
-        .map_err(|_| "设置锁不可用".to_string())? = settings.clone();
+    {
+        let mut current = state.settings.lock().map_err(|_| "设置锁不可用".to_string())?;
+        // Dedicated configuration commands may run while engine/link settings
+        // await. General settings must retain their latest confirmed values.
+        settings.agent_access = current.agent_access.clone();
+        settings.ai = current.ai.clone();
+        settings.privacy_download_enabled = current.privacy_download_enabled;
+        settings.privacy_password_configured = current.privacy_password_configured;
+        persist_settings(&state.settings_path, &settings)?;
+        crate::network_proxy::publish_settings(&settings.proxy);
+        *current = settings.clone();
+    }
     crate::launcher_window::sync_launcher_window(&app, settings.launcher_visibility);
     for label in ["launcher", "launcher-popup"] {
         let _ = app.emit_to(
@@ -4153,6 +4312,123 @@ mod tests {
         models::{NewCloudDirectoryGroup, NewCloudDirectoryGroupItem},
         DuplicateDownloadState, NewTask,
     };
+
+    #[test]
+    fn bt_root_retry_routes_only_confirmed_existing_bt_records() {
+        let store = TaskStore::open_in_memory().unwrap();
+        for kind in ["magnet", "torrent", "file"] {
+            let task = store.create(NewTask { source: format!("fixture-{kind}"), name:"fixture".into(),kind:kind.into(),is_private:false }).unwrap();
+            let mut task = store.find(task.id).unwrap(); task.status = TaskStatus::Failed;
+            task = store.apply_transfer_snapshot(task).unwrap();
+            assert!(!confirmed_bt_root_retry(&store,&task).unwrap());
+            store.upsert_files(task.id,&[(1,"/saved/a.bin".into(),10,2,true)]).unwrap();
+            assert!(!confirmed_bt_root_retry(&store,&task).unwrap());
+            store.confirm_selection(task.id).unwrap();
+            assert_eq!(confirmed_bt_root_retry(&store,&task).unwrap(),kind != "file");
+            task.status = TaskStatus::Cancelled;
+            assert_eq!(confirmed_bt_root_retry(&store,&task).unwrap(),kind != "file");
+        }
+    }
+
+    #[test]
+    fn task_paths_list_event_and_action_share_the_same_file_contract() {
+        let store = TaskStore::open_in_memory().unwrap();
+        let task = store.create(NewTask {
+            source: "magnet:?xt=urn:btih:0123456789012345678901234567890123456789".into(),
+            name: "Custom display name".into(), kind: "magnet".into(), is_private: false,
+        }).unwrap();
+        let actual = "/Users/weiran/Downloads/root/sub/a.bin";
+        store.upsert_files(task.id, &[(7, actual.into(), 100, 25, true)]).unwrap();
+        let destination = "/Users/weiran/Downloads";
+        store.record_task_path_context(task.id, Some(destination), Some("root")).unwrap();
+        let list = serde_json::to_value(list_queue_tasks_for_scope(&store, None).unwrap()).unwrap();
+        let action = serde_json::to_value(task_payload(&store, task.clone()).unwrap()).unwrap();
+        let event = serde_json::to_value(task_update_payload(&store, None, task).unwrap()).unwrap();
+        let expected = serde_json::json!([{
+            "index": 7, "path": actual, "length": 100, "completed_length": 25,
+            "selected": true, "resource_relative_path": "sub/a.bin", "intent": "included"
+        }]);
+        assert_eq!(list[0]["files"], expected);
+        assert_eq!(action["files"], expected);
+        assert_eq!(event["files"], expected);
+        assert_eq!(list[0]["output_directory"], destination);
+        assert_eq!(action["output_directory"], destination);
+        assert_eq!(event["output_directory"], destination);
+        let preview = parse_resources(&store, list[0]["id"].as_str().unwrap().parse().unwrap()).unwrap();
+        assert_eq!(preview[0].name, "sub/a.bin");
+        assert_eq!(preview[0].index, 7);
+    }
+
+    #[tokio::test]
+    async fn magnet_preview_returns_while_the_index_is_still_resolving() {
+        use axum::{routing::post, Json, Router};
+        use serde_json::{json, Value};
+        use std::time::Duration;
+
+        let release_index = Arc::new(tokio::sync::Notify::new());
+        let gate = release_index.clone();
+        let app = Router::new()
+            .route("/api/v1/metadata", post(move || async move {
+                gate.notified().await;
+                Json(json!({"name": "sample.bin", "files": [{"path": "sample.bin", "size": 10}]}))
+            }))
+            .route("/jsonrpc", post(|Json(request): Json<Value>| async move {
+                let result = match request["method"].as_str().unwrap() {
+                    "aria2.addUri" => json!("meta"),
+                    "aria2.tellStatus" => json!({
+                        "gid": "meta", "status": "active", "totalLength": "0",
+                        "completedLength": "0", "uploadSpeed": "0", "downloadSpeed": "0",
+                        "connections": "0", "files": []
+                    }),
+                    method => panic!("unexpected RPC: {method}"),
+                };
+                Json(json!({"jsonrpc": "2.0", "id": request["id"], "result": result}))
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let rpc = crate::Aria2RpcClient::new(
+            format!("{base_url}/jsonrpc"),
+            crate::RpcSecret::from_bytes([0; 32]),
+        )
+        .unwrap();
+        let store = Arc::new(TaskStore::open_in_memory().unwrap());
+        let service = Arc::new(crate::DownloadService::new(Arc::new(rpc), store.clone()));
+        let mut new_task =
+            NewTask::direct("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567");
+        new_task.kind = "magnet".into();
+        let task = store.create(new_task).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let options = UriSubmissionOptions {
+            directory: Some(dir.path().to_owned()),
+            ..Default::default()
+        };
+        let settings = crate::MagnetMetadataSettings {
+            enabled: true,
+            base_url,
+        };
+        let prepared = tokio::time::timeout(
+            Duration::from_secs(3),
+            start_magnet_preview(service, &task, options, settings),
+        )
+        .await
+        .expect("the HTTP index is still blocked")
+        .unwrap();
+        assert_eq!(prepared.metadata_gid.as_deref(), Some("meta"));
+        assert!(store.files(task.id).unwrap().is_empty());
+
+        release_index.notify_one();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while store.files(task.id).unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(store.find(task.id).unwrap().name, "sample.bin");
+        assert_eq!(store.files(task.id).unwrap()[0].length, 10);
+        server.abort();
+    }
 
     #[test]
     fn stages_dropped_torrent_bytes_under_application_data() {
@@ -6061,31 +6337,139 @@ mod tests {
     }
 
     #[test]
-    fn permanent_deletion_preparation_recycles_completed_and_failed_tasks() {
-        let store = TaskStore::open_in_memory().unwrap();
-        let completed = store
-            .create(NewTask::direct("https://example.test/completed.zip"))
-            .unwrap();
-        let completed = store
-            .apply_transfer_snapshot(DownloadTask {
-                status: TaskStatus::Completed,
-                progress: 100,
-                ..completed
-            })
-            .unwrap();
-        let failed = store
-            .create(NewTask::direct("https://example.test/failed.zip"))
-            .unwrap();
-        let failed = store.fail(failed.id, "fixture").unwrap();
+    fn task_deletion_success_allows_same_magnet_source_again_and_retires_all_gids() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(TaskStore::open_in_memory().unwrap());
+        let cloud = Arc::new(crate::cloud::commands::CloudState::new(directory.path().join("cloud")).unwrap());
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+        let source = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
+        let original = prepare_download(source, &store).unwrap().task;
+        let mut task = store.bind_metadata_gid(original.id, "metadata-gid").unwrap();
+        task.aria_gid = Some("payload-gid".into());
+        task.followed_by_gid = Some("followed-gid".into());
+        task.status = TaskStatus::Cancelled;
+        store.apply_transfer_snapshot(task).unwrap();
+        let file = directory.path().join("payload.bin");
+        fs::write(&file, b"partial").unwrap();
+        store.upsert_files(original.id, &[(1, file.to_string_lossy().into_owned(), 100, 7, true)]).unwrap();
+        assert!(prepare_download(source, &store).unwrap().duplicate.is_some());
 
-        recycle_local_task_for_permanent_deletion(&store, completed.id).unwrap();
-        recycle_local_task_for_permanent_deletion(&store, failed.id).unwrap();
+        let id = original.id.to_string();
+        let result = settle_task_deletions(vec![(id.clone(), task_deletion_target(&store, &id))], |target| {
+            purge_task_batch(Arc::clone(&store), Arc::clone(&cloud), vec![target.id.to_string()], true, false)
+        }).await;
 
-        assert_eq!(
-            store.find(completed.id).unwrap().status,
-            TaskStatus::Recycled
-        );
-        assert_eq!(store.find(failed.id).unwrap().status, TaskStatus::Recycled);
+        assert!(result.outcomes[0].deleted);
+        assert!(!file.exists());
+        assert!(matches!(store.find(original.id), Err(crate::StoreError::NotFound(_))));
+        for gid in ["metadata-gid", "payload-gid", "followed-gid"] {
+            assert!(store.was_engine_gid_deleted(gid).unwrap());
+        }
+        let recreated = prepare_download(source, &store).unwrap();
+        assert!(recreated.duplicate.is_none());
+        assert_ne!(recreated.task.id, original.id);
+        });
+    }
+
+    #[test]
+    fn task_deletion_partial_failure_preserves_stopped_status_and_processes_later_items() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(TaskStore::open_in_memory().unwrap());
+        let cloud = Arc::new(crate::cloud::commands::CloudState::new(directory.path().join("cloud")).unwrap());
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+        let mut ids = Vec::new();
+        for (index, status) in [TaskStatus::Completed, TaskStatus::Failed, TaskStatus::Cancelled].into_iter().enumerate() {
+            let task = store.create(NewTask::direct(format!("https://example.test/keep-{index}"))).unwrap();
+            store.apply_transfer_snapshot(DownloadTask { status, ..task.clone() }).unwrap();
+            // A directory is an invalid recorded payload file; this is a deterministic
+            // filesystem failure on every platform, including privileged CI runners.
+            store.upsert_files(task.id, &[(1, directory.path().to_string_lossy().into_owned(), 100, 10, true)]).unwrap();
+            ids.push(task.id.to_string());
+        }
+        let removable = store.create(NewTask::direct("https://example.test/remove")).unwrap();
+        store.fail(removable.id, "fixture").unwrap();
+        ids.push(removable.id.to_string());
+        ids.push("invalid-id".into());
+        let requests = ids.iter().map(|id| (id.clone(), task_deletion_target(&store, id))).collect();
+        let result = settle_task_deletions(requests, |target| {
+            purge_task_batch(Arc::clone(&store), Arc::clone(&cloud), vec![target.id.to_string()], true, false)
+        }).await;
+
+        assert_eq!(result.outcomes.len(), 5);
+        for (index, expected) in [TaskStatus::Completed, TaskStatus::Failed, TaskStatus::Cancelled].into_iter().enumerate() {
+            assert!(!result.outcomes[index].deleted);
+            assert!(result.outcomes[index].error.is_some());
+            assert_eq!(store.find(Uuid::parse_str(&ids[index]).unwrap()).unwrap().status, expected);
+        }
+        assert!(result.outcomes[3].deleted);
+        assert!(matches!(store.find(removable.id), Err(crate::StoreError::NotFound(_))));
+        assert!(!result.outcomes[4].deleted);
+        let json = serde_json::to_value(&result).unwrap();
+        assert_eq!(json["outcomes"][3]["taskId"], ids[3]);
+        assert!(json["outcomes"][3].get("error").is_none());
+        });
+    }
+
+    #[test]
+    fn task_deletion_failure_keeps_an_active_record_when_cancellation_did_not_stop_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(TaskStore::open_in_memory().unwrap());
+        let cloud = Arc::new(crate::cloud::commands::CloudState::new(directory.path().join("cloud")).unwrap());
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+        let task = store.create(NewTask::direct("https://example.test/still-running")).unwrap();
+        store.apply_transfer_snapshot(DownloadTask { status: TaskStatus::Downloading, ..task.clone() }).unwrap();
+        let id = task.id.to_string();
+        let result = settle_task_deletions(vec![(id.clone(), task_deletion_target(&store, &id))], |target| {
+            purge_task_batch(Arc::clone(&store), Arc::clone(&cloud), vec![target.id.to_string()], true, false)
+        }).await;
+        assert!(!result.outcomes[0].deleted);
+        assert_eq!(store.find(task.id).unwrap().status, TaskStatus::Downloading);
+        });
+    }
+
+    #[test]
+    fn task_deletion_coalesces_directory_and_child_and_preserves_original_outcomes() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(TaskStore::open_in_memory().unwrap());
+        let cloud = Arc::new(crate::cloud::commands::CloudState::new(directory.path().join("cloud")).unwrap());
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+        let group = store.create_cloud_directory_group(
+            NewCloudDirectoryGroup::new(CloudProvider::Quark, "remote", "Series", directory.path()),
+            &[NewCloudDirectoryGroupItem::new("file", &[] as &[&str], "one.bin", Some(10))],
+        ).unwrap();
+        let item = store.cloud_directory_group_items(group.id).unwrap().remove(0);
+        let task = store.create(NewTask::direct("cloud://quark/file")).unwrap();
+        store.apply_transfer_snapshot(DownloadTask { status: TaskStatus::Completed, ..task.clone() }).unwrap();
+        store.link_cloud_directory_group_item_task(group.id, item.id, task.id).unwrap();
+        store.cancel_cloud_directory_group(group.id).unwrap();
+        let ids = [group.id.to_string(), task.id.to_string()];
+        store.upsert_files(task.id, &[(1, directory.path().to_string_lossy().into_owned(), 10, 10, true)]).unwrap();
+        let requests = ids.iter().map(|id| (id.clone(), task_deletion_target(&store, id))).collect();
+        let failed = settle_task_deletions(requests, |target| {
+            purge_task_batch(Arc::clone(&store), Arc::clone(&cloud), vec![target.id.to_string()], true, false)
+        }).await;
+        assert!(failed.outcomes.iter().all(|item| !item.deleted));
+        assert_eq!(store.cloud_directory_group(group.id).unwrap().unwrap().status, TaskStatus::Cancelled);
+        assert_eq!(store.find(task.id).unwrap().status, TaskStatus::Completed);
+
+        // Retry while retaining files; a failed cleanup did not strand a hidden
+        // recycled directory or discard the original parent/child association.
+        let requests = ids.iter().map(|id| (id.clone(), task_deletion_target(&store, id))).collect();
+        let calls = std::cell::Cell::new(0);
+        let result = settle_task_deletions(requests, |target| {
+            calls.set(calls.get() + 1);
+            purge_task_batch(Arc::clone(&store), Arc::clone(&cloud), vec![target.id.to_string()], false, false)
+        }).await;
+        assert_eq!(calls.get(), 1);
+        assert_eq!(result.outcomes.iter().map(|item| item.task_id.as_str()).collect::<Vec<_>>(), ids.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(result.outcomes.iter().all(|item| item.deleted));
+        assert!(store.cloud_directory_group(group.id).unwrap().is_none());
+        assert!(matches!(store.find(task.id), Err(crate::StoreError::NotFound(_))));
+        });
     }
 
     #[cfg(windows)]
@@ -6409,11 +6793,6 @@ mod tests {
     }
 
     #[test]
-    fn disabled_proxy_does_not_leak_process_proxy_settings_into_aria2() {
-        assert_eq!(proxy_url(&ProxySettings::default()).unwrap(), None);
-    }
-
-    #[test]
     fn automatic_share_submission_preserves_the_existing_duplicate_outcome() {
         let store = TaskStore::open_in_memory().unwrap();
         let task = store
@@ -6699,23 +7078,6 @@ mod tests {
     }
 
     #[test]
-    fn authenticated_proxy_is_validated_and_encoded_for_aria2() {
-        let proxy = ProxySettings {
-            enabled: true,
-            protocol: "https".into(),
-            host: "127.0.0.1".into(),
-            port: 1080,
-            username: "user@example.com".into(),
-            password: "p@ss word".into(),
-        };
-        let value = proxy_url(&proxy).unwrap().unwrap();
-        assert_eq!(
-            value,
-            "https://user%40example.com:p%40ss%20word@127.0.0.1:1080/"
-        );
-    }
-
-    #[test]
     fn unbound_torrent_confirmation_is_rejected_instead_of_becoming_uri_download() {
         let store = TaskStore::open_in_memory().unwrap();
         let mut new_task = NewTask::direct("C:\\Downloads\\game.torrent");
@@ -6751,6 +7113,56 @@ mod tests {
         );
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn task_file_scope_opens_completed_leaves_of_an_unfinished_bt_task() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = TaskStore::open_in_memory().unwrap();
+        let task = store.create(NewTask {
+            source: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into(),
+            name: "Collection".into(), kind: "magnet".into(), is_private: false,
+        }).unwrap();
+        store.apply_transfer_snapshot(DownloadTask { status: TaskStatus::Downloading, ..task.clone() }).unwrap();
+        let notes = directory.path().join("notes.txt");
+        let video = directory.path().join("clip.mp4");
+        let partial = directory.path().join("partial.bin");
+        fs::write(&notes, b"notes").unwrap();
+        fs::write(&video, b"video").unwrap();
+        fs::write(&partial, b"part").unwrap();
+        store.upsert_files(task.id, &[
+            (2, notes.to_string_lossy().into_owned(), 5, 5, true),
+            (5, video.to_string_lossy().into_owned(), 5, 5, true),
+            (8, partial.to_string_lossy().into_owned(), 100, 4, true),
+        ]).unwrap();
+        let paths = task_file_scope_paths(&store, task.id, &[2, 2], true).unwrap();
+        assert_eq!(paths, vec![notes.clone()]);
+        assert_eq!(associated_file_path(&paths).unwrap(), notes);
+        assert_eq!(task_file_scope_paths(&store, task.id, &[5], true).unwrap(), vec![video]);
+        assert_eq!(task_file_scope_directory(&store, task.id, &[2, 8]).unwrap(), directory.path());
+        assert_eq!(task_file_scope_paths(&store, task.id, &[8], true).unwrap_err(), "download.error.fileIncomplete");
+        for invalid in [vec![], vec![99], vec![2, 99]] {
+            assert_eq!(task_file_scope_paths(&store, task.id, &invalid, true).unwrap_err(), "download.error.invalidFileScope");
+        }
+        assert_eq!(store.find(task.id).unwrap().status, TaskStatus::Downloading);
+    }
+
+    #[test]
+    fn task_file_scope_rejects_missing_relative_and_non_bt_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = TaskStore::open_in_memory().unwrap();
+        let task = store.create(NewTask {
+            source: directory.path().join("source.torrent").to_string_lossy().into_owned(),
+            name: "Collection".into(), kind: "torrent".into(), is_private: false,
+        }).unwrap();
+        store.upsert_files(task.id, &[
+            (1, directory.path().join("gone.txt").to_string_lossy().into_owned(), 5, 5, true),
+            (2, "relative.txt".into(), 5, 5, true),
+        ]).unwrap();
+        assert_eq!(task_file_scope_paths(&store, task.id, &[1], true).unwrap_err(), "download.error.fileUnavailable");
+        assert_eq!(task_file_scope_paths(&store, task.id, &[2], true).unwrap_err(), "download.error.filePathUnavailable");
+        let other = store.create(NewTask::direct("https://example.test/file.txt")).unwrap();
+        assert_eq!(task_file_scope_paths(&store, other.id, &[1], true).unwrap_err(), "download.error.invalidFileScope");
     }
 
     #[test]
@@ -7117,6 +7529,7 @@ mod tests {
                 is_private: false,
             })
             .unwrap();
+        let task = store.transition(task.id, TaskStatus::AwaitingUser).unwrap();
         store
             .upsert_files(
                 task.id,
@@ -7127,7 +7540,8 @@ mod tests {
             )
             .unwrap();
 
-        rebase_magnet_preview_files(&store, &task, Path::new(r"E:\Chosen")).unwrap();
+        store.record_task_path_context(task.id, Some(r"D:\Old"), Some("Collection")).unwrap();
+        crate::task_paths::record_accepted_output_directory(&store, &task, r"E:\Chosen").unwrap();
 
         let paths = store
             .files(task.id)
@@ -7151,8 +7565,8 @@ mod tests {
         let stored = Path::new(r"D:\Old\Collection_\Disc 1\a.bin");
 
         assert_eq!(
-            magnet_preview_relative_path(task_name, stored, true).unwrap(),
-            PathBuf::from(r"Disc 1\a.bin")
+            crate::task_paths::relative_to_output(&stored.to_string_lossy(), r"D:\Old").unwrap(),
+            "Collection_/Disc 1/a.bin"
         );
         assert_eq!(
             magnet_preview_file_path(Path::new(r"E:\Chosen"), task_name, r"Disc 1\a.bin", true,)
@@ -7163,7 +7577,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn unsafe_magnet_preview_paths_fail_before_persisting_any_rebased_files() {
+    fn unsafe_magnet_preview_paths_are_not_relocated() {
         let store = TaskStore::open_in_memory().unwrap();
         let task = store
             .create(NewTask {
@@ -7174,6 +7588,7 @@ mod tests {
             })
             .unwrap();
         let original = r"D:\Old\Collection\..\outside.bin";
+        let task = store.transition(task.id, TaskStatus::AwaitingUser).unwrap();
         store
             .upsert_files(
                 task.id,
@@ -7184,7 +7599,8 @@ mod tests {
             )
             .unwrap();
 
-        assert!(rebase_magnet_preview_files(&store, &task, Path::new(r"E:\Chosen")).is_err());
+        store.record_task_path_context(task.id, Some(r"D:\Old"), Some("Collection")).unwrap();
+        crate::task_paths::record_accepted_output_directory(&store, &task, r"E:\Chosen").unwrap();
         assert_eq!(store.files(task.id).unwrap()[0].path, original);
     }
 

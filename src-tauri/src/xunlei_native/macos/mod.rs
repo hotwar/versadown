@@ -1,7 +1,7 @@
 mod runtime;
 mod transport;
 
-pub(crate) use runtime::supported_versions;
+pub(crate) use runtime::engine_status;
 
 use super::engine::{
     NativeEngine, NativeEngineError, NativeEngineSession, NativeProgress, NativeSubmission,
@@ -58,6 +58,20 @@ pub(crate) fn checkpoint(path: &Path) -> PathBuf {
     ))
 }
 
+fn initialize_worker(
+    worker: &mut Worker,
+    version: &runtime::ServiceVersion,
+    peer_id: &str,
+    task_ids: &[u32],
+) -> Result<(), NativeEngineError> {
+    worker
+        .call(json!({
+            "op": "init", "peerId": peer_id, "taskIds": task_ids,
+            "appVersion": version.app_version, "clientVersion": version.client_version,
+        }))
+        .map(|_| ())
+}
+
 impl MacWorkerEngine {
     pub fn start(
         root: &Path,
@@ -76,11 +90,7 @@ impl MacWorkerEngine {
         };
         let mut worker = Worker::start(&runtime.executable, &runtime.state)?;
         let task_ids: Vec<u32> = records.values().map(|v| v.sdk_id).collect();
-        worker.call(json!({
-            "op": "init", "peerId": peer_id, "taskIds": task_ids,
-            "appVersion": runtime.version.app_version,
-            "clientVersion": runtime.version.client_version,
-        }))?;
+        initialize_worker(&mut worker, &runtime.version, peer_id, &task_ids)?;
         Ok(Self {
             worker,
             session,
@@ -143,6 +153,16 @@ impl MacWorkerEngine {
         for id in retired {
             let _ = self.forget(id);
         }
+    }
+
+    fn can_refresh_runtime(&self) -> bool {
+        self.records.is_empty() && self.handles.is_empty()
+    }
+
+    pub fn should_refresh_runtime(&self) -> bool {
+        // Pin an already running SDK for active and paused tasks. Only an idle
+        // worker can be replaced without stranding its private checkpoints.
+        self.can_refresh_runtime() && !self._runtime.matches_installed()
     }
 
     pub fn is_alive(&mut self) -> bool {
@@ -354,6 +374,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rejects_a_worker_that_cannot_initialize_the_requested_interface() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let executable = root.path().join("incompatible-worker");
+        fs::write(
+            &executable,
+            r#"#!/bin/sh
+printf '%s\n' '{"protocol":1,"version":"new-service-version"}'
+while IFS= read -r request; do
+  case "$request" in *shutdown*) exit 0;; esac
+  printf '%s\n' '{"code":-1}'
+done
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut worker = Worker::start(&executable, root.path()).unwrap();
+        let version = runtime::ServiceVersion {
+            app_version: "99.2".into(),
+            client_version: 123456,
+        };
+        assert!(matches!(
+            initialize_worker(&mut worker, &version, "probe-peer", &[]),
+            Err(NativeEngineError::OperationFailed)
+        ));
+        worker.shutdown();
+    }
+
+    #[test]
     fn translates_unlimited_without_enabling_the_sdk_minimum_limit() {
         assert_eq!(sdk_limit(0), -1);
         assert_eq!(sdk_limit(104_857), 104_857);
@@ -392,6 +441,7 @@ mod tests {
         let mut engine =
             MacWorkerEngine::start(root.path(), session, "00000000000000000000000000000001")
                 .unwrap();
+        assert!(engine.can_refresh_runtime());
         engine.set_limits(256 * 1024, 1024 * 1024).unwrap();
         fs::write(&output, b"existing payload").unwrap();
         let sidecar = checkpoint(&output);
@@ -415,7 +465,13 @@ mod tests {
                 break p.completed;
             }
         };
+        assert!(
+            before < size,
+            "fixture completed before pause; throttle the fixture server"
+        );
+        assert!(!engine.can_refresh_runtime());
         engine.control(handle, DownloadAction::Pause).unwrap();
+        assert!(!engine.can_refresh_runtime());
         assert_eq!(
             engine.poll(handle).unwrap().status,
             super::super::NATIVE_STOPPED
@@ -426,6 +482,10 @@ mod tests {
             MacWorkerEngine::start(root.path(), session, "00000000000000000000000000000001")
                 .unwrap();
         assert!(engine.control(handle, DownloadAction::Cancel).is_err());
+        assert!(
+            !engine.can_refresh_runtime(),
+            "saved checkpoints pin the SDK even before reattachment"
+        );
         engine.set_limits(0, 1024 * 1024).unwrap();
 
         let previous = handle;
@@ -461,6 +521,7 @@ mod tests {
         }
         engine.finish(handle).unwrap();
         assert!(engine.records.is_empty());
+        assert!(engine.can_refresh_runtime());
         engine.shutdown();
         let bytes = fs::read(&output).unwrap();
         assert_eq!(bytes.len(), size as usize);

@@ -21,6 +21,12 @@ use super::{
     TransferSnapshot,
 };
 
+#[path = "cli_bt_dispatch.rs"]
+mod cli_bt_dispatch;
+#[path = "bt_files.rs"]
+mod bt_files;
+pub use bt_files::{BtFileAction, BtFileScope};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DownloadAction {
     Pause,
@@ -28,12 +34,12 @@ pub enum DownloadAction {
     Cancel,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct UriSubmissionOptions {
     pub directory: Option<PathBuf>,
     pub output_name: Option<String>,
     pub headers: Vec<(String, String)>,
-    pub proxy: Option<String>,
+    pub proxy: crate::network_proxy::ProxyRoute,
     /// Route only to an app-owned 127.0.0.1 endpoint; its upstream applies the user proxy.
     pub direct_loopback: bool,
     pub max_connections_per_server: Option<u8>,
@@ -82,14 +88,23 @@ impl UriSubmissionOptions {
                 options.insert("header".into(), headers.join("\n"));
             }
         }
-        if self.direct_loopback {
-            options.insert("all-proxy".into(), String::new());
-            options.insert("no-proxy".into(), "127.0.0.1".into());
-        } else if let Some(proxy) = self.proxy {
-            if proxy.trim().is_empty() || proxy.contains(['\r', '\n']) {
+        // The loopback gateway applies the user's route to the upstream.
+        let route = if self.direct_loopback {
+            crate::network_proxy::ProxyRoute::Direct
+        } else {
+            self.proxy
+        };
+        if route.manual().is_some_and(|proxy| proxy.trim().is_empty()) {
+            return Err(DownloadServiceError::InvalidUriOption("proxy"));
+        }
+        for (name, value) in crate::network_proxy::aria2_options(&route) {
+            if value.contains(['\r', '\n']) {
                 return Err(DownloadServiceError::InvalidUriOption("proxy"));
             }
-            options.insert("all-proxy".into(), proxy);
+            options.insert(name.into(), value);
+        }
+        if self.direct_loopback {
+            options.insert("no-proxy".into(), "127.0.0.1".into());
         }
         if let Some(max_connections_per_server) = self.max_connections_per_server {
             let value = max_connections_per_server.to_string();
@@ -114,6 +129,21 @@ impl UriSubmissionOptions {
         }
         Ok(options)
     }
+}
+
+/// An app-owned loopback endpoint (the cloud range gateway) applies the
+/// user's route upstream; aria2 must reach it directly.
+fn uses_only_loopback(status: &Aria2Status) -> bool {
+    let mut uris = status.files.iter().flat_map(|file| &file.uris).peekable();
+    uris.peek().is_some()
+        && uris.all(|uri| {
+            url::Url::parse(&uri.uri).is_ok_and(|url| match url.host() {
+                Some(url::Host::Ipv4(host)) => host.is_loopback(),
+                Some(url::Host::Ipv6(host)) => host.is_loopback(),
+                Some(url::Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
+                None => false,
+            })
+        })
 }
 
 fn valid_output_name(value: &str) -> bool {
@@ -259,6 +289,8 @@ pub enum DownloadServiceError {
     ShuttingDown,
     #[error("select at least one existing torrent file")]
     InvalidFileSelection,
+    #[error("{0}")]
+    BtFileControl(&'static str),
     #[error("task is already submitted")]
     AlreadySubmitted,
     #[error("invalid aria2 URI option: {0}")]
@@ -546,6 +578,101 @@ impl DownloadService {
         let mut task = self.store.find(task_id)?;
         let options = self.prepare_uri_options(&mut task, options)?;
         self.submit_uri(task_id, uris, options).await
+    }
+
+    /// Resume the durable CLI acceptance protocol. A fixed GID is reserved
+    /// before the first RPC, and new engine jobs start paused. Consequently an
+    /// ambiguous addUri result is reconciled, never retried with a fresh GID.
+    pub(crate) async fn dispatch_cli_intent(
+        &self,
+        intent: &crate::store::CliDispatchIntent,
+        authorize: &(dyn Fn(&Path) -> bool + Send + Sync),
+    ) -> Result<DownloadTask, DownloadServiceError> {
+        let _guard = self.operation.lock().await;
+        self.ensure_accepting()?;
+        let mut task = self.store.find(intent.task_id)?;
+        if !self.store.cli_dispatch_pending(task.id)? { return Ok(task); }
+        if task.aria_gid.as_deref() != Some(intent.gid.as_str()) {
+            return Err(DownloadServiceError::AlreadySubmitted);
+        }
+        // Only a successfully read complete snapshot proves absence. A
+        // tellStatus transport error must never be interpreted as "not found".
+        let existing = Self::native_statuses(self.api().as_ref()).await?
+            .into_iter().find(|status| status.gid == intent.gid);
+        if matches!(task.status, TaskStatus::Cancelled | TaskStatus::Recycled) {
+            if existing.is_some() {
+                if self.api().remove(&intent.gid).await.is_err() {
+                    self.api().force_remove(&intent.gid).await?;
+                }
+                self.api().save_session().await?;
+            }
+            self.store.finish_cli_dispatch(task.id)?;
+            return Ok(task);
+        }
+        let authorized = !task.is_private && intent.options.directory.as_ref().is_some_and(|dir| authorize(dir));
+        if task.status != TaskStatus::Queued || !authorized {
+            if existing.as_ref().is_some_and(|status| matches!(status.status.as_str(), "active" | "waiting")) {
+                self.api().force_pause(&intent.gid).await?;
+            }
+            return Ok(task);
+        }
+        if let Some(path) = self.store.reserved_output_path(task.id)? {
+            if !authorize(&path) { return Ok(task); }
+        }
+        let existing = match existing {
+            Some(status) => status,
+            None => {
+                let mut options = self.prepare_uri_options(&mut task, intent.options.clone())?;
+                let output = self.store.reserved_output_path(task.id)?
+                    .ok_or(DownloadServiceError::InvalidUriOption("output path"))?;
+                if !authorize(&output) { return Ok(task); }
+                // If the engine lost its identity but a payload already
+                // exists, automatic re-creation could overwrite completed or
+                // partial work. Preserve it and require explicit recovery.
+                if output.exists() {
+                    return Err(DownloadServiceError::InvalidNativeCheckpoint);
+                }
+                options.insert("gid".into(), intent.gid.clone());
+                options.insert("pause".into(), "true".into());
+                options.insert("allow-overwrite".into(), "false".into());
+                options.insert("continue".into(), "false".into());
+                let gid = self.add_uri_for_task(task.id, vec![task.source.clone()], options).await?;
+                if gid != intent.gid {
+                    // A nonconforming engine must not leave an unowned job.
+                    let _ = self.api().force_remove(&gid).await;
+                    return Err(Aria2Error::MalformedResponse.into());
+                }
+                self.tell_status_for_task(task.id, &gid).await?
+            }
+        };
+        // Persist the engine session before committing delivery. A crash here
+        // finds the same GID and attaches it without another addUri.
+        self.api().save_session().await?;
+        // Authorization may have been revoked while the RPC was in flight.
+        let output = self.store.reserved_output_path(task.id)?;
+        let latest = self.store.find(task.id)?;
+        if latest.is_private || latest.status != TaskStatus::Queued
+            || !intent.options.directory.as_ref().is_some_and(|dir| authorize(dir))
+            || output.as_ref().is_some_and(|path| !authorize(path))
+        {
+            if matches!(existing.status.as_str(), "active" | "waiting") {
+                self.api().force_pause(&intent.gid).await?;
+            }
+            return Ok(latest);
+        }
+        if existing.status == "paused" {
+            self.unpause_gid(&intent.gid).await?;
+        }
+        self.store.finish_cli_dispatch(task.id)?;
+        self.reconcile_task_unlocked(task.id).await
+    }
+
+    pub(crate) async fn fail_cli_dispatch(&self, task_id: Uuid, code: &'static str) -> Result<DownloadTask, DownloadServiceError> {
+        let _guard = self.operation.lock().await;
+        let task = self.store.fail_with_code(task_id, Some(code), crate::cli_protocol::message(code, "en"))?;
+        self.store.finish_cli_dispatch(task_id)?;
+        self.publish_task(&task)?;
+        Ok(task)
     }
 
     fn prepare_uri_options(
@@ -861,8 +988,9 @@ impl DownloadService {
         selected_indices: Vec<u32>,
         options: UriSubmissionOptions,
     ) -> Result<DownloadTask, DownloadServiceError> {
+        let _guard = self.operation.lock().await;
         let task = self
-            .submit_torrent_with_mode(
+            .submit_torrent_unlocked(
                 task_id,
                 torrent_base64,
                 web_seed_uris,
@@ -880,7 +1008,7 @@ impl DownloadService {
         } else {
             selected_indices
         };
-        self.select_files_with_options(task.id, selected_indices, options)
+        self.select_files_with_options_unlocked(task.id, selected_indices, options)
             .await
     }
 
@@ -889,10 +1017,28 @@ impl DownloadService {
         task_id: Uuid,
         torrent_base64: String,
         web_seed_uris: Vec<String>,
-        mut options: BTreeMap<String, String>,
+        options: BTreeMap<String, String>,
         rebind_existing_task: bool,
     ) -> Result<DownloadTask, DownloadServiceError> {
         let _guard = self.operation.lock().await;
+        self.submit_torrent_unlocked(
+            task_id,
+            torrent_base64,
+            web_seed_uris,
+            options,
+            rebind_existing_task,
+        )
+        .await
+    }
+
+    async fn submit_torrent_unlocked(
+        &self,
+        task_id: Uuid,
+        torrent_base64: String,
+        web_seed_uris: Vec<String>,
+        mut options: Aria2Options,
+        rebind_existing_task: bool,
+    ) -> Result<DownloadTask, DownloadServiceError> {
         self.ensure_accepting()?;
         let task = self.task_for_uri_submission(task_id)?;
         if task.aria_gid.is_some() && !rebind_existing_task {
@@ -904,6 +1050,7 @@ impl DownloadService {
         // Existing torrent payloads must be verified against the torrent's piece
         // hashes before aria2 decides whether they can be resumed or are complete.
         options.insert("check-integrity".into(), "true".into());
+        let requested_directory = options.get("dir").cloned();
         let gid = self
             .add_torrent_for_task(task_id, torrent_base64, web_seed_uris, options)
             .await?;
@@ -920,6 +1067,8 @@ impl DownloadService {
                 .cleanup_rejected_torrent(task_id, &gid, Aria2Error::MalformedResponse.into())
                 .await);
         }
+        let (mut output_directory, mut resource_root) = status_path_context(&status);
+        output_directory = output_directory.or(requested_directory);
         let content_name = super::recovery::recovery_name(&status);
         let mut aria_status = status.status.clone();
         let mut snapshot = match TransferSnapshot::try_from(status) {
@@ -949,6 +1098,9 @@ impl DownloadService {
                     .cleanup_rejected_torrent(task_id, &gid, Aria2Error::MalformedResponse.into())
                     .await);
             }
+            let (directory, root) = status_path_context(&paused_status);
+            output_directory = directory.or(output_directory);
+            resource_root = root.or(resource_root);
             aria_status = paused_status.status.clone();
             snapshot = match TransferSnapshot::try_from(paused_status) {
                 Ok(snapshot) => snapshot,
@@ -996,6 +1148,7 @@ impl DownloadService {
                     self.clear_observed_peers(task_id);
                 }
                 snapshot.status = TaskStatus::AwaitingUser;
+                self.store.record_task_path_context(task_id, output_directory.as_deref(), resource_root.as_deref())?;
                 self.persist_snapshot(current, snapshot)
             }
             TaskStatus::Processing
@@ -1024,6 +1177,7 @@ impl DownloadService {
                 if rebind_existing_task {
                     self.clear_observed_peers(task_id);
                 }
+                self.store.record_task_path_context(task_id, output_directory.as_deref(), resource_root.as_deref())?;
                 self.persist_snapshot(current, snapshot)?;
                 Err(DownloadServiceError::TorrentNotSelectable(aria_status))
             }
@@ -1073,6 +1227,14 @@ impl DownloadService {
         task_id: Uuid,
         action: DownloadAction,
     ) -> Result<DownloadTask, DownloadServiceError> {
+        let task = self.store.find(task_id)?;
+        if matches!(task.kind.as_str(), "magnet" | "torrent")
+            && matches!(action, DownloadAction::Pause | DownloadAction::Resume)
+            && self.store.selection_confirmed(task_id)? && !self.store.files(task_id)?.is_empty()
+        {
+            return self.control_bt_files(task_id, BtFileScope::All,
+                if action == DownloadAction::Pause { BtFileAction::Pause } else { BtFileAction::Resume }).await;
+        }
         self.control_with_directory_intent(task_id, action, false)
             .await
     }
@@ -1086,7 +1248,30 @@ impl DownloadService {
             .unwrap_or(&0)
     }
 
-    async fn unpause_gid(&self, gid: &str) -> Result<String, Aria2Error> {
+    /// Every start of a download (resume, retry, a GID restored from the
+    /// engine session) states its proxy route again, from the task's current
+    /// network choice. A route is therefore never stale, whenever the GID was
+    /// created.
+    async fn refresh_download_route(&self, gid: &str) -> Result<(), DownloadServiceError> {
+        let network = self
+            .store
+            .find_by_gid(gid)?
+            .map(|task| task.network)
+            .unwrap_or_default();
+        let status = self.api().tell_status(gid).await?;
+        let options = UriSubmissionOptions {
+            proxy: crate::network_proxy::published_task_route(network)
+                .map_err(|_| DownloadServiceError::InvalidUriOption("proxy"))?,
+            direct_loopback: uses_only_loopback(&status),
+            ..Default::default()
+        }
+        .into_aria2_options()?;
+        self.api().change_option(gid, options).await?;
+        Ok(())
+    }
+
+    async fn unpause_gid(&self, gid: &str) -> Result<String, DownloadServiceError> {
+        self.refresh_download_route(gid).await?;
         let result = self.api().unpause(gid).await;
         // Even an uncertain RPC completion may have accepted the resume.
         let mut versions = self
@@ -1095,7 +1280,7 @@ impl DownloadService {
             .unwrap_or_else(|e| e.into_inner());
         let version = versions.entry(gid.to_owned()).or_default();
         *version = version.wrapping_add(1);
-        result
+        Ok(result?)
     }
 
     pub async fn control_directory_member(
@@ -1118,10 +1303,13 @@ impl DownloadService {
         let mut interrupted_gid = None;
         if action == DownloadAction::Pause {
             self.ensure_accepting()?;
-            if let Some(gid) = self.store.find(task_id)?.aria_gid.as_deref() {
-                let version = self.resume_version(gid);
-                if self.api().force_pause(gid).await.is_ok() {
-                    interrupted_gid = Some((gid.to_owned(), version));
+            let current = self.store.find(task_id)?;
+            if !crate::store::is_mega_integrity_pending(&current) {
+                if let Some(gid) = current.aria_gid.as_deref() {
+                    let version = self.resume_version(gid);
+                    if self.api().force_pause(gid).await.is_ok() {
+                        interrupted_gid = Some((gid.to_owned(), version));
+                    }
                 }
             }
         }
@@ -1147,6 +1335,23 @@ impl DownloadService {
         } else {
             action
         };
+        if crate::store::is_mega_integrity_pending(&task) {
+            if action == DownloadAction::Cancel {
+                // aria2 has already finished (and may have forgotten this GID).
+                // Only the local verification owns this task now.
+                let removed = self.persist_removed(task)?;
+                self.release_external_rpc_slot_if_terminal(&removed).await?;
+                return Ok(removed);
+            }
+            return Err(StoreError::InvalidTransition {
+                from: task.status,
+                to: if action == DownloadAction::Pause {
+                    TaskStatus::Paused
+                } else {
+                    TaskStatus::Downloading
+                },
+            }.into());
+        }
         let mut gid = task
             .aria_gid
             .clone()
@@ -1243,6 +1448,12 @@ impl DownloadService {
         task_id: Uuid,
     ) -> Result<DownloadTask, DownloadServiceError> {
         let current = self.store.find(task_id)?;
+        if self.store.cli_dispatch_pending(task_id)? { return Ok(current); }
+        if crate::store::is_mega_integrity_pending(&current)
+            || crate::store::is_mega_integrity_failure(&current)
+        {
+            return Ok(current);
+        }
         let gid = current
             .aria_gid
             .clone()
@@ -1254,7 +1465,7 @@ impl DownloadService {
                 false,
             )
             .await?;
-        self.activate_confirmed_magnet_child(&current, updated)
+        self.activate_confirmed_magnet_child(&current, updated, Aria2Options::new())
             .await
     }
 
@@ -1269,6 +1480,7 @@ impl DownloadService {
         &self,
         previous: &DownloadTask,
         updated: DownloadTask,
+        mut options: Aria2Options,
     ) -> Result<DownloadTask, DownloadServiceError> {
         let Some(child_gid) = updated.aria_gid.as_deref() else {
             return Ok(updated);
@@ -1294,24 +1506,33 @@ impl DownloadService {
                 .and_then(|torrent| torrent.file_selection_state.as_deref())
                 != Some("awaiting")
         {
+            // Indexed files can be confirmed before native metadata arrives.
+            // Keep the chosen directory and route on the metadata job so its
+            // eventual payload inherits them; file selection still waits.
+            if !options.is_empty() {
+                let directory = options.get("dir").cloned();
+                self.api().change_option(child_gid, options).await?;
+                if let Some(directory) = directory {
+                    crate::task_paths::record_accepted_output_directory(&self.store, previous, &directory)?;
+                }
+            }
             return Ok(updated);
         }
 
-        let selection = self
-            .store
-            .files(previous.id)?
-            .into_iter()
-            .filter(|file| file.selected)
-            .map(|file| file.index.to_string())
+        let selection = self.bt_selected_indices(previous.id)?
+            .into_iter().map(|index| index.to_string())
             .collect::<Vec<_>>()
             .join(",");
         if selection.is_empty() {
-            return Err(DownloadServiceError::InvalidFileSelection);
+            return self.project_bt_without_engine(updated);
         }
 
-        let mut options = Aria2Options::new();
         options.insert("select-file".into(), selection);
+        let directory = options.get("dir").cloned();
         self.api().change_option(child_gid, options).await?;
+        if let Some(directory) = directory {
+            crate::task_paths::record_accepted_output_directory(&self.store, previous, &directory)?;
+        }
         self.unpause_gid(child_gid).await?;
         let status = self.tell_status_for_task(previous.id, child_gid).await?;
         if status.gid != child_gid {
@@ -1329,6 +1550,104 @@ impl DownloadService {
             .await
     }
 
+    pub async fn apply_magnet_lookup(
+        &self,
+        task_id: Uuid,
+        expected_gid: &str,
+        resolved: crate::ResolvedMagnetMetadata,
+        options: UriSubmissionOptions,
+    ) -> Result<(), DownloadServiceError> {
+        let _guard = self.operation.lock().await;
+        self.ensure_accepting()?;
+        let task = match self.store.find(task_id) {
+            Ok(task) => task,
+            Err(StoreError::NotFound(_)) => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        let pending = |task: &DownloadTask| {
+            task.kind == "magnet"
+                && task.status == TaskStatus::AwaitingUser
+                && task.aria_gid.as_deref() == Some(expected_gid)
+                && task.metadata_gid.as_deref() == Some(expected_gid)
+        };
+        if !pending(&task) || self.store.selection_confirmed(task_id)? {
+            return Ok(());
+        }
+        // Discovery may have finished since the last engine event.
+        let mut task = self.reconcile_task_unlocked(task_id).await?;
+        if !pending(&task) || !self.store.files(task_id)?.is_empty() {
+            return Ok(());
+        }
+        if let Some(torrent) = resolved.torrent {
+            let aria_options = options.clone().into_aria2_options()?;
+            // Aria2 Next rejects another add for a live torrent's info hash.
+            self.api().force_remove(expected_gid).await?;
+            self.store.retire_magnet_lookup(task_id, expected_gid)?;
+            match self
+                .submit_torrent_unlocked(task_id, torrent, vec![], aria_options, false)
+                .await
+            {
+                Ok(_) => return Ok(()),
+                Err(error) => {
+                    // A failed cleanup retains its GID for explicit recovery.
+                    // Otherwise resume native discovery if the cache was stale.
+                    if self.store.find(task_id)?.aria_gid.is_some() {
+                        return Err(error);
+                    }
+                    task = match self
+                        .prepare_magnet_unlocked(task_id, task.source, options.clone())
+                        .await
+                    {
+                        Ok(task) => task,
+                        Err(retry_error) => {
+                            if self.store.find(task_id)?.aria_gid.is_none() {
+                                let failed = self.store.fail(task_id, retry_error.to_string())?;
+                                self.publish_task(&failed)?;
+                            }
+                            return Err(retry_error);
+                        }
+                    };
+                    if !self.store.files(task_id)?.is_empty() {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        if let Some(title) = resolved.title {
+            task.name = title;
+        }
+        let multi_file = resolved.files.len() > 1;
+        let files = resolved
+            .files
+            .into_iter()
+            .map(|file| {
+                let dir = options
+                    .directory
+                    .as_deref()
+                    .ok_or(DownloadServiceError::InvalidUriOption("directory"))?;
+                let path = crate::commands::magnet_preview_file_path(
+                    dir, &task.name, &file.path, multi_file,
+                )
+                .map_err(|_| DownloadServiceError::InvalidUriOption("magnet preview path"))?;
+                Ok((
+                    file.index,
+                    path.to_string_lossy().into_owned(),
+                    file.length,
+                    0,
+                    true,
+                ))
+            })
+            .collect::<Result<Vec<_>, DownloadServiceError>>()?;
+        self.store.record_task_path_context(
+            task_id, options.directory.as_ref().and_then(|path| path.to_str()),
+            multi_file.then_some(task.name.as_str()),
+        )?;
+        let task = self
+            .store
+            .apply_transfer_snapshot_with_files(task, &files)?;
+        self.publish_task(&task)
+    }
+
     pub async fn prepare_magnet_with_options(
         &self,
         task_id: Uuid,
@@ -1336,6 +1655,15 @@ impl DownloadService {
         options: UriSubmissionOptions,
     ) -> Result<DownloadTask, DownloadServiceError> {
         let _guard = self.operation.lock().await;
+        self.prepare_magnet_unlocked(task_id, magnet, options).await
+    }
+
+    async fn prepare_magnet_unlocked(
+        &self,
+        task_id: Uuid,
+        magnet: String,
+        options: UriSubmissionOptions,
+    ) -> Result<DownloadTask, DownloadServiceError> {
         self.ensure_accepting()?;
         let task = self.task_for_uri_submission(task_id)?;
         let requested = match validate_download_input(&magnet) {
@@ -1357,19 +1685,12 @@ impl DownloadService {
         // selection. Retain it before aria2 refreshes the metadata snapshot,
         // then reapply it after its new metadata GID is ready.
         let resume_selection = (options.continue_download && task.status == TaskStatus::Paused)
-            .then(|| {
-                self.store.files(task.id).map(|files| {
-                    files
-                        .into_iter()
-                        .filter(|file| file.selected)
-                        .map(|file| file.index)
-                        .collect::<Vec<_>>()
-                })
-            })
+            .then(|| self.bt_selected_indices(task.id))
             .transpose()?
             .filter(|indices| !indices.is_empty());
         let mut aria_options = options.clone().into_aria2_options()?;
         aria_options.insert("follow-torrent".into(), "true".into());
+        aria_options.insert("pause".into(), "false".into());
         aria_options.insert("pause-metadata".into(), "true".into());
         // A magnet resolves to a torrent after metadata retrieval. Keep this on
         // the metadata task so its followed download verifies an existing payload
@@ -1385,6 +1706,8 @@ impl DownloadService {
                 return Err(error.into());
             }
         };
+        self.store.record_task_path_context(task_id, options.directory.as_ref().and_then(|path| path.to_str()), None)?;
+        if resume_selection.is_some() { self.store.confirm_selection(task_id)?; }
         self.publish_task(&current)?;
         let prepared = self
             .apply_status(
@@ -1394,9 +1717,8 @@ impl DownloadService {
             )
             .await?;
         match resume_selection {
-            Some(indices) => {
-                self.select_files_with_options_unlocked(task_id, indices, options)
-                    .await
+            Some(_) => {
+                self.activate_confirmed_magnet_child(&current, prepared, options.into_aria2_options()?).await
             }
             None => Ok(prepared),
         }
@@ -1436,9 +1758,9 @@ impl DownloadService {
                 if matches!(task.status, TaskStatus::Failed | TaskStatus::Cancelled) {
                     return Err(Aria2Error::ProcessExited.into());
                 }
-                let ready_gid =
-                    !task.source.starts_with("magnet:") || task.followed_by_gid == task.aria_gid;
-                if ready_gid && !self.store.files(task_id)?.is_empty() {
+                // apply_status filters out the legacy metadata placeholder. A
+                // real preview may come from the same GID or an external index.
+                if !self.store.files(task_id)?.is_empty() {
                     return Ok(task);
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -1524,10 +1846,12 @@ impl DownloadService {
             && !self.store.selection_confirmed(task_id)?
             && task.metadata_gid.as_deref() == task.aria_gid.as_deref()
         {
+            let options = options.into_aria2_options()?;
             self.store.set_file_selection(task_id, &indices)?;
+            self.persist_bt_selection(task_id, &indices)?;
             self.store.confirm_selection(task_id)?;
             let confirmed = self.store.find(task_id)?;
-            return self.activate_confirmed_magnet_child(&task, confirmed).await;
+            return self.activate_confirmed_magnet_child(&task, confirmed, options).await;
         }
         let selection = indices
             .iter()
@@ -1536,7 +1860,12 @@ impl DownloadService {
             .join(",");
         let mut aria2_options = options.into_aria2_options()?;
         aria2_options.insert("select-file".into(), selection);
+        let directory = aria2_options.get("dir").cloned();
         self.api().change_option(gid, aria2_options).await?;
+        self.persist_bt_selection(task_id, &indices)?;
+        if let Some(directory) = directory {
+            crate::task_paths::record_accepted_output_directory(&self.store, &task, &directory)?;
+        }
         if task.status == TaskStatus::AwaitingUser && !self.store.selection_confirmed(task_id)? {
             self.unpause_gid(gid).await?;
         }
@@ -1558,6 +1887,9 @@ impl DownloadService {
             .into_iter()
             .filter(|task| {
                 task.aria_gid.is_some()
+                    && !crate::store::is_mega_integrity_pending(task)
+                    && !crate::store::is_mega_integrity_failure(task)
+                    && !self.store.cli_dispatch_pending(task.id).unwrap_or(true)
                     && !crate::xunlei_native::is_native_gid(task.aria_gid.as_deref())
                     && !crate::cloud::download_dispatch::cloud_task_requires_provider_dispatch(task)
                     && !matches!(task.status, TaskStatus::Cancelled | TaskStatus::Recycled)
@@ -1591,7 +1923,9 @@ impl DownloadService {
                                 match self.apply_status(task.clone(), status, false).await {
                                     Ok(updated) => {
                                         match self
-                                            .activate_confirmed_magnet_child(task, updated)
+                                            .activate_confirmed_magnet_child(
+                                                task, updated, Aria2Options::new(),
+                                            )
                                             .await
                                         {
                                             Ok(updated) => {
@@ -1820,6 +2154,13 @@ impl DownloadService {
         mut status: Aria2Status,
         confirmed: bool,
     ) -> Result<DownloadTask, DownloadServiceError> {
+        // The MAC worker may have taken ownership while this RPC was in flight.
+        let persisted = self.store.find(current.id)?;
+        if crate::store::is_mega_integrity_pending(&persisted)
+            || crate::store::is_mega_integrity_failure(&persisted)
+        {
+            return Ok(persisted);
+        }
         let mut seen = std::collections::BTreeSet::new();
         if current.aria_gid.as_deref() != Some(status.gid.as_str())
             && current.metadata_gid.as_deref() != Some(status.gid.as_str())
@@ -1831,7 +2172,15 @@ impl DownloadService {
                 return Err(Aria2Error::MalformedResponse.into());
             }
             let Some(next) = status.followed_by.first().cloned() else {
-                if current.kind == "torrent" || super::recovery::needs_recovery_name(&current) {
+                let awaiting_file_selection = status
+                    .bittorrent
+                    .as_ref()
+                    .and_then(|torrent| torrent.file_selection_state.as_deref())
+                    == Some("awaiting");
+                if current.kind == "torrent"
+                    || (current.kind == "magnet" && awaiting_file_selection)
+                    || super::recovery::needs_recovery_name(&current)
+                {
                     let name = super::recovery::recovery_name(&status).or_else(|| {
                         let files = self.store.files(current.id).ok()?;
                         super::recovery::recovery_file_name(
@@ -1851,25 +2200,31 @@ impl DownloadService {
                     && current.metadata_gid.is_some()
                     && self.store.selection_confirmed(current.id)?
                     && (current.aria_gid.as_deref() != Some(status.gid.as_str())
-                        || status
-                            .bittorrent
-                            .as_ref()
-                            .and_then(|torrent| torrent.file_selection_state.as_deref())
-                            == Some("awaiting"))
+                        || awaiting_file_selection)
                 {
                     Some(
-                        self.store
-                            .files(current.id)?
+                        self.bt_selected_indices(current.id)?
                             .into_iter()
-                            .filter(|file| file.selected)
-                            .map(|file| file.index)
                             .collect::<HashSet<_>>(),
                     )
                 } else {
                     None
                 };
+                let (output_directory, resource_root) = status_path_context(&status);
                 let engine_status = status.status.clone();
                 let mut snapshot = TransferSnapshot::try_from(status)?;
+                let intents = self.store.bt_file_intents(current.id)?;
+                if current.kind == "magnet" && current.metadata_gid.as_deref() == Some(&snapshot.gid)
+                    && self.store.selection_confirmed(current.id)? && !intents.is_empty()
+                    && !awaiting_file_selection && snapshot.files.is_empty()
+                {
+                    if intents.values().any(|intent| *intent == crate::BtFileIntent::Included) {
+                        snapshot.status = TaskStatus::AwaitingUser;
+                        current.status_message = Some("download.error.btResumePending".into());
+                    } else { snapshot.status = TaskStatus::Paused; current.status_message = None; }
+                } else if current.status_message.as_deref() == Some("download.error.btResumePending") {
+                    current.status_message = None;
+                }
                 if let Some(selected_indices) = confirmed_magnet_selection {
                     for file in &mut snapshot.files {
                         file.selected = selected_indices.contains(&file.index);
@@ -1889,21 +2244,33 @@ impl DownloadService {
                     snapshot.status = TaskStatus::AwaitingUser;
                     if current.source.starts_with("magnet:")
                         && current.metadata_gid.as_deref() == Some(&snapshot.gid)
+                        && !awaiting_file_selection
                     {
+                        // Legacy metadata parents can expose their .torrent
+                        // payload. Aria2 Next marks its real same-GID files
+                        // as awaiting selection once metadata has arrived.
                         snapshot.files.clear();
                     }
                 }
-                let completed_content_regressed = snapshot.completed_length
+                // Engine totals cover selected files; our completed history
+                // also includes complete files whose durable intent is paused.
+                // Compare both generations in the same application scope.
+                let bt_observed = self.bt_completed_observation(&current, &snapshot)?;
+                let observed_completed = bt_observed.as_ref().map_or(snapshot.completed_length, |task| task.completed_length);
+                let observed_progress = bt_observed.as_ref().map_or(snapshot.progress_percent.unwrap_or(0), |task| task.progress);
+                let observed_total = bt_observed.as_ref().map_or(snapshot.total_length, |task| task.total_length);
+                let observed_complete = bt_observed.as_ref().map_or_else(
+                    || snapshot_is_completed_for_task(&current, &snapshot), |task| task.status == TaskStatus::Completed);
+                let completed_content_regressed = observed_completed
                     < current.completed_length
-                    || snapshot.progress_percent.unwrap_or(0) < current.progress
+                    || observed_progress < current.progress
                     || current.total_length.is_some_and(|expected| {
-                        snapshot
-                            .total_length
+                        observed_total
                             .is_none_or(|observed| observed < expected)
                     });
                 if current.status == TaskStatus::Completed
                     && (completed_content_regressed
-                        || !snapshot_is_completed_for_task(&current, &snapshot))
+                        || !observed_complete)
                 {
                     let retired = self.store.retire_completed_engine_task(
                         current.id,
@@ -1918,6 +2285,7 @@ impl DownloadService {
                     self.publish_task(&retired)?;
                     return Ok(retired);
                 }
+                self.store.record_task_path_context(current.id, output_directory.as_deref(), resource_root.as_deref())?;
                 return self.persist_snapshot(current, snapshot);
             };
             status = self.tell_status_for_task(current.id, &next).await?;
@@ -2136,6 +2504,12 @@ impl DownloadService {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        let mut aggregate_files = self.store.files(task.id)?.into_iter().map(|file| (file.index, file)).collect::<BTreeMap<_, _>>();
+        for (index, path, length, completed_length, selected) in &files {
+            aggregate_files.insert(*index, super::TransferFile { index: *index, path: path.clone(),
+                length: *length, completed_length: *completed_length, selected: *selected });
+        }
+        self.project_bt_intent(&mut task, &aggregate_files.into_values().collect::<Vec<_>>())?;
         let task = self
             .store
             .apply_transfer_snapshot_with_files(task, &files)?;
@@ -2204,13 +2578,51 @@ impl DownloadService {
         }
         let mut value = serde_json::to_value(task).map_err(|_| Aria2Error::MalformedResponse)?;
         value.as_object_mut().unwrap().remove("updated_at");
-        value["files"] = serde_json::to_value(self.store.files(task.id)?)
+        let paths = crate::task_paths::queue_task_paths(&self.store, task)?;
+        value["output_directory"] = serde_json::to_value(paths.output_directory)
             .map_err(|_| Aria2Error::MalformedResponse)?;
+        value["files"] = serde_json::to_value(paths.files).map_err(|_| Aria2Error::MalformedResponse)?;
         let mut published = self.published.lock().unwrap_or_else(|e| e.into_inner());
         if published.get(&task.id) != Some(&value) {
             published.insert(task.id, value);
             self.events.task_updated(task);
         }
         Ok(())
+    }
+}
+
+/// Only engine metadata is a torrent-root authority; recovery/display names can
+/// be a local .torrent filename or a user label.
+fn status_path_context(status: &Aria2Status) -> (Option<String>, Option<String>) {
+    (status.dir.clone().filter(|value| !value.is_empty()),
+     status.bittorrent.as_ref().and_then(|torrent| torrent.info.as_ref())
+         .and_then(|info| info.name.clone()).filter(|value| !value.is_empty()))
+}
+
+#[cfg(test)]
+mod path_projection_tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Events(std::sync::atomic::AtomicUsize);
+    impl EventSink for Events {
+        fn task_updated(&self, _: &DownloadTask) { self.0.fetch_add(1, Ordering::SeqCst); }
+        fn global_stat_updated(&self, _: &Aria2GlobalStat) {}
+    }
+
+    #[test]
+    fn task_paths_context_only_updates_are_published_and_deduplicated() {
+        let store = Arc::new(TaskStore::open_in_memory().unwrap());
+        let task = store.create(crate::NewTask::direct("https://example.test/a.bin")).unwrap();
+        store.upsert_files(task.id, &[(1, "/saved/Root/sub/a.bin".into(), 10, 0, true)]).unwrap();
+        let events = Arc::new(Events::default());
+        // Publishing has no engine/network dependency.
+        let client = super::super::Aria2RpcClient::new("http://127.0.0.1:1/jsonrpc", super::super::RpcSecret::from_bytes([1; 32])).unwrap();
+        let service = DownloadService::new(Arc::new(client), store.clone()).with_events(events.clone());
+        service.publish_task(&task).unwrap();
+        store.record_task_path_context(task.id, Some("/saved"), Some("Root")).unwrap();
+        service.publish_task(&task).unwrap();
+        service.publish_task(&task).unwrap();
+        assert_eq!(events.0.load(Ordering::SeqCst), 2);
     }
 }

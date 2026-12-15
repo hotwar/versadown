@@ -45,6 +45,11 @@ pub fn is_resolved_download_url(url: &url::Url) -> bool {
     };
     match (url.host_str(), url.path()) {
         (Some("drive.usercontent.google.com"), "/download") => has_pair("export", "download"),
+        (Some("drive.google.com"), "/uc") => {
+            has_pair("export", "download")
+                && url.query_pairs().any(|(key, value)| key == "confirm" && !value.is_empty())
+                && url.query_pairs().any(|(key, value)| key == "id" && link::valid_id(&value))
+        }
         (Some("docs.google.com"), path) => {
             path.ends_with("/export") && url.query_pairs().any(|(key, _)| key == "format")
         }

@@ -233,7 +233,7 @@ async fn the_bearer_token_reaches_the_upstream_through_the_gateway_but_not_the_a
             task,
             upstream_url,
             vec![("Authorization".into(), "Bearer CURRENT-TOKEN".into())],
-            None,
+            versadown_lib::ProxyRoute::Direct,
         )
         .unwrap();
     // What aria2 is given is only this loopback address; the header stays here.
@@ -263,7 +263,7 @@ async fn an_expired_token_surfaces_as_a_refreshable_403_and_a_new_token_resumes_
             task,
             upstream_url.clone(),
             vec![("Authorization".into(), "Bearer EXPIRED-TOKEN".into())],
-            None,
+            versadown_lib::ProxyRoute::Direct,
         )
         .unwrap();
     let endpoint = stale.url().to_owned();
@@ -284,7 +284,7 @@ async fn an_expired_token_surfaces_as_a_refreshable_403_and_a_new_token_resumes_
             task,
             upstream_url,
             vec![("Authorization".into(), "Bearer CURRENT-TOKEN".into())],
-            None,
+            versadown_lib::ProxyRoute::Direct,
         )
         .unwrap();
     assert_eq!(renewed.url(), endpoint, "the task keeps its local address");

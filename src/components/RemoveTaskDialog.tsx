@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from '../i18n';
+import { Dialog, Icon } from '../ui';
 
 const deleteFilesPreferenceKey = 'remove-task-delete-files';
 
@@ -25,17 +26,8 @@ export function RemoveTaskDialog({ taskNames, onConfirm, onClose }: { taskNames:
   const [deleteFiles, setDeleteFiles] = useState(savedDeleteFilesPreference);
   const isBatch = taskNames.length > 1;
   const subject = isBatch ? t('removeTasks.count', { count: taskNames.length }) : `“${taskNames[0] ?? t('removeTasks.unnamed')}”`;
-  useEffect(() => {
-    cancelRef.current?.focus();
-    const closeForEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
-    document.addEventListener('keydown', closeForEscape);
-    return () => document.removeEventListener('keydown', closeForEscape);
-  }, [onClose]);
-  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) event.preventDefault(); }}>
-    <section className="remove-task-dialog" role="dialog" aria-modal="true" aria-labelledby="remove-task-title">
-      <div className="dialog-warning" aria-hidden="true">!</div>
-      <div><h2 id="remove-task-title">{t('removeTasks.title')}</h2><p>{t('removeTasks.confirm', { subject })}</p><label className="delete-files-option"><input aria-label={t('removeTasks.deleteFiles')} type="checkbox" checked={deleteFiles} onChange={(event) => { setDeleteFiles(event.target.checked); saveDeleteFilesPreference(event.target.checked); }} /> <span>{t('removeTasks.deleteFiles')}</span></label><small>{t('removeTasks.description')}</small></div>
-      <footer><button ref={cancelRef} onClick={onClose}>{t('dialog.cancel')}</button><button className="danger-button" onClick={() => onConfirm(deleteFiles)}>{t('removeTasks.title')}</button></footer>
-    </section>
-  </div>;
+  return <Dialog open title={t('removeTasks.title')} onClose={onClose} initialFocusRef={cancelRef} className="remove-task-dialog vd-task-confirm-dialog"
+    footer={<><button ref={cancelRef} className="vd-secondary" onClick={onClose}>{t('dialog.cancel')}</button><button className="vd-danger" onClick={() => onConfirm(deleteFiles)}>{t('removeTasks.title')}</button></>}>
+    <div className="vd-confirm-copy"><Icon name="warning" size={25}/><div><p>{t('removeTasks.confirm', { subject })}</p><label className="delete-files-option"><input aria-label={t('removeTasks.deleteFiles')} type="checkbox" checked={deleteFiles} onChange={event => { setDeleteFiles(event.target.checked); saveDeleteFilesPreference(event.target.checked); }}/><span>{t('removeTasks.deleteFiles')}</span></label><small>{t('removeTasks.description')}</small></div></div>
+  </Dialog>;
 }

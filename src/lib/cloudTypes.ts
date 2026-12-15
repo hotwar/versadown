@@ -25,6 +25,7 @@ export interface SharePassCodeConstraint {
 }
 export type UnofficialShareScope = 'none' | 'all' | 'folders';
 export interface ProviderDescriptor {
+  nameSearch?: boolean;
   provider: CloudProvider;
   /** False for providers that only serve public share links: no sign-in, no personal drive. */
   account: boolean;

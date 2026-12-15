@@ -1,10 +1,10 @@
-export type ThemeId = 'clear-blue' | 'mint' | 'warm-gold' | 'lavender' | 'coral' | 'deep-ocean' | 'night-violet';
+export type ThemeId = 'porcelain' | 'silver' | 'mint' | 'orange' | 'red' | 'emerald' | 'graphite' | 'forest' | 'black';
 export type ThemeMode = 'auto' | ThemeId;
 export type ResolvedTheme = 'light' | 'dark';
 
 export interface ThemeOption {
   id: ThemeId;
-  label: string;
+  labelKey: `ui.theme.${ThemeId}`;
   appearance: ResolvedTheme;
   preview: readonly [canvas: string, sidebar: string, accent: string];
 }
@@ -12,19 +12,21 @@ export interface ThemeOption {
 type ThemeListener = () => void;
 
 export const themeOptions: readonly ThemeOption[] = [
-  { id: 'clear-blue', label: '清泉蓝', appearance: 'light', preview: ['#f4f7fc', '#edf3fd', '#4f7df3'] },
-  { id: 'mint', label: '薄荷青', appearance: 'light', preview: ['#f5faf8', '#edf7f3', '#5d9f8b'] },
-  { id: 'warm-gold', label: '暖阳金', appearance: 'light', preview: ['#fffdf5', '#fff7da', '#b58b00'] },
-  { id: 'lavender', label: '丁香紫', appearance: 'light', preview: ['#faf8ff', '#f2edfb', '#8a6cbc'] },
-  { id: 'coral', label: '珊瑚粉', appearance: 'light', preview: ['#fff9fa', '#fceef2', '#c8647b'] },
-  { id: 'deep-ocean', label: '深海蓝', appearance: 'dark', preview: ['#101722', '#151f2d', '#65a6ff'] },
-  { id: 'night-violet', label: '暮夜紫', appearance: 'dark', preview: ['#171421', '#211b2e', '#ae91f5'] }
+  { id: 'porcelain', labelKey: 'ui.theme.porcelain', appearance: 'light', preview: ['#edf1ef', '#e4ebe7', '#e9eeeb'] },
+  { id: 'silver', labelKey: 'ui.theme.silver', appearance: 'light', preview: ['#eaf0f4', '#e1e8ed', '#c6d6e2'] },
+  { id: 'mint', labelKey: 'ui.theme.mint', appearance: 'light', preview: ['#e9f2ed', '#dcebe3', '#a9dac1'] },
+  { id: 'orange', labelKey: 'ui.theme.orange', appearance: 'light', preview: ['#f2efed', '#fff6ee', '#f87329'] },
+  { id: 'red', labelKey: 'ui.theme.red', appearance: 'light', preview: ['#f7f2f0', '#fff2ed', '#d83e4d'] },
+  { id: 'emerald', labelKey: 'ui.theme.emerald', appearance: 'dark', preview: ['#1b3428', '#284738', '#247c4e'] },
+  { id: 'graphite', labelKey: 'ui.theme.graphite', appearance: 'dark', preview: ['#3f444a', '#494f56', '#565d65'] },
+  { id: 'forest', labelKey: 'ui.theme.forest', appearance: 'dark', preview: ['#10221e', '#203b34', '#163f31'] },
+  { id: 'black', labelKey: 'ui.theme.black', appearance: 'dark', preview: ['#181b1f', '#2b3035', '#202428'] }
 ] as const;
 
 const STORAGE_KEY = 'theme-mode';
 const DARK_MODE_QUERY = '(prefers-color-scheme: dark)';
-const AUTO_LIGHT_THEME: ThemeId = 'mint';
-const AUTO_DARK_THEME: ThemeId = 'deep-ocean';
+const AUTO_LIGHT_THEME: ThemeId = 'silver';
+const AUTO_DARK_THEME: ThemeId = 'graphite';
 const themeAppearances = new Map<ThemeId, ResolvedTheme>(themeOptions.map(({ id, appearance }) => [id, appearance]));
 const listeners = new Set<ThemeListener>();
 
@@ -32,8 +34,6 @@ let autoMediaQuery: MediaQueryList | null = null;
 
 function normalizeThemeMode(value: string | null): ThemeMode | null {
   if (value === 'auto') return 'auto';
-  if (value === 'light') return AUTO_LIGHT_THEME;
-  if (value === 'dark') return AUTO_DARK_THEME;
   return themeAppearances.has(value as ThemeId) ? value as ThemeId : null;
 }
 

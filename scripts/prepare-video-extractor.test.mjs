@@ -6,12 +6,12 @@ import test from 'node:test';
 
 import { assetFor, matchesAsset } from './prepare-video-extractor.mjs';
 
-test('each installer uses its native standalone yt-dlp; macOS uses a universal executable', () => {
-  assert.equal(assetFor('darwin', 'arm64'), assetFor('darwin', 'x64'));
-  assert.equal(assetFor('darwin', 'arm64').name, 'yt-dlp_macos');
+test('Windows and Linux use standalone yt-dlp; macOS has a separate directory installer', () => {
   assert.equal(assetFor('win32', 'x64').resource, 'video-windows/yt-dlp.exe');
   assert.equal(assetFor('linux', 'x64').name, 'yt-dlp_linux');
   assert.throws(() => assetFor('linux', 'arm64'), /No pinned/);
+  assert.throws(() => assetFor('darwin', 'arm64'), /No pinned/);
+  assert.throws(() => assetFor('darwin', 'x64'), /No pinned/);
 });
 
 test('rejects missing, truncated and modified executables before use', async t => {

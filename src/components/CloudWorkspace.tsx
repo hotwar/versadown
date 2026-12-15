@@ -1,15 +1,26 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type PointerEvent as ReactPointerEvent, type SetStateAction } from 'react';
-import type { CloudAccount, CloudProvider, ProviderDescriptor } from '../lib/cloudTypes';
-import { CloudManager, CloudManagerClient } from './CloudManager';
+import { clearDriveIndex } from '../lib/cloudNameIndex';
+import type { CloudHit, SearchDrive } from '../lib/cloudSearch';
+import type { CloudAccount, CloudProvider, ProviderDescriptor, XunleiAccountProfile } from '../lib/cloudTypes';
+import { accountRecoveryAction, CloudManager, CloudManagerClient, errorMessage } from './CloudManager';
 import { useTranslation } from '../i18n';
 import { cloudProviderLabel } from '../i18n/cloudProviderLabel';
+import { CloudAuthorizationDialog } from './CloudAuthorizationDialog';
+import { Dialog, Icon, PageFeedback, useFeedback } from '../ui';
 
 export interface CloudWorkspaceProps {
   client: CloudManagerClient;
+  authorizedAccount?: CloudAccount | null;
+  visible?: boolean;
   activePage: CloudWorkspacePage;
   onPageChange: Dispatch<SetStateAction<CloudWorkspacePage>>;
+  onSearchDrivesChange?(drives: readonly SearchDrive[]): void;
+  searchLocation?: CloudHit | null;
+  onReturnToSearch?(): void;
   onProvidersChange(providers: readonly ProviderDescriptor[]): void;
   onDownloadTask?(task: unknown): void;
+  onOpenNetworkSettings?(): void;
+  feedbackHost?: HTMLElement | null;
   privacyDownloadEnabled?: boolean;
 }
 
@@ -61,19 +72,9 @@ function saveProviderCardOrder(order: readonly CloudProvider[]) {
   }
 }
 
-function isUnauthorized(error: unknown) {
-  return typeof error === 'object' && error !== null && 'code' in error && ['unauthorized', 'not_authorized'].includes(String((error as { code?: unknown }).code));
-}
+type AccountRecoveryError = { action: 'retry' | 'expired' | 'web'; message: string; network: boolean };
 
-function errorMessage(error: unknown, fallback: string) {
-  if (error instanceof Error && error.message) return error.message;
-  if (typeof error === 'object' && error !== null && 'message' in error && typeof (error as { message?: unknown }).message === 'string') {
-    return (error as { message: string }).message;
-  }
-  return fallback;
-}
-
-export function CloudWorkspace({ client, activePage, onPageChange, onProvidersChange, onDownloadTask, privacyDownloadEnabled = false }: CloudWorkspaceProps) {
+export function CloudWorkspace({ authorizedAccount, visible = true, client, activePage, onPageChange, onProvidersChange, onSearchDrivesChange, searchLocation, onReturnToSearch, onDownloadTask, onOpenNetworkSettings, feedbackHost, privacyDownloadEnabled = false }: CloudWorkspaceProps) {
   const { t } = useTranslation();
   const [accounts, setAccounts] = useState<readonly CloudAccount[]>([]);
   const [catalog, setCatalog] = useState<readonly ProviderDescriptor[]>([]);
@@ -81,7 +82,15 @@ export function CloudWorkspace({ client, activePage, onPageChange, onProvidersCh
   const [loadingCatalog, setLoadingCatalog] = useState(true);
   const recoveringAccounts = loadingCatalog || pendingProviders.length > 0;
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
-  const [accountErrors, setAccountErrors] = useState<Partial<Record<CloudProvider, string>>>({});
+  const [accountErrors, setAccountErrors] = useState<Partial<Record<CloudProvider, AccountRecoveryError>>>({});
+  const [managedProvider, setManagedProvider] = useState<CloudProvider | null>(null);
+  useEffect(() => { if (!visible) setManagedProvider(null); }, [visible]);
+  const { feedback, publish, clear } = useFeedback();
+  const [logoutConfirmProvider, setLogoutConfirmProvider] = useState<CloudProvider | null>(null);
+  const [loggingOutProviders, setLoggingOutProviders] = useState<readonly CloudProvider[]>([]);
+  useEffect(() => { if (!visible || activePage !== 'management') setLogoutConfirmProvider(null); }, [visible, activePage]);
+  const recoveryGeneration = useRef(0);
+  const providerRevisions = useRef<Partial<Record<CloudProvider, number>>>({});
   const [visitedAccounts, setVisitedAccounts] = useState<ReadonlySet<string>>(() => new Set());
   const [providerCardOrder, setProviderCardOrder] = useState<readonly CloudProvider[]>(savedProviderCardOrder);
   const [providerCardPreviewOrder, setProviderCardPreviewOrder] = useState<readonly CloudProvider[] | null>(null);
@@ -94,7 +103,24 @@ export function CloudWorkspace({ client, activePage, onPageChange, onProvidersCh
   const authorizedProviders = useMemo(() => catalog.filter(descriptor => accounts.some(account => account.provider === descriptor.provider)), [catalog, accounts]);
   const managementCatalog = useMemo(() => orderedProviders(catalog, providerCardPreviewOrder ?? providerCardOrder), [catalog, providerCardOrder, providerCardPreviewOrder]);
 
+  const xunleiAccount = accounts.find(account => account.provider === 'xunlei');
+  const [xunleiProfile, setXunleiProfile] = useState<XunleiAccountProfile>();
+  useEffect(() => {
+    if (!visible || activePage !== 'management' || !xunleiAccount || !client.getXunleiAccountProfile) return;
+    let current = true;
+    void client.getXunleiAccountProfile().then(profile => {
+      if (current && profile.accountId === xunleiAccount.id) setXunleiProfile(profile);
+    }).catch(() => { if (current) setXunleiProfile(undefined); });
+    return () => { current = false; };
+  }, [visible, activePage, xunleiAccount, client]);
+
   useEffect(() => { onProvidersChange(authorizedProviders); }, [authorizedProviders, onProvidersChange]);
+
+  useEffect(() => {
+    onSearchDrivesChange?.(authorizedProviders.filter(d => d.capabilities.list).map(descriptor => ({
+      descriptor, accountId: accounts.find(a => a.provider === descriptor.provider)!.id,
+    })));
+  }, [accounts, authorizedProviders, onSearchDrivesChange]);
 
   useEffect(() => {
     setVisitedAccounts(current => {
@@ -105,7 +131,17 @@ export function CloudWorkspace({ client, activePage, onPageChange, onProvidersCh
 
   useEffect(() => () => { pendingProviderCardDrag.current?.preview?.remove(); }, []);
 
-  function acceptAccount(account: CloudAccount) {
+  function advanceProviderRevision(provider: CloudProvider) {
+    return providerRevisions.current[provider] = (providerRevisions.current[provider] ?? 0) + 1;
+  }
+
+  function acceptAccount(account: CloudAccount, source: 'authorization' | 'recovery' = 'authorization') {
+    if (source === 'authorization') {
+      clearDriveIndex(account.provider);
+      // A new session is authoritative even when startup restoration is pending.
+      advanceProviderRevision(account.provider);
+      setPendingProviders(current => current.filter(provider => provider !== account.provider));
+    }
     setAccountErrors(current => {
       const next = { ...current };
       delete next[account.provider];
@@ -116,41 +152,125 @@ export function CloudWorkspace({ client, activePage, onPageChange, onProvidersCh
       : [...current, account]);
   }
 
-  useEffect(() => {
-    let active = true;
+  useEffect(() => { if (authorizedAccount && catalog.some(item => item.provider === authorizedAccount.provider)) acceptAccount(authorizedAccount); }, [authorizedAccount, catalog]);
+
+  async function logoutFromRetryRow(provider: CloudProvider) {
+    const generation = recoveryGeneration.current;
+    const revision = advanceProviderRevision(provider);
+    const isCurrent = () => generation === recoveryGeneration.current && revision === providerRevisions.current[provider];
+    setLogoutConfirmProvider(null);
+    setLoggingOutProviders(current => [...current, provider]);
+    clear();
+    try {
+      await client.logoutCloud(provider);
+      if (!isCurrent()) return;
+      removeAccount(provider);
+      setAccountErrors(current => {
+        const next = { ...current };
+        delete next[provider];
+        return next;
+      });
+      publish(t('ui.cloud.accountRemoved', { name: cloudProviderLabel(provider, t) }), 'success', { replace: true });
+    } catch (error) {
+      if (!isCurrent()) return;
+      const message = errorMessage(error, t('cloud.authorization.restoreSessionFailed'));
+      const network = typeof error === 'object' && error !== null && 'code' in error && error.code === 'network_error';
+      setAccountErrors(current => ({ ...current, [provider]: { action: 'retry', message, network } }));
+      publish(message, 'error', { replace: true });
+    } finally {
+      if (generation === recoveryGeneration.current) setLoggingOutProviders(current => current.filter(item => item !== provider));
+    }
+  }
+
+  async function restoreProvider(provider: CloudProvider, generation = recoveryGeneration.current, reportResult = false) {
+    const revision = advanceProviderRevision(provider);
+    const isCurrent = () => generation === recoveryGeneration.current && revision === providerRevisions.current[provider];
+    setPendingProviders(current => [...current, provider]);
+    if (reportResult) clear();
+    try {
+      const account = await client.getCloudAccount(provider);
+      if (!isCurrent()) return;
+      if (account.provider !== provider) throw new Error(t('cloud.authorization.providerMismatch'));
+      acceptAccount(account, 'recovery');
+      if (reportResult) publish(t('ui.cloud.accountReady', { name: cloudProviderLabel(provider, t) }), 'success');
+    } catch (error) {
+      if (!isCurrent()) return;
+      const action = accountRecoveryAction(error);
+      const network = typeof error === 'object' && error !== null && 'code' in error && error.code === 'network_error';
+      const message = errorMessage(error, t('cloud.authorization.restoreSessionFailed'));
+      setAccountErrors(current => {
+        const next = { ...current };
+        if (action === 'authorize') delete next[provider];
+        else next[provider] = { action, message, network };
+        return next;
+      });
+      if (action === 'authorize') {
+        clearDriveIndex(provider);
+        setAccounts(current => current.filter(account => account.provider !== provider));
+        onPageChange(current => current === provider ? 'management' : current);
+      }
+      if (reportResult && action !== 'authorize' && action !== 'retry') publish(message, 'error', { replace: true });
+      if (reportResult && action === 'retry') {
+        const name = cloudProviderLabel(provider, t);
+        publish(t(network ? 'ui.cloud.accountNetworkRetryFailed' : 'ui.cloud.accountRetryFailed', { name }), 'error', {
+          details: message,
+          action: network && onOpenNetworkSettings ? { label: t('ui.cloud.openNetworkSettings'), onClick: onOpenNetworkSettings } : undefined,
+        });
+      }
+    } finally {
+      if (isCurrent()) setPendingProviders(current => current.filter(item => item !== provider));
+    }
+  }
+
+  async function restoreCatalog(generation: number) {
     setLoadingCatalog(true);
     setRecoveryError(null);
+    try {
+      const catalogProviders = await client.getCloudProviderCatalog();
+      if (generation !== recoveryGeneration.current) return;
+      // Account-less providers (public share links only) have no drive to show.
+      const descriptors = catalogProviders.filter(descriptor => descriptor.account);
+      setCatalog(descriptors);
+      for (const { provider } of descriptors) void restoreProvider(provider, generation);
+    } catch (error) {
+      if (generation === recoveryGeneration.current) {
+        setRecoveryError(errorMessage(error, t('cloud.error.readDirectory')));
+      }
+    } finally {
+      if (generation === recoveryGeneration.current) setLoadingCatalog(false);
+    }
+  }
+
+  const refreshDisabled = recoveringAccounts || loggingOutProviders.length > 0 || (!catalog.length && !recoveryError);
+
+  function refreshAccounts() {
+    if (refreshDisabled) return;
+    clear();
+    const generation = recoveryGeneration.current;
+    if (!catalog.length) {
+      void restoreCatalog(generation);
+      return;
+    }
+    for (const { provider } of catalog) void restoreProvider(provider, generation);
+  }
+
+  useEffect(() => {
+    const generation = ++recoveryGeneration.current;
     setAccountErrors({});
     setAccounts([]);
     setCatalog([]);
     setPendingProviders([]);
+    setLoggingOutProviders([]);
+    setLogoutConfirmProvider(null);
     onPageChange('management');
-    void client.getCloudProviderCatalog().then((catalogProviders) => {
-      if (!active) return;
-      // Account-less providers (public share links only) have no drive to show.
-      const descriptors = catalogProviders.filter(descriptor => descriptor.account);
-      setCatalog(descriptors);
-      setPendingProviders(descriptors.map(d => d.provider));
-      setLoadingCatalog(false);
-      for (const { provider } of descriptors) {
-        void client.getCloudAccount(provider).then(account => {
-          if (active && account.provider === provider) acceptAccount(account);
-        }).catch(error => {
-          if (active && !isUnauthorized(error)) setAccountErrors(current => ({ ...current, [provider]: errorMessage(error, t('cloud.authorization.restoreSessionFailed')) }));
-        }).finally(() => {
-          if (active) setPendingProviders(current => current.filter(item => item !== provider));
-        });
-      }
-    }).catch(error => {
-      if (active) {
-        setLoadingCatalog(false);
-        setRecoveryError(errorMessage(error, t('cloud.error.readDirectory')));
-      }
-    });
-    return () => { active = false; };
+    void restoreCatalog(generation);
+    return () => { recoveryGeneration.current += 1; };
   }, [client, onPageChange]);
 
   function removeAccount(provider: CloudProvider) {
+    clearDriveIndex(provider);
+    advanceProviderRevision(provider);
+    setPendingProviders(current => current.filter(item => item !== provider));
     setAccounts((current) => current.filter((account) => account.provider !== provider));
     onPageChange(current => current === provider ? 'management' : current);
   }
@@ -182,7 +302,7 @@ export function CloudWorkspace({ client, activePage, onPageChange, onProvidersCh
     const bounds = card.getBoundingClientRect();
     const preview = card.cloneNode(true) as HTMLElement;
     preview.classList.add('cloud-provider-drag-preview');
-    preview.setAttribute('aria-hidden', 'true');
+    preview.inert = true;
     preview.style.width = `${bounds.width}px`;
     preview.style.height = `${bounds.height}px`;
     document.body.append(preview);
@@ -252,35 +372,91 @@ export function CloudWorkspace({ client, activePage, onPageChange, onProvidersCh
     if (pending && pending.pointerId === event.pointerId) clearProviderCardDrag(pending);
   }
 
+  function reorderByKeyboard(provider: CloudProvider, direction: -1 | 1) {
+    const order = managementCatalog.map(item => item.provider), index = order.indexOf(provider), target = order[index + direction];
+    if (!target) return;
+    const next = reorderProviderCards(order, provider, target, direction > 0);
+    setProviderCardOrder(next);
+    saveProviderCardOrder(next);
+  }
+
+  const managedDescriptor = catalog.find(item => item.provider === managedProvider);
+  const statusMessage = recoveryError ? t('cloud.recoveryFailed', { detail: recoveryError }) : feedback?.message ?? (recoveringAccounts ? t('cloud.readingAccountStatus') : undefined);
+  const statusKind = recoveryError ? 'error' : feedback?.kind ?? 'working';
+
   return <section className={`cloud-workspace${activePage === 'management' ? '' : ' cloud-workspace--files'}`} aria-label={t('cloud.workspace')}>
     {activePage === 'management' && <section className="cloud-management-panel" aria-label={t('cloud.management')}>
-      {recoveringAccounts && <div className="cloud-account-recovery" role="status" aria-label={t('cloud.readingAccountStatus')}><i aria-hidden="true" /><span>{t('cloud.readingAccountStatus')}…</span></div>}
-      {recoveryError && <p className="cloud-operation-status error" role="alert">{t('cloud.recoveryFailed', { detail: recoveryError })}</p>}
-      <div className="cloud-provider-auths" onPointerMove={updateProviderCardDrag} onPointerUp={finishProviderCardDrag} onPointerCancel={cancelProviderCardDrag}>{managementCatalog.map((descriptor) => {
+      <PageFeedback host={visible ? feedbackHost : null} message={statusMessage} kind={statusKind} details={feedback?.details} action={recoveryError ? undefined : feedback?.action} onDismiss={feedback ? () => clear() : undefined}/>
+      <div className="vd-cloud-account-title"><h2>{t('ui.cloud.accounts')}</h2></div>
+      <div className="vd-cloud-account-toolbar">
+        <button type="button" className="vd-icon-button cloud-refresh-button" disabled={refreshDisabled}
+          aria-label={t('ui.cloud.refreshAccounts')} data-tooltip={t('ui.cloud.refreshAccounts')} onClick={refreshAccounts}>
+          <Icon name="refresh" size={16} />
+        </button>
+      </div>
+      <div className="vd-cloud-account-table" role="table" aria-label={t('ui.cloud.accountTable')}>
+      <div className="vd-cloud-account-columns vd-workspace-table-header" role="row"><span role="columnheader">{t('ui.cloud.provider')}</span><span role="columnheader">{t('download.sort.size')}</span><span role="columnheader">{t('ui.cloud.accountInfo')}</span></div>
+      <div className="cloud-provider-auths" role="rowgroup" onPointerMove={updateProviderCardDrag} onPointerUp={finishProviderCardDrag} onPointerCancel={cancelProviderCardDrag}>{managementCatalog.map((descriptor) => {
         const { provider } = descriptor;
         const providerName = cloudProviderLabel(provider, t);
-        if (pendingProviders.includes(provider)) return <section key={provider} className={`cloud-manager cloud-authorization cloud-provider-${provider}`} aria-label={t('cloud.accountRecovery', { name: providerName })}><header className="cloud-heading"><h2>{t('cloud.providerDrive', { name: providerName })}</h2></header><p role="status">{t('cloud.readingAccountStatus')}…</p></section>;
+        const failure = accountErrors[provider];
+        const pending = pendingProviders.includes(provider);
+        const loggingOut = loggingOutProviders.includes(provider);
         const account = accounts.find((item) => item.provider === provider);
-        return <CloudManager
-          key={`${provider}:${account?.id ?? 'unauthorized'}`}
-          descriptor={descriptor}
-          provider={provider}
-          client={client}
-          initialAccount={account ?? null}
-          recoveryFailed={Boolean(accountErrors[provider])}
-          privacyDownloadEnabled={privacyDownloadEnabled}
-          authorizationOnly
-          restoreOnMount={false}
-          authorizationCardDrag={{
-            dragging: draggingProvider === provider,
-            dropTarget: dropTargetProvider === provider,
-            onPointerDown: (event) => beginProviderCardDrag(provider, event),
-          }}
-          onAccountAuthorized={acceptAccount}
-          onAccountLoggedOut={removeAccount}
-        />;
-      })}</div>
+        const state = pending ? 'working' : failure ? 'warning' : account ? 'success' : 'idle';
+        const stateLabel = pending ? t('ui.cloud.checking')
+          : failure?.action === 'expired' ? t('ui.cloud.authorizationExpired')
+          : failure?.action === 'web' ? t('ui.cloud.webVerificationRequired')
+          : failure ? t(failure.network ? 'ui.cloud.accountNetworkFailed' : 'ui.cloud.accountCheckFailed')
+          : account ? t('ui.cloud.authorized') : t('ui.cloud.notAuthorized');
+        const stateHint = pending ? t('cloud.readingAccountStatus')
+          : failure?.network ? t('ui.cloud.accountNetworkHint', { detail: failure.message })
+          : failure?.message ?? (!account ? t('cloud.authorization.notAuthorized') : undefined);
+        const needsAuthorization = failure?.action === 'expired' || failure?.action === 'web';
+        const busy = pending || loggingOut;
+        const profile = provider === 'xunlei' && xunleiProfile?.accountId === account?.id ? xunleiProfile : undefined;
+        const member = profile?.membership;
+        const name = profile?.nickname || account?.displayName;
+        return <div key={provider} role="row" tabIndex={0} data-cloud-provider={provider} className={`cloud-manager vd-cloud-account-row${draggingProvider === provider ? ' cloud-provider-dragging' : ''}${dropTargetProvider === provider ? ' cloud-provider-drop-target' : ''}`}>
+          <div role="cell" className="vd-cloud-provider-name">
+            <span className="vd-cloud-reorder" role="button" tabIndex={0} aria-label={t('ui.cloud.reorderProvider', { name: providerName })} data-tooltip={t('ui.cloud.reorderHint')}
+              onPointerDown={event => beginProviderCardDrag(provider, event)} onKeyDown={event => { if (event.key === 'ArrowUp' || event.key === 'ArrowDown') { event.preventDefault(); reorderByKeyboard(provider, event.key === 'ArrowUp' ? -1 : 1); } }}><Icon name="grip" size={14} /></span>
+            <Icon name="cloud" size={15} />
+            {account && !needsAuthorization ? <button type="button" className="cloud-account-provider-link" aria-label={t('ui.cloud.openDrive', { name: providerName })}
+              title={providerName} onClick={() => onPageChange(provider)}>{providerName}</button> : <span title={providerName}>{providerName}</span>}
+          </div>
+          <div role="cell" className="vd-cloud-account-size">
+            <span className="vd-cloud-size-placeholder">–</span>
+            <div className="vd-cloud-account-actions" role="group" aria-label={t('ui.cloud.actions')}>
+              <button type="button" className="vd-icon-button" disabled={busy || needsAuthorization || (!account && failure?.action !== 'retry')}
+                aria-label={t('cloud.action.refresh')} data-tooltip={t('cloud.action.refresh')}
+                onClick={() => void restoreProvider(provider, recoveryGeneration.current, true)}><Icon name="refresh" size={16} /></button>
+              <button type="button" className="vd-icon-button" disabled={busy || Boolean(account && !needsAuthorization)}
+                aria-label={t(needsAuthorization ? 'ui.cloud.reauthorize' : 'ui.cloud.authorize')} data-tooltip={t(needsAuthorization ? 'ui.cloud.reauthorize' : 'ui.cloud.authorize')}
+                onClick={() => setManagedProvider(provider)}><Icon name="key" size={16} /></button>
+              <button type="button" className="vd-icon-button" disabled={busy || (!account && !failure)}
+                aria-label={t('ui.cloud.signOut')} data-tooltip={t('ui.cloud.signOut')}
+                onClick={() => setLogoutConfirmProvider(provider)}><Icon name="logout" size={16} /></button>
+            </div>
+          </div>
+          <div role="cell" className="vd-cloud-account-info">
+            {name && <span className="vd-cloud-account-name" title={name}>{name}</span>}
+            <div className="vd-cloud-account-meta">
+              {!needsAuthorization && member && member.kind !== 'none' && <span>{t(`cloud.xunlei.membership.${member.kind}`, { level: member.level ?? '' })}</span>}
+              <span className="vd-cloud-account-state" data-state={state} data-tooltip={stateHint}>{stateLabel}</span>
+            </div>
+          </div>
+        </div>;
+      })}</div></div>
     </section>}
+    <Dialog open={visible && activePage === 'management' && logoutConfirmProvider !== null} role="alertdialog" className="vd-cloud-confirm" title={t('cloud.confirmAction', { action: t('ui.cloud.signOut') })} onClose={() => setLogoutConfirmProvider(null)}
+      footer={<><button type="button" className="secondary" onClick={() => setLogoutConfirmProvider(null)}>{t('dialog.cancel')}</button><button type="button" className="danger-button" onClick={() => { if (logoutConfirmProvider) void logoutFromRetryRow(logoutConfirmProvider); }}>{t('cloud.confirmAction', { action: t('ui.cloud.signOut') })}</button></>}>
+      <p>{t('cloud.logoutWarning')}</p>
+    </Dialog>
+    {managedDescriptor && <CloudAuthorizationDialog descriptor={managedDescriptor} client={client} initialAccount={accountErrors[managedDescriptor.provider]?.action === 'expired' || accountErrors[managedDescriptor.provider]?.action === 'web' ? undefined : accounts.find(account => account.provider === managedProvider)}
+      recoveryAuthorization={accountErrors[managedDescriptor.provider]?.action === 'expired' ? 'expired' : accountErrors[managedDescriptor.provider]?.action === 'web' ? 'web' : undefined}
+      onClose={() => setManagedProvider(null)} onAuthorized={account => { acceptAccount(account); setManagedProvider(null); publish(t('ui.cloud.accountReady', { name: cloudProviderLabel(account.provider, t) }), 'success', { replace: true }); }}
+      onLoggedOut={provider => { removeAccount(provider); setManagedProvider(null); publish(t('ui.cloud.accountRemoved', { name: cloudProviderLabel(provider, t) }), 'success', { replace: true }); }}/>}
 
     {/* Keep visited account workspaces alive during navigation, including their
         in-flight upload callbacks and results. Removing/replacing an account
@@ -291,7 +467,11 @@ export function CloudWorkspace({ client, activePage, onPageChange, onProvidersCh
       provider={account.provider}
       client={client}
       initialAccount={account}
-      workspaceVisible={accountKey(account) === activeKey}
+      searchLocation={searchLocation?.drive.descriptor.provider === account.provider &&
+        searchLocation.drive.accountId === account.id ? searchLocation : null}
+      onReturnToSearch={onReturnToSearch}
+      workspaceVisible={visible && accountKey(account) === activeKey}
+      feedbackHost={feedbackHost}
       privacyDownloadEnabled={privacyDownloadEnabled}
       restoreOnMount={false}
       showSessionActions={false}

@@ -52,7 +52,7 @@ fn map_error(status: u16, body: &str) -> QuarkError {
             QuarkError::Gdrive(GdriveFailure::AccessDenied)
         }
         (404, _) => QuarkError::SourceFileMissing,
-        _ => QuarkError::Provider(format!("Google Drive 请求失败（HTTP {status}）")),
+        _ => QuarkError::Provider(format!("cloud.error.gdrive.apiHttp:{status}")),
     }
 }
 
@@ -60,7 +60,7 @@ fn parent_query(parent: &str) -> Result<String, QuarkError> {
     if parent == "root" || valid_id(parent) {
         Ok(format!("'{parent}' in parents and trashed = false"))
     } else {
-        Err(QuarkError::InvalidInput("无效的 Google Drive 目录".into()))
+        Err(QuarkError::InvalidInput("cloud.error.gdrive.invalidDirectory".into()))
     }
 }
 
@@ -292,7 +292,7 @@ impl<'a> GdriveClient<'a> {
     /// range gateway ever receives that header; aria2 never does.
     pub fn download(&self, file_id: &str) -> Result<ResolvedCloudDownload, QuarkError> {
         if !valid_id(file_id) {
-            return Err(QuarkError::InvalidInput("无效的 Google Drive 文件".into()));
+            return Err(QuarkError::InvalidInput("cloud.error.gdrive.invalidFile".into()));
         }
         let meta = self.get(&Self::url(
             &format!("/files/{file_id}"),
@@ -303,7 +303,7 @@ impl<'a> GdriveClient<'a> {
         ))?;
         let mime = meta["mimeType"].as_str().unwrap_or_default();
         if mime == FOLDER_MIME {
-            return Err(QuarkError::InvalidInput("无法下载文件夹".into()));
+            return Err(QuarkError::InvalidInput("cloud.error.gdrive.folderDownload".into()));
         }
         // Native documents have no bytes; the API's export is capped and
         // cannot be resumed. Their public share link exports them instead.

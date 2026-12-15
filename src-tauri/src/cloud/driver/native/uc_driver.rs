@@ -92,6 +92,9 @@ impl DriveOps for UcDriver<'_> {
     fn storage_capacity(&mut self) -> Result<CloudStorageCapacity, CloudError> {
         with_uc_client(&self.store, &self.http, |client| client.storage_capacity())
     }
+    fn search_names(&mut self, keyword: &str, cursor: &str) -> Result<search::SearchPage, CloudError> {
+        with_uc_client(&self.store, &self.http, |client| client.search_names(keyword, cursor))
+    }
     fn list_directory(&mut self, parent_id: &str) -> Result<CloudDirectory, CloudError> {
         let provider = CloudProvider::Uc;
         let store = &self.store;
@@ -250,14 +253,11 @@ impl ProviderAuth for UcDriver<'_> {
 impl UploadOps for UcDriver<'_> {
     fn upload(
         &mut self,
-        s: &CloudState,
         upload_http: &dyn UploadHttp,
         parent_id: &str,
         path: &Path,
     ) -> Result<CloudFile, CloudError> {
         let h = UploadHttpRef(upload_http);
-        s.with_upload_session(CloudProvider::Uc, &h, |store| {
-            with_uc_client(store, &h, |client| client.upload_file(parent_id, path, &h))
-        })
+        with_uc_client(&self.store, &h, |client| client.upload_file(parent_id, path, &h))
     }
 }

@@ -333,7 +333,7 @@ fn api_errors_have_their_own_user_facing_failures() {
     ));
     assert!(matches!(case(404, "{}"), QuarkError::SourceFileMissing));
     match case(500, "<html>boom ACCESS-1</html>") {
-        QuarkError::Provider(message) => assert!(!message.contains("ACCESS-1")),
+        QuarkError::Provider(message) => assert_eq!(message, "cloud.error.gdrive.apiHttp:500"),
         other => panic!("{other}"),
     }
 }

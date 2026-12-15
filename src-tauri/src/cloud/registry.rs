@@ -53,6 +53,7 @@ pub enum UnofficialShareScope {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderDescriptor {
+    pub name_search: bool,
     pub provider: CloudProvider,
     /// Whether the provider has a user account that can be signed in to and
     /// listed. A provider without one only serves public share links: it is
@@ -464,6 +465,7 @@ fn descriptor(provider: CloudProvider) -> ProviderDescriptor {
     let writable = account && !matches!(provider, Gdrive | Onedrive);
     let public_shares_browser_capture = provider == Gofile;
     ProviderDescriptor {
+        name_search: matches!(provider, Baidu | Quark | Aliyun | Uc | Pikpak | Xunlei | Mega),
         provider,
         account,
         public_shares_need_session,

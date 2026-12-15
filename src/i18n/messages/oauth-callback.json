@@ -1,0 +1,10 @@
+{
+  "cloud.oauth.callback.success": {
+    "zh-CN": "授权已完成，可以关闭此页面并返回 VersaDown。",
+    "en": "Authorization complete. You can close this page and return to VersaDown."
+  },
+  "cloud.oauth.callback.failure": {
+    "zh-CN": "授权未完成，请返回 VersaDown 重试。",
+    "en": "Authorization was not completed. Return to VersaDown and try again."
+  }
+}

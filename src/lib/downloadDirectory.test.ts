@@ -1,23 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { settingsWithRememberedDirectory } from './downloadDirectory';
-
-const settings = { downloadDirectory: '/home/user/Downloads', cloudUploadLimit: 3 };
-
-describe('settingsWithRememberedDirectory', () => {
-  it('returns new settings when a different directory was used for a download', () => {
-    const next = settingsWithRememberedDirectory(settings, '/data/videos');
-    expect(next).toEqual({ ...settings, downloadDirectory: '/data/videos' });
+import { effectiveDownloadDirectory, settingsWithRememberedDirectory } from './downloadDirectory';
+const settings = { downloadDirectory: '/home/user/Downloads', lastDownloadDirectory: '/data/last', useLastDownloadDirectory: false, cloudUploadLimit: 3 };
+describe('download directory policy', () => {
+  it('keeps the fixed default when remembering a successfully submitted location', () => {
+    expect(settingsWithRememberedDirectory(settings, ' /data/videos ')).toEqual({ ...settings, lastDownloadDirectory: '/data/videos' });
     expect(settings.downloadDirectory).toBe('/home/user/Downloads');
   });
-
-  it('trims the chosen directory before comparing and saving', () => {
-    expect(settingsWithRememberedDirectory(settings, '  /data/videos ')?.downloadDirectory).toBe('/data/videos');
-    expect(settingsWithRememberedDirectory(settings, ' /home/user/Downloads ')).toBeNull();
+  it('does not create an update for absent or unchanged recent locations', () => {
+    expect(settingsWithRememberedDirectory(settings)).toBeNull();
+    expect(settingsWithRememberedDirectory(settings, '  ')).toBeNull();
+    expect(settingsWithRememberedDirectory(settings, ' /data/last ')).toBeNull();
   });
-
-  it('returns null when no directory was chosen or it is already the default', () => {
-    expect(settingsWithRememberedDirectory(settings, undefined)).toBeNull();
-    expect(settingsWithRememberedDirectory(settings, '   ')).toBeNull();
-    expect(settingsWithRememberedDirectory(settings, '/home/user/Downloads')).toBeNull();
+  it('selects the fixed or last location according to the explicit policy', () => {
+    expect(effectiveDownloadDirectory(settings)).toBe('/home/user/Downloads');
+    expect(effectiveDownloadDirectory({ ...settings, useLastDownloadDirectory: true })).toBe('/data/last');
+    expect(effectiveDownloadDirectory({ ...settings, useLastDownloadDirectory: true, lastDownloadDirectory: '' })).toBe('/home/user/Downloads');
   });
 });

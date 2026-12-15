@@ -44,6 +44,7 @@ fn account_for_code(
 pub(crate) async fn begin_oauth_authorization(
     app: AppHandle,
     provider: CloudProvider,
+    owner: Option<auth::AuthorizationOwner>,
 ) -> Result<CloudAuthorization, QuarkError> {
     let cloud = app
         .try_state::<Arc<CloudState>>()
@@ -52,12 +53,27 @@ pub(crate) async fn begin_oauth_authorization(
         .authorization_completion
         .acquire(provider.key())
         .await?;
+    let binding = if let Some(owner) = owner {
+        Some(run(app.clone(), provider, move |state, _| {
+            auth::AuthorizationBinding::capture(
+                &state.store, &state.auth_supervisor, provider, owner,
+            )
+        }).await?)
+    } else {
+        None
+    };
     cloud.clear_authorization_completion(provider)?;
     let flow = cloud.oauth.get(provider)?;
     let url = consent_url(provider, flow)?;
     if app.opener().open_url(url, None::<&str>).is_err() {
         flow.cancel();
         return Err(QuarkError::WebAuthorizationRequired);
+    }
+    let mut bindings = cloud.authorization_bindings.lock().map_err(|_| QuarkError::Storage)?;
+    if let Some(binding) = binding {
+        bindings.insert(provider, binding);
+    } else {
+        bindings.remove(&provider);
     }
     Ok(CloudAuthorization {
         provider,
@@ -81,7 +97,18 @@ pub(crate) async fn complete_oauth_authorization(
     };
     let publish_app = app.clone();
     run(app, provider, move |state, http| {
-        let account = account_for_code(provider, &state.store, http, &answer)?;
+        let binding = state.authorization_bindings.lock()
+            .map_err(|_| QuarkError::Storage)?.get(&provider).cloned();
+        let account = if let Some(binding) = binding {
+            binding.complete(
+                &state.store,
+                &state.auth_supervisor,
+                |preview| account_for_code(provider, preview, http, &answer),
+                |_, candidate| state.store.save(provider.key(), candidate),
+            )?
+        } else {
+            account_for_code(provider, &state.store, http, &answer)?
+        };
         state.auth_supervisor.ready_locked(
             &state.store,
             provider,

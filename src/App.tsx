@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { BatchTaskCommand, displayTaskName, DownloadQueue } from './components/DownloadQueue';
+import { displayTaskName, DownloadQueue, taskSourceLabel, type QueueSortField } from './components/DownloadQueue';
 import { NewDownloadDialog } from './components/NewDownloadDialog';
-import { settingsWithRememberedDirectory } from './lib/downloadDirectory';
+import { effectiveDownloadDirectory, settingsWithRememberedDirectory } from './lib/downloadDirectory';
 import { selectedResourceIds, type DraftSubmissionFailure, type DownloadDraftItem } from './components/useDownloadDraftBatch';
 import { ParseConfirmDialog } from './components/ParseConfirmDialog';
 import { browserShareCaptureMessage, captureSignalKind, openBrowserShare, reopenBrowserShare, subscribeBrowserShareCapture, subscribeBrowserShareClosed, type BrowserShareSignal } from './lib/browserShare';
@@ -14,18 +14,23 @@ import { TaskDetailsDialog } from './components/TaskDetailsDialog';
 import type { CloudManagerClient } from './components/CloudManager';
 import { CloudWorkspace, type CloudWorkspacePage } from './components/CloudWorkspace';
 import { CloudNavigation } from './components/CloudNavigation';
+import { NavDisclosure } from './components/NavDisclosure';
+import { mergeSettingsPatch, type SettingsPatch } from './components/settings/useSettingsDraft';
 import { SettingsPanel } from './components/SettingsPanel';
 import { AboutPanel, type AppUpdateCheckStatus } from './components/AboutPanel';
-import { BuildIdentityFooter } from './components/BuildIdentityFooter';
-import { EngineStatusToast } from './components/EngineStatusBanner';
 import { StartupNotice } from './components/StartupNotice';
-import { cancelDownloadFile, checkForAppUpdate, configurePrivacyDownload, confirmCloudShareDownload, confirmDownload, submitVideoFormats, defaultSettings, deleteTasks, discardPreparedDownload, getDownloadEngineState, getPrivacyTaskVisibility, getSettings, isTauriRuntime, listAiModels, listPersistedTasks, lockPrivacyTasks, openExternalUrl, openTaskDirectory, openTaskFile, parseDownload, playTaskVideos, resolveDuplicateDownload, retryDownloadEngine, runTaskAction, scanDownloadInputs, selectDownloadFiles, setTaskPrivacy, syncMainWindowIcon, takeExternalLinks, unlockPrivacyTasks, updateAiSettings, updateSettings } from './lib/api';
+import { controlDownloadFiles, checkForAppUpdate, configurePrivacyDownload, confirmCloudShareDownload, confirmDownload, submitVideoFormats, defaultSettings, deleteTasks, discardPreparedDownload, getDownloadEngineState, getPrivacyTaskVisibility, getSettings, isTauriRuntime, listAiModels, listPersistedTasks, lockPrivacyTasks, openExternalUrl, openTaskDirectory, openTaskFile, parseDownload, playTaskVideos, resolveDuplicateDownload, retryDownloadEngine, retryTaskWithNetwork, runTaskAction, scanDownloadInputs, setTaskPrivacy, syncMainWindowIcon, takeExternalLinks, unlockPrivacyTasks, updateAiSettings, updateSettings } from './lib/api';
 import * as cloudApi from './lib/cloudApi';
+import { configureAgentAccess, listStandardDownloadDirectories } from './lib/api';
+import type { AgentAccessSettings } from './lib/types';
 import { createTaskUpdateMerger, subscribeToDownloadEvents, type TaskSnapshotScope } from './lib/downloadEvents';
 import { downloadErrorMessage, isPrivateTask, normalizeQueueTask, normalizeQueueTasks } from './lib/queueTask';
 import { sendDownloadNotification, shouldNotifyTask } from './lib/downloadNotifications';
-import { AiSettingsInput, AppSettings, AppUpdate, CloudShareProvider, DownloadEngineState, DuplicateDownload, ParseResult, PrivacyTaskVisibility, QueueTask, QueueTaskInput, TaskActionResult, TaskCommand, VideoPreview } from './lib/types';
+import { AiSettingsInput, AppSettings, AppUpdate, DownloadEngineState, DuplicateDownload, ParseResult, PrivacyTaskVisibility, QueueTask, QueueTaskInput, TaskActionResult, TaskCommand, TaskNetwork, VideoPreview } from './lib/types';
+import { hasManualProxy } from './lib/proxyMode';
+import { isCloudSourceTask } from './lib/taskNetwork';
 import { managerViewFromLauncherPayload, ManagerView } from './lib/managerNavigation';
+import { startNativeMenuLabelSync } from './lib/nativeMenuLabels';
 import darkMintIcon from './assets/launcher/dark_mint.svg';
 import mintWhiteIcon from './assets/launcher/mint_white.svg';
 import { getResolvedTheme, getResolvedThemeId, subscribeTheme } from './lib/theme';
@@ -34,17 +39,26 @@ import { cloudProviderLabel } from './i18n/cloudProviderLabel';
 import { installWindowResizePerformanceMode } from './lib/windowResizePerformance';
 import { connectWindowInteraction, createWindowInteraction, supportsNativeWindowDrag, type WindowInteractionSnapshot } from './lib/windowInteraction';
 import { applyStoredTaskOrder, mergeVisibleTaskOrder } from './lib/taskOrder';
-import { applyMainWindowDpiSizing } from './lib/mainWindow';
+import { applyMainWindowDpiSizing, installMainWindowFrame } from './lib/mainWindow';
+import { taskTransferBytes } from './lib/taskMetrics';
+import { taskFileResourcePath } from './lib/taskFileTree';
 import { settleTaskOperations } from './lib/taskBatch';
+import { refreshActionRequest, resolveSelectionToolbarActions, type DownloadActionRequest } from './lib/taskActions';
 import { t, useTranslation } from './i18n';
+import { BrandWordmark } from './ui/BrandMark';
+import { Dialog, GlassActionButton, Icon, StatusRegion, TooltipProvider, useFeedback } from './ui';
+import { version } from '../src-tauri/tauri.conf.json';
+import type { CloudHit, SearchDrive } from './lib/cloudSearch';
+import { TaskSearchDialog } from './components/TaskSearchDialog';
+import { GettingStarted, guideDismissedKey } from './components/GettingStarted';
+import { CloudAuthorizationDialog } from './components/CloudAuthorizationDialog';
+import type { CloudAccount, CloudProvider } from './lib/cloudTypes';
 
 type TaskListTab = 'all' | 'active' | 'completed' | 'failed';
-type TaskSortMode = 'manual' | 'default-all' | 'created-desc' | 'created-asc' | 'finished-desc' | 'finished-asc' | 'progress-asc' | 'progress-desc' | 'name-asc' | 'name-desc' | 'size-asc' | 'size-desc';
-type HeaderPanelMode = 'search' | 'download' | null;
+type TaskSortMode = 'manual' | 'default-all' | 'created-desc' | 'created-asc' | 'finished-desc' | 'finished-asc' | 'progress-asc' | 'progress-desc' | 'name-asc' | 'name-desc' | 'size-asc' | 'size-desc' | 'source-asc' | 'source-desc' | 'state-asc' | 'state-desc' | 'downloaded-asc' | 'downloaded-desc' | 'speed-asc' | 'speed-desc';
+type HeaderPanelMode = 'search' | null;
 type PrivacyTaskFilter = 'all' | 'private' | 'ordinary';
 
-const backgroundPurgeFrameSize = 24;
-const backgroundPurgeFrameDelayMs = 16;
 const initialTaskSorts: Record<TaskListTab, TaskSortMode> = {
   all: 'default-all',
   active: 'created-desc',
@@ -58,14 +72,7 @@ interface TaskOrderPreferences {
   orders: Record<TaskListTab, string[]>;
 }
 
-function taskSizeBytes(task: QueueTask): number | undefined {
-  if (Number.isFinite(task.total_length)) return task.total_length;
-  const selectedFiles = task.files?.filter((file) => file.selected !== false) ?? [];
-  if (selectedFiles.length) return selectedFiles.reduce((total, file) => total + file.length, 0);
-  const childSizes = task.children?.flatMap((child) => Number.isFinite(child.total_length) ? [child.total_length!] : []) ?? [];
-  if (childSizes.length) return childSizes.reduce((total, size) => total + size, 0);
-  return Number.isFinite(task.completed_length) ? task.completed_length : undefined;
-}
+function taskSizeBytes(task: QueueTask): number | undefined { return taskTransferBytes(task).total; }
 
 function sortTasks(tasks: readonly QueueTask[], mode: TaskSortMode): QueueTask[] {
   if (mode === 'manual') return [...tasks];
@@ -73,10 +80,12 @@ function sortTasks(tasks: readonly QueueTask[], mode: TaskSortMode): QueueTask[]
     ...sortTasks(tasks.filter((task) => isActiveDownloadTask(task.status)), 'created-desc'),
     ...sortTasks(tasks.filter((task) => !isActiveDownloadTask(task.status)), 'created-desc'),
   ];
-  const [field, direction] = mode.split('-') as ['created' | 'finished' | 'progress' | 'name' | 'size', 'asc' | 'desc'];
+  const [field, direction] = mode.split('-') as ['created' | 'finished' | 'progress' | 'name' | 'size' | 'source' | 'state' | 'downloaded' | 'speed', 'asc' | 'desc'];
   return tasks.map((task, index) => ({ task, index })).sort((left, right) => {
     let comparison = 0;
-    if (field === 'name') {
+    if (field === 'source' || field === 'state') {
+      comparison = (field === 'source' ? taskSourceLabel(left.task) : left.task.status).localeCompare(field === 'source' ? taskSourceLabel(right.task) : right.task.status);
+    } else if (field === 'name') {
       comparison = displayTaskName(left.task).localeCompare(displayTaskName(right.task), 'zh-CN', { numeric: true, sensitivity: 'base' });
     } else {
       const leftValue = field === 'created' ? left.task.created_at || left.task.updated_at || undefined
@@ -84,13 +93,13 @@ function sortTasks(tasks: readonly QueueTask[], mode: TaskSortMode): QueueTask[]
           ? left.task.updated_at || left.task.created_at || undefined
           : left.task.completed_at || left.task.updated_at || left.task.created_at || undefined
         : field === 'progress' ? left.task.progress
-          : taskSizeBytes(left.task);
+          : field === 'downloaded' ? taskTransferBytes(left.task).downloaded : field === 'speed' ? left.task.download_speed : taskSizeBytes(left.task);
       const rightValue = field === 'created' ? right.task.created_at || right.task.updated_at || undefined
         : field === 'finished' ? right.task.status === 'failed'
           ? right.task.updated_at || right.task.created_at || undefined
           : right.task.completed_at || right.task.updated_at || right.task.created_at || undefined
         : field === 'progress' ? right.task.progress
-          : taskSizeBytes(right.task);
+          : field === 'downloaded' ? taskTransferBytes(right.task).downloaded : field === 'speed' ? right.task.download_speed : taskSizeBytes(right.task);
       if (leftValue === undefined || rightValue === undefined) {
         if (leftValue === undefined && rightValue !== undefined) return 1;
         if (leftValue !== undefined && rightValue === undefined) return -1;
@@ -145,11 +154,7 @@ const privacyTaskFilterOptions: ReadonlyArray<{ value: Exclude<PrivacyTaskFilter
 ];
 
 function PrivacyLockIcon({ unlocked }: { unlocked: boolean }) {
-  return <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-    <rect x="5" y="10" width="14" height="10" rx="2" />
-    {unlocked ? <path d="M8 10V8a4 4 0 0 1 7.4-2.1" /> : <path d="M8 10V8a4 4 0 0 1 8 0v2" />}
-    <path d="M12 14v2" />
-  </svg>;
+  return <Icon name={unlocked ? 'eye' : 'eyeOff'} size={18} />;
 }
 
 function TaskSortControl({ tab, value, onChange, privacyFilter, onPrivacyFilterChange, showPrivacyFilter }: { tab: TaskListTab; value: TaskSortMode; onChange(mode: TaskSortMode): void; privacyFilter: PrivacyTaskFilter; onPrivacyFilterChange(filter: PrivacyTaskFilter): void; showPrivacyFilter: boolean }) {
@@ -181,7 +186,7 @@ function TaskSortControl({ tab, value, onChange, privacyFilter, onPrivacyFilterC
   }, [open]);
   return <div className="task-sort-control" ref={rootRef}>
     <button type="button" className="task-sort-trigger" aria-label={t('download.sort.tasks')} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
-      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M10 6h9M10 12h6M10 18h3" /><path d="M5 5v14m-3-3 3 3 3-3" /></svg>
+      <Icon name="sort" size={16} />
     </button>
     {open && <div className="task-sort-menu" role="menu" aria-label={t('download.sort.menu')}>
       {availableSortGroups.map((group) => <section key={group.labelKey}><p>{t(group.labelKey)}</p><div>{group.options.map((option) => <button type="button" key={option.mode} role="menuitemradio" aria-checked={value === option.mode} aria-label={t(option.ariaKey)} className={value === option.mode ? 'selected' : ''} onClick={() => { onChange(option.mode); setOpen(false); }}>{t(option.labelKey)}</button>)}</div></section>)}
@@ -197,18 +202,14 @@ function TaskSortControl({ tab, value, onChange, privacyFilter, onPrivacyFilterC
   </div>;
 }
 
-const hiddenTaskStatuses = new Set<QueueTask['status']>(['cancelled', 'recycled']);
-const completedOrFailedStatuses = new Set<QueueTask['status']>(['completed', 'failed']);
+const hiddenTaskStatuses = new Set<QueueTask['status']>(['recycled']);
+const completedOrFailedStatuses = new Set<QueueTask['status']>(['completed', 'failed', 'cancelled']);
 
 function isActiveDownloadTask(status: QueueTask['status']) {
   return !hiddenTaskStatuses.has(status) && !completedOrFailedStatuses.has(status);
 }
 
 const cloudClient: CloudManagerClient = cloudApi;
-
-function hasMultipleLines(value: string): boolean {
-  return /[\r\n]/.test(value);
-}
 
 function droppedTorrentPaths(paths: readonly string[]): string[] {
   return paths.filter((path) => path.trim().toLocaleLowerCase().endsWith('.torrent'));
@@ -221,25 +222,16 @@ function dropPositionHitsElement(position: { toLogical(scaleFactor: number): { x
   return point.x >= bounds.left && point.x <= bounds.right && point.y >= bounds.top && point.y <= bounds.bottom;
 }
 
-function isDownloadInput(value: string): boolean {
-  return /(?:https?|ftp):\/\/|magnet:\?|ed2k:\/\/|thunder:\/\/|flashget:\/\/|cloud-share:\/\//i.test(value.trim());
-}
-
 function taskTabForSearchResult(task: QueueTask): TaskListTab {
   if (task.status === 'completed') return 'completed';
   if (task.status === 'failed') return 'failed';
+  if (task.status === 'cancelled') return 'all';
   return 'active';
-}
-
-function taskStatusLabel(task: QueueTask): string {
-  if (task.status === 'completed') return t('download.status.completed');
-  if (task.status === 'failed') return t('download.status.failed');
-  return t('download.status.active');
 }
 
 function searchTaskMatches(task: QueueTask, keyword: string): boolean {
   const normalizedKeyword = keyword.trim().toLocaleLowerCase();
-  if (!normalizedKeyword || task.status === 'recycled' || task.status === 'cancelled') return false;
+  if (!normalizedKeyword || task.status === 'recycled') return false;
   return [displayTaskName(task), task.source, task.error].some((value) => value?.toLocaleLowerCase().includes(normalizedKeyword));
 }
 
@@ -273,7 +265,8 @@ async function runWindowAction(action: 'minimize' | 'maximize' | 'hide') {
     const window = getCurrentWindow();
     if (action === 'minimize') await window.minimize();
     if (action === 'maximize') await window.toggleMaximize();
-    if (action === 'hide') await window.hide();
+    // The native side hides the window and keeps the tray menu label in sync.
+    if (action === 'hide') await invoke('hide_manager_window');
   } catch {
     // Window chrome is inert in browser previews and during shutdown.
   }
@@ -302,61 +295,17 @@ async function browseVideoCookieFile(currentFile: string): Promise<string | null
   return typeof selected === 'string' ? selected : null;
 }
 
-function WindowIcon({ kind }: { kind: 'minimize' | 'maximize' | 'close' }) {
-  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-    {kind === 'minimize' && <path d="M5 12h14" />}
-    {kind === 'maximize' && <rect x="5" y="5" width="14" height="14" rx="1" />}
-    {kind === 'close' && <><path d="m6.5 6.5 11 11" /><path d="m17.5 6.5-11 11" /></>}
-  </svg>;
-}
-
-function SidebarToggleIcon({ collapsed }: { collapsed: boolean }) {
-  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-    <rect x="4" y="4.5" width="16" height="15" rx="2" />
-    <path d="M9 4.5v15" />
-    {collapsed ? <path d="m12.5 9.5 3 2.5-3 2.5" /> : <path d="m15.5 9.5-3 2.5 3 2.5" />}
-  </svg>;
-}
-
-function NavigationIcon({ kind }: { kind: 'tasks' | 'cloud' | 'settings' | 'about' }) {
-  const svgProps = {
-    'aria-hidden': true,
-    viewBox: '0 0 24 24',
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeWidth: 2.15,
-    strokeLinecap: 'round' as const,
-    strokeLinejoin: 'round' as const,
-  };
-
-  if (kind === 'tasks') {
-    return <svg {...svgProps}><path d="M12 3.5v10.25" /><path d="m8.25 10.5 3.75 3.75 3.75-3.75" /><path d="M5 16.5h14v3H5z" /></svg>;
-  }
-  if (kind === 'cloud') {
-    return <svg {...svgProps}><path d="M7.1 18.5h9.55a3.35 3.35 0 0 0 .48-6.66A5.7 5.7 0 0 0 6.42 10.2 4.2 4.2 0 0 0 7.1 18.5Z" /><path d="M8.5 20h7" /></svg>;
-  }
-  if (kind === 'about') {
-    return <svg {...svgProps}><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5M12 7.5v.25" /></svg>;
-  }
-  return <svg {...svgProps}><path d="m12 3.1 1.62 1.7 2.3-.27.92 2.12 2.1.98-.52 2.24 1.48 1.62-1.48 1.62.52 2.24-2.1.98-.92 2.12-2.3-.27L12 20.9l-1.62-1.7-2.3.27-.92-2.12-2.1-.98.52-2.24-1.48-1.62 1.48-1.62-.52-2.24 2.1-.98.92-2.12 2.3.27L12 3.1Z" /><circle cx="12" cy="12" r="2.8" /></svg>;
-}
-
 export function App() {
   const { t } = useTranslation();
   const [tasks, setTasks] = useState<QueueTask[]>([]);
   const [newActiveTaskIds, setNewActiveTaskIds] = useState<string[]>([]);
   const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
   const selectedTaskId = selectedTaskIds.at(-1) ?? null;
-  const setSelectedTaskId = (next: string | null | ((current: string | null) => string | null)) => {
-    setSelectedTaskIds((current) => {
-      const currentId = current.at(-1) ?? null;
-      const nextId = typeof next === 'function' ? next(currentId) : next;
-      return nextId ? [nextId] : [];
-    });
-  };
+  const setSelectedTaskId = (id: string | null) => setSelectedTaskIds(id ? [id] : []);
   const [confirmation, setConfirmation] = useState<ParseResult | null>(null);
   const [duplicateQueue, setDuplicateQueue] = useState<DuplicateDownload[]>([]);
   const [resolvingDuplicateId, setResolvingDuplicateId] = useState<string | null>(null);
+  const [duplicateError, setDuplicateError] = useState<string | undefined>();
   const [view, setView] = useState<ManagerView | 'about'>('downloads');
   const [cloudPage, setCloudPage] = useState<CloudWorkspacePage>('management');
   const [authorizedCloudProviders, setAuthorizedCloudProviders] = useState<readonly ProviderDescriptor[]>([]);
@@ -366,11 +315,17 @@ export function App() {
   }));
   const taskSorts = taskOrderPreferences.sorts;
   const taskOrders = taskOrderPreferences.orders;
+  const [searchDrives, setSearchDrives] = useState<readonly SearchDrive[]>([]);
+  const [searchLocation, setSearchLocation] = useState<CloudHit | null>(null);
   const [searchInput, setSearchInput] = useState('');
   const [headerPanel, setHeaderPanel] = useState<HeaderPanelMode>(null);
-  const [selectedSearchResultIndex, setSelectedSearchResultIndex] = useState<number | null>(null);
-  const [headerConfirmation, setHeaderConfirmation] = useState<ParseResult | null>(null);
   const [settings, setSettings] = useState<AppSettings>(defaultSettings);
+  const [standardDirectories, setStandardDirectories] = useState<Awaited<ReturnType<typeof listStandardDownloadDirectories>>>([]);
+  const directoryOptions = [
+    ...standardDirectories.map(({ kind, path }) => ({ label: t(`ui.directory.${kind}`), value: path })),
+    { label: t('ui.settings.defaultDirectory'), value: settings.downloadDirectory.trim() },
+    { label: t('ui.settings.lastDirectory'), value: settings.lastDownloadDirectory?.trim() ?? '' },
+  ].filter(({ value }) => value);
   const [appUpdate, setAppUpdate] = useState<AppUpdate | null>(null);
   const [appUpdateStatus, setAppUpdateStatus] = useState<AppUpdateCheckStatus>('idle');
   const [openUpdateFailed, setOpenUpdateFailed] = useState(false);
@@ -382,16 +337,54 @@ export function App() {
   const [privacyUnlocking, setPrivacyUnlocking] = useState(false);
   const [newDownloadOpen, setNewDownloadOpen] = useState(false);
   const [newDownloadInput, setDownloadInput] = useState('');
+  const [inputRequestId, setInputRequestId] = useState(0);
   const [preparedVideos, setPreparedVideos] = useState<VideoPreview[]>();
   const setNewDownloadInput = (input: string) => {
     setDownloadInput(input);
+    setInputRequestId(id => id + 1);
     setPreparedVideos(undefined);
   };
   const [detailsTaskId, setDetailsTaskId] = useState<string | null>(null);
   const [pendingPurgeTaskIds, setPendingPurgeTaskIds] = useState<string[] | null>(null);
   const [browserShareSignals, setBrowserShareSignals] = useState<BrowserShareSignal[]>([]);
   const browserShareSignalId = useRef(0);
-  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
+  const pendingBrowserDirectories = useRef(new Map<string, string | undefined>());
+  const downloadFeedback = useFeedback(), aboutFeedback = useFeedback();
+  const pageNotice = view === 'about' ? aboutFeedback : downloadFeedback;
+  const notice = pageNotice.feedback;
+  const [headerFeedbackHost, setHeaderFeedbackHost] = useState<HTMLDivElement | null>(null);
+  const setNotice = (next: { kind: 'success' | 'error' | 'working' | 'info'; message: string }) => { downloadFeedback.publish(next.message, next.kind); };
+  const [settingsCategory, setSettingsCategory] = useState<'general' | 'transfer' | 'network' | 'advanced'>('general');
+  const [settingsExpanded, setSettingsExpanded] = useState(false);
+  const [guideVisible, setGuideVisible] = useState(() => {
+    try { return window.localStorage.getItem(guideDismissedKey) !== 'true'; } catch { return true; }
+  });
+  const [authorizationDescriptor, setAuthorizationDescriptor] = useState<ProviderDescriptor | null>(null);
+  const authorizationRequest = useRef<{ resolve(): void; reject(error: Error): void } | null>(null);
+  const [authorizedAccount, setAuthorizedAccount] = useState<CloudAccount | null>(null);
+  const dismissGuide = () => { setGuideVisible(false); try { window.localStorage.setItem(guideDismissedKey, 'true'); } catch { /* session still works */ } };
+  async function authorizeDraftProvider(provider: CloudProvider): Promise<void> {
+    const descriptor = (await cloudApi.getCloudProviderCatalog()).find(item => item.provider === provider && item.account);
+    if (!descriptor) throw new Error(t('ui.workspace.authorizationUnavailable'));
+    return new Promise<void>((resolve, reject) => { authorizationRequest.current = { resolve, reject }; setAuthorizationDescriptor(descriptor); });
+  }
+  function closeDraftAuthorization(account?: CloudAccount) {
+    const request = authorizationRequest.current;
+    authorizationRequest.current = null;
+    setAuthorizationDescriptor(null);
+    if (account) { setAuthorizedAccount(account); request?.resolve(); }
+    else request?.reject(new Error(t('ui.workspace.authorizationCancelled')));
+  }
+  useEffect(() => () => { authorizationRequest.current?.reject(new Error('Authorization interrupted')); }, []);
+  useEffect(() => {
+    const shortcuts = (event: KeyboardEvent) => {
+      if (event.isComposing || event.altKey || !(event.metaKey || event.ctrlKey) || document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]')) return;
+      if (event.key.toLowerCase() === 'n') { event.preventDefault(); setNewDownloadOpen(true); }
+      if (event.key.toLowerCase() === 'k') { event.preventDefault(); setHeaderPanel('search'); }
+    };
+    window.addEventListener('keydown', shortcuts);
+    return () => window.removeEventListener('keydown', shortcuts);
+  }, []);
   const [sessionPersistenceWarning, setSessionPersistenceWarning] = useState<CloudSessionPersistenceWarning | null>(null);
   const [taskReauthorization, setTaskReauthorization] = useState<CloudAuthorization | null>(null);
   const taskAuthorizationActive = useRef(false);
@@ -405,6 +398,12 @@ export function App() {
     // icon.  Keep the native taskbar icon in step with the concrete palette.
     void syncMainWindowIcon(resolvedThemeId).catch(() => undefined);
   }, [resolvedThemeId]);
+  // The tray menu is drawn natively: hand it the localized text now and after each language change.
+  useEffect(() => startNativeMenuLabelSync(), []);
+  const nativeWindowsFrame = isTauriRuntime() && navigator.platform.startsWith('Win');
+  useEffect(() => {
+    if (isTauriRuntime() && !nativeWindowsFrame) return installMainWindowFrame(getCurrentWindow());
+  }, [nativeWindowsFrame]);
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const mainWindow = getCurrentWindow();
@@ -435,7 +434,7 @@ export function App() {
   const activeTasks = useMemo(() => allTasks.filter((task) => isActiveDownloadTask(task.status)), [allTasks]);
   const completedTasks = useMemo(() => allTasks.filter((task) => task.status === 'completed'), [allTasks]);
   const failedTasks = useMemo(() => allTasks.filter((task) => task.status === 'failed'), [allTasks]);
-  const taskSearchResults = useMemo(() => headerPanel === 'search' && !isDownloadInput(searchInput)
+  const taskSearchResults = useMemo(() => headerPanel === 'search' && searchInput.trim()
     ? filteredPrivacyTasks.filter((task) => searchTaskMatches(task, searchInput))
     : [], [filteredPrivacyTasks, headerPanel, searchInput]);
   const unsortedVisibleTasks = downloadTab === 'all' ? allTasks
@@ -443,13 +442,13 @@ export function App() {
       : downloadTab === 'completed' ? completedTasks
         : failedTasks;
   const visibleTasks = useMemo(() => {
-    const sorted = taskSorts[downloadTab] === 'manual'
+    const sorted = (taskSorts[downloadTab] === 'manual' || taskSorts[downloadTab].startsWith('speed-'))
       ? applyStoredTaskOrder(unsortedVisibleTasks, taskOrders[downloadTab])
       : sortTasks(unsortedVisibleTasks, taskSorts[downloadTab]);
     const mode = taskSorts[downloadTab];
     return mode === 'default-all' || mode === 'created-desc' ? prioritizeNewActiveTasks(sorted, newActiveTaskIds) : sorted;
   }, [downloadTab, newActiveTaskIds, taskOrders, taskSorts, unsortedVisibleTasks]);
-  const detailsTask = useMemo(() => filteredPrivacyTasks.flatMap((task) => [task, ...(task.children ?? [])]).find((task) => task.id === detailsTaskId), [detailsTaskId, filteredPrivacyTasks]);
+  const detailsTask = useMemo(() => detailsTaskId ? findQueueTask(filteredPrivacyTasks, detailsTaskId) : undefined, [detailsTaskId, filteredPrivacyTasks]);
   const downloadingTasks = filteredPrivacyTasks.filter((task) => task.status === 'downloading');
   const currentSpeed = formatSpeed(downloadingTasks.reduce((total, task) => total + (task.download_speed ?? 0), 0));
   const pendingPurgeTasks = (pendingPurgeTaskIds ?? []).flatMap((id) => {
@@ -460,6 +459,7 @@ export function App() {
   const [engineState, setEngineState] = useState<DownloadEngineState>({ available: true, retrying: false });
   const taskUpdates = useRef(createTaskUpdateMerger());
   const purgingTaskIds = useRef(new Set<string>());
+  const [deletingTaskIds, setDeletingTaskIds] = useState<readonly string[]>([]);
   const permanentlyPurgedTaskIds = useRef(new Set<string>());
   const purgeInProgressRef = useRef(false);
   const engineEventEpoch = useRef(0);
@@ -467,20 +467,32 @@ export function App() {
   const previousPrivacyUnlocked = useRef(false);
   const tasksRef = useRef<QueueTask[]>(tasks);
   const settingsRef = useRef<AppSettings>(settings);
+  const settingsWriteQueue = useRef<Promise<unknown>>(Promise.resolve());
   const terminalNotificationStatuses = useRef(new Map<string, QueueTask['status']>());
   // Keep a locally requested start visible until its RPC action settles.  A
   // polling snapshot can otherwise put the old paused/failed state back on
   // screen while aria2 is still handling the request.
   const pendingStartTaskIds = useRef(new Set<string>());
-  const searchDropTarget = useRef<HTMLLabelElement>(null);
+  const searchDropTarget = useRef<HTMLDivElement>(null);
   const confirmationGeneration = useRef(0);
-  const headerConfirmationGeneration = useRef(0);
   const shareConfirmationsInFlight = useRef(new Set<string>());
   const duplicateActionInFlight = useRef(false);
   const duplicateCloseInFlight = useRef(false);
   tasksRef.current = tasks;
   settingsRef.current = settings;
-  const duplicate = resolvingDuplicateId ? null : duplicateQueue[0] ?? null;
+  const duplicate = duplicateQueue[0] ?? null;
+  const selectionActions = resolveSelectionToolbarActions(visibleTasks, selectedTaskIds, {
+    privacyEnabled: settings.privacyDownloadEnabled === true,
+    manualProxyAvailable: hasManualProxy(settings.proxy),
+    disabledTaskIds: new Set(deletingTaskIds),
+  });
+  useEffect(() => {
+    const visibleIds = new Set(visibleTasks.map(task => task.id));
+    setSelectedTaskIds(current => {
+      const next = current.filter(id => visibleIds.has(id));
+      return next.length === current.length ? current : next;
+    });
+  }, [visibleTasks]);
 
   const windowInteraction = useRef<ReturnType<typeof createWindowInteraction> | null>(null);
   const [nativeWindowDrag, setNativeWindowDrag] = useState(false);
@@ -539,21 +551,10 @@ export function App() {
     if (prepared && !prepared.taskId.startsWith('cloud-share://')) void discardPreparedDownload(prepared.taskId).catch(() => undefined);
   }
 
-  function showHeaderConfirmation(next: ParseResult) {
-    headerConfirmationGeneration.current += 1;
-    setHeaderConfirmation(next);
-  }
-
-  function dismissHeaderConfirmation() {
-    const prepared = headerConfirmation;
-    headerConfirmationGeneration.current += 1;
-    setHeaderConfirmation(null);
-    if (prepared && !prepared.taskId.startsWith('cloud-share://')) void discardPreparedDownload(prepared.taskId).catch(() => undefined);
-  }
-
   function dismissDuplicate(taskId: string) {
     if (duplicateActionInFlight.current || duplicateCloseInFlight.current) return;
     duplicateCloseInFlight.current = true;
+    setDuplicateError(undefined);
     setDuplicateQueue((current) => current[0]?.task.id === taskId ? current.slice(1) : current);
     window.setTimeout(() => { duplicateCloseInFlight.current = false; }, 0);
   }
@@ -638,11 +639,6 @@ export function App() {
     });
   }
 
-  useEffect(() => {
-    if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(null), 2600);
-    return () => window.clearTimeout(timer);
-  }, [notice]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -669,11 +665,15 @@ export function App() {
     void subscribeBrowserShareCapture((capture) => {
       if (disposed) return;
       setNotice(browserShareCaptureMessage(capture));
+      if (capture.outcome === 'queued' && pendingBrowserDirectories.current.has(capture.sharePage)) {
+        rememberDownloadDirectory(pendingBrowserDirectories.current.get(capture.sharePage));
+        pendingBrowserDirectories.current.delete(capture.sharePage);
+      } else if (capture.outcome === 'duplicate') pendingBrowserDirectories.current.delete(capture.sharePage);
       const kind = captureSignalKind(capture);
       if (kind) signal(capture.sharePage, kind);
     }).then(stop => { if (disposed) stop(); else unlisten = stop; }).catch(() => undefined);
     void subscribeBrowserShareClosed((sharePage) => {
-      if (!disposed) signal(sharePage, 'closed');
+      if (!disposed) { pendingBrowserDirectories.current.delete(sharePage); signal(sharePage, 'closed'); }
     }).then(stop => { if (disposed) stop(); else unlistenClosed = stop; }).catch(() => undefined);
     return () => { disposed = true; unlisten?.(); unlistenClosed?.(); };
   }, []);
@@ -695,7 +695,7 @@ export function App() {
       if (current()) {
         taskAuthorizationActive.current = false;
         setTaskReauthorization(null);
-        setNotice({ kind: 'success', message: t('cloud.authorization.restoringTasks') });
+        setNotice({ kind: 'working', message: t('cloud.authorization.restoringTasks') });
       }
     };
     let querying = false;
@@ -761,24 +761,15 @@ export function App() {
           if (!current || current.taskId !== task.id || !task.files?.length) return current;
           return {
             ...current,
+            ...(current.isBitTorrent ? { title: task.name } : {}),
             resources: task.files.map((file) => ({
-              id: String(file.index), index: file.index, name: file.path,
+              id: String(file.index), index: file.index, name: taskFileResourcePath(file),
               size: `${file.completed_length} B / ${file.length} B`,
               selected: current.resources.find((resource) => resource.index === file.index || resource.id === String(file.index))?.selected ?? file.selected
             }))
           };
         });
-        setHeaderConfirmation((current) => {
-          if (!current || current.taskId !== task.id || !task.files?.length) return current;
-          return {
-            ...current,
-            resources: task.files.map((file) => ({
-              id: String(file.index), index: file.index, name: file.path,
-              size: `${file.completed_length} B / ${file.length} B`,
-              selected: current.resources.find((resource) => resource.index === file.index || resource.id === String(file.index))?.selected ?? file.selected
-            }))
-          };
-        });
+
       },
       onGlobalStat: () => undefined
     }).then((stop) => {
@@ -804,8 +795,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const activeConfirmation = headerConfirmation ?? confirmation;
-    const setActiveConfirmation = headerConfirmation ? setHeaderConfirmation : setConfirmation;
+    const activeConfirmation = confirmation;
+    const setActiveConfirmation = setConfirmation;
     const pendingMagnet = activeConfirmation?.isBitTorrent && activeConfirmation.resources.length === 0;
     if (!pendingMagnet || !isTauriRuntime()) return;
     let disposed = false;
@@ -824,8 +815,9 @@ export function App() {
           if (!current || current.taskId !== task.id) return current;
           return {
             ...current,
+            ...(current.isBitTorrent ? { title: task.name } : {}),
             resources: files.map((file) => ({
-              id: String(file.index), index: file.index, name: file.path,
+              id: String(file.index), index: file.index, name: taskFileResourcePath(file),
               size: `${file.completed_length} B / ${file.length} B`,
               selected: current.resources.find((resource) => resource.index === file.index || resource.id === String(file.index))?.selected ?? file.selected
             }))
@@ -836,7 +828,7 @@ export function App() {
     refreshMetadata();
     const timer = window.setInterval(refreshMetadata, 500);
     return () => { disposed = true; window.clearInterval(timer); };
-  }, [confirmation?.isBitTorrent, confirmation?.resources.length, confirmation?.taskId, headerConfirmation?.isBitTorrent, headerConfirmation?.resources.length, headerConfirmation?.taskId]);
+  }, [confirmation?.isBitTorrent, confirmation?.resources.length, confirmation?.taskId]);
 
   useEffect(() => {
     if (!isTauriRuntime() || !eventsReady) return;
@@ -917,9 +909,20 @@ export function App() {
 
   useEffect(() => {
     let active = true;
-    getSettings().then((loaded) => { if (active) setSettings(loaded); }).catch(() => undefined);
+    void serializeSettingsChange(() => getSettings()).catch(() => undefined);
+    void listStandardDownloadDirectories().then(directories => { if (active) setStandardDirectories(directories); });
     getPrivacyTaskVisibility().then((visibility) => { if (active) setPrivacyVisibility(visibility); }).catch(() => undefined);
     return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<AppSettings>('agent-access-changed', ({ payload }) => {
+      if (!disposed) { const next = { ...settingsRef.current, agentAccess: payload.agentAccess }; settingsRef.current = next; setSettings(next); }
+    }).then(stop => { if (disposed) stop(); else unlisten = stop; }).catch(() => undefined);
+    return () => { disposed = true; unlisten?.(); };
   }, []);
 
   const checkUpdates = useCallback(async () => {
@@ -952,6 +955,14 @@ export function App() {
   }
 
   useEffect(() => {
+    if (openUpdateFailed) aboutFeedback.publish(t('about.openUpdateFailed'), 'error', { replace: true });
+    else if (appUpdateStatus === 'error') aboutFeedback.publish(t('about.checkUpdateFailed'), 'error', { replace: true });
+    else if (appUpdateStatus === 'checking') aboutFeedback.publish(t('about.checkingUpdates'), 'working', { replace: true });
+    else if (appUpdateStatus === 'upToDate') aboutFeedback.publish(t('about.noUpdate'), 'success', { replace: true });
+    else aboutFeedback.clear();
+  }, [appUpdateStatus, openUpdateFailed, aboutFeedback.publish, aboutFeedback.clear, t]);
+
+  useEffect(() => {
     const wasUnlocked = previousPrivacyUnlocked.current;
     previousPrivacyUnlocked.current = privacyVisibility.unlocked;
     if (privacyVisibility.unlocked) return;
@@ -961,10 +972,12 @@ export function App() {
       const visibleSelectedIds = ids.filter((id) => visibleTaskIds.has(id));
       return visibleSelectedIds.length === ids.length ? ids : visibleSelectedIds;
     });
-    setDetailsTaskId((id) => id && privacyVisibleTasks.some((task) => task.id === id) ? id : null);
+    setDetailsTaskId((id) => id && findQueueTask(privacyVisibleTasks, id) ? id : null);
     if (!wasUnlocked) return;
+    setHeaderPanel(null);
+    setSearchLocation(null);
+    setSearchInput('');
     setConfirmation(null);
-    setHeaderConfirmation(null);
     setDuplicateQueue([]);
     setPendingPurgeTaskIds(null);
     setTaskReauthorization(null);
@@ -978,41 +991,56 @@ export function App() {
   // next one. The current download already carries it, so a failed save only
   // costs the convenience and must not block the task.
   function rememberDownloadDirectory(usedDirectory?: string) {
-    const next = settingsWithRememberedDirectory(settings, usedDirectory);
+    const next = settingsWithRememberedDirectory(settingsRef.current, usedDirectory);
     if (!next) return;
-    void saveSettings(next).catch((error) => {
+    void saveSettings(next, { lastDownloadDirectory: next.lastDownloadDirectory }).catch((error) => {
       setNotice({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
     });
   }
 
-  function saveSettings(next: AppSettings): Promise<void> {
-    const previous = settings;
-    setSettings(next);
-    return updateSettings(next).then(
-      (saved) => { setSettings(saved); },
-      (error) => {
-        setSettings(previous);
-        throw error;
-      }
-    );
+  // Every settings writer shares this queue. Apply a group patch only when its turn
+  // starts, so a recent directory, privacy or agent save cannot be overwritten.
+  function serializeSettingsChange(operation: (current: AppSettings) => Promise<AppSettings>): Promise<AppSettings> {
+    const pending = settingsWriteQueue.current.catch(() => undefined).then(async () => {
+      const baseline = settingsRef.current;
+      const saved = await operation(baseline);
+      // A native agent approval can arrive while a write is awaiting its reply.
+      const applied = settingsRef.current.agentAccess !== baseline.agentAccess
+        ? { ...saved, agentAccess: settingsRef.current.agentAccess } : saved;
+      settingsRef.current = applied;
+      setSettings(applied);
+      return applied;
+    });
+    settingsWriteQueue.current = pending;
+    return pending;
   }
-
+  function saveSettings(next: AppSettings, patch?: SettingsPatch): Promise<AppSettings> {
+    return serializeSettingsChange(current => updateSettings(mergeSettingsPatch(current, patch ?? next)));
+  }
   async function saveAiConfiguration(configuration: AiSettingsInput) {
-    const saved = await updateAiSettings(configuration);
-    setSettings((current) => ({ ...current, ai: saved }));
-    return saved;
+    const saved = await serializeSettingsChange(async () => { const ai = await updateAiSettings(configuration); return { ...settingsRef.current, ai }; });
+    return saved.ai!;
   }
-
   async function savePrivacyConfiguration(enabled: boolean, currentPassword?: string, newPassword?: string) {
-    const saved = await configurePrivacyDownload(enabled, currentPassword, newPassword);
-    setSettings(saved);
+    const saved = await serializeSettingsChange(() => configurePrivacyDownload(enabled, currentPassword, newPassword));
     setPrivacyVisibility(await getPrivacyTaskVisibility());
     return saved;
+  }
+  async function saveAgentConfiguration(configuration: AgentAccessSettings) {
+    return serializeSettingsChange(async () => {
+      try { return await configureAgentAccess(configuration); }
+      catch (error) {
+        // Failed host refresh can revoke access; reflect the actual policy.
+        try { const saved = await getSettings(); settingsRef.current = saved; setSettings(saved); } catch { /* retain last confirmed snapshot */ }
+        throw error;
+      }
+    });
   }
 
   async function togglePrivacyVisibility() {
     if (privacyVisibility.unlocked) {
-      setPrivacyVisibility(await lockPrivacyTasks());
+      try { setPrivacyVisibility(await lockPrivacyTasks()); }
+      catch (error) { downloadFeedback.publish(error instanceof Error ? error.message : String(error), 'error'); }
       return;
     }
     setPrivacyUnlockError(null);
@@ -1044,37 +1072,14 @@ export function App() {
   }
 
   async function runLauncherBatchAction(command: 'pause' | 'resume') {
-    const targets = tasksRef.current.filter((task) => (privacyVisibility.unlocked || !isPrivateTask(task)) && (command === 'pause' ? ['downloading', 'queued'].includes(task.status) : task.status === 'paused'));
-    if (!targets.length) return;
-    const actionTargets = command === 'resume'
-      ? targets.filter((task) => !pendingStartTaskIds.current.has(task.id))
-      : targets;
-    if (!actionTargets.length) return;
-    const optimisticTargets = command === 'resume' ? actionTargets : [];
-    optimisticTargets.forEach(queueTaskOptimistically);
-    const results = await settleTaskOperations(actionTargets.map((task) => ({ task, run: () => runTaskAction(task.id, command) })), command === 'pause');
-    let failure: unknown;
-    let refreshNeeded = false;
-    for (const [index, result] of results.entries()) {
-      const task = actionTargets[index];
-      if (result.status === 'rejected') {
-        failure ??= result.reason;
-        if (command === 'resume' && optimisticTargets.some((target) => target.id === task.id)) {
-          restoreTaskAfterStartFailure(task, result.reason);
-        }
-        pendingStartTaskIds.current.delete(task.id);
-        continue;
-      }
-      const snapshot = result.value.queueTask ?? result.value.task;
-      if (snapshot) {
-        applyTaskProjection(snapshot);
-      } else if (command === 'resume') {
-        refreshNeeded = true;
-      }
-      pendingStartTaskIds.current.delete(task.id);
-    }
-    if (failure) setNotice({ kind: 'error', message: failure instanceof Error ? failure.message : String(failure) });
-    if (refreshNeeded) void refreshTaskSnapshot(() => false, 'active');
+    const request = refreshActionRequest(tasksRef.current, { command, targets: tasksRef.current
+      .filter(task => privacyVisibility.unlocked || !isPrivateTask(task))
+      .map(task => ({ kind: 'task' as const, taskId: task.id })) }, {
+      privacyEnabled: settingsRef.current.privacyDownloadEnabled === true,
+      manualProxyAvailable: hasManualProxy(settingsRef.current.proxy),
+      disabledTaskIds: purgingTaskIds.current,
+    });
+    if (request) await executeDownloadAction(request);
   }
 
   useEffect(() => {
@@ -1138,17 +1143,9 @@ export function App() {
     let unlisten: (() => void) | undefined;
     listen<'new-download' | 'resume-all' | 'pause-all'>('launcher-command', async (event) => {
       if (event.payload === 'new-download') {
-        let input = '';
-        try {
-          const { readText } = await import('@tauri-apps/plugin-clipboard-manager');
-          const clipboard = await readText();
-          if (isDownloadInput(clipboard)) input = clipboard.trim();
-        } catch {
-          // Clipboard access is optional; manual entry remains available.
-        }
         setView('downloads');
         setDownloadTab('active');
-        setNewDownloadInput(input);
+        setNewDownloadInput('');
         setNewDownloadOpen(true);
       }
       if (event.payload === 'resume-all') void runLauncherBatchAction('resume');
@@ -1178,11 +1175,11 @@ export function App() {
     return () => { disposed = true; unlisten.forEach((stop) => stop()); };
   }, []);
 
-  async function parse(input: string, accessCode?: string, confirmationPlacement: 'modal' | 'header' = 'modal', probeVideo?: boolean) {
+  async function parse(input: string, accessCode?: string, probeVideo?: boolean) {
     const result = probeVideo !== undefined
       ? await parseDownload(input, accessCode, probeVideo || (settings.privacyDownloadEnabled ?? false), probeVideo)
       : await parseDownload(input, accessCode, settings.privacyDownloadEnabled ?? false);
-    if (result.task) { addNewDownloadTask(result.task); setSelectedTaskId(result.task.id); }
+    if (result.task) addNewDownloadTask(result.task);
     if (result.videos) {
       setNewDownloadInput(input);
       setPreparedVideos(result.videos);
@@ -1190,16 +1187,16 @@ export function App() {
       setHeaderPanel(null);
     }
     if (result.confirmation) {
-      if (confirmationPlacement === 'header') showHeaderConfirmation(result.confirmation);
-      else showConfirmation(result.confirmation);
+      showConfirmation(result.confirmation);
     }
     if (result.duplicate) {
       applyTaskProjection(result.duplicate.task);
-      setSelectedTaskId(result.duplicate.task.id);
       enqueueDuplicate(result.duplicate);
     }
-    if (result.browserShare) {
-      setNotice({ kind: 'success', message: t('cloud.browserShare.opened', { provider: cloudProviderLabel(result.browserShare.provider, t) }) });
+    if (result.browserShare || result.shareAuthorizationRequired || result.shareAccessCodeRequired) {
+      setNewDownloadInput(input);
+      setNewDownloadOpen(true);
+      setHeaderPanel(null);
     }
     return result;
   }
@@ -1207,17 +1204,17 @@ export function App() {
   async function resolveDuplicate(action: 'resume' | 'restart_missing' | 'overwrite') {
     if (!duplicate || duplicateActionInFlight.current) return;
     duplicateActionInFlight.current = true;
+    setDuplicateError(undefined);
     const taskId = duplicate.task.id;
     setResolvingDuplicateId(taskId);
     try {
       const updated = await resolveDuplicateDownload(taskId, action);
       if (updated) {
         applyTaskProjection(updated);
-        setSelectedTaskId(updated.id);
       }
       setDuplicateQueue((current) => current[0]?.task.id === taskId ? current.slice(1) : current);
     } catch (error) {
-      setNotice({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
+      setDuplicateError(error instanceof Error ? error.message : String(error));
     } finally {
       duplicateActionInFlight.current = false;
       setResolvingDuplicateId((current) => current === taskId ? null : current);
@@ -1227,42 +1224,46 @@ export function App() {
   async function openDuplicateDirectory() {
     if (!duplicate || duplicateActionInFlight.current) return;
     duplicateActionInFlight.current = true;
+    setDuplicateError(undefined);
     const taskId = duplicate.task.id;
+    setResolvingDuplicateId(taskId);
     try {
       await openTaskDirectory(taskId);
       setDuplicateQueue((current) => current[0]?.task.id === taskId ? current.slice(1) : current);
     } catch (error) {
-      setNotice({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
+      setDuplicateError(error instanceof Error ? error.message : String(error));
     } finally {
       duplicateActionInFlight.current = false;
+      setResolvingDuplicateId((current) => current === taskId ? null : current);
     }
   }
 
-  async function confirm(selectedIds: string[], destinationDirectory?: string, privateDownload = false, placement: 'modal' | 'header' = 'modal') {
-    const activeConfirmation = placement === 'header' ? headerConfirmation : confirmation;
+  async function confirm(selectedIds: string[], destinationDirectory?: string, privateDownload = false) {
+    const activeConfirmation = confirmation;
     if (!activeConfirmation) return;
-    rememberDownloadDirectory(destinationDirectory);
-    const activeGeneration = placement === 'header' ? headerConfirmationGeneration : confirmationGeneration;
-    const setActiveConfirmation = placement === 'header' ? setHeaderConfirmation : setConfirmation;
-    const planKey = `${placement}:${activeGeneration.current}`;
+    const effectiveDirectory = destinationDirectory || effectiveDownloadDirectory(settingsRef.current);
+    const activeGeneration = confirmationGeneration;
+    const setActiveConfirmation = setConfirmation;
+    const generationAtSubmit = activeGeneration.current;
+    const planKey = `modal:${generationAtSubmit}`;
     if (activeConfirmation.video) {
       if (shareConfirmationsInFlight.current.has(planKey)) return;
       shareConfirmationsInFlight.current.add(planKey);
       const generation = activeGeneration.current;
       try {
-        const failed = await submitVideoFormats(activeConfirmation.video, selectedIds, destinationDirectory, privateDownload, task => {
+        const failed = await submitVideoFormats(activeConfirmation.video, selectedIds, effectiveDirectory, privateDownload, task => {
           addNewDownloadTask(task);
-          if (activeGeneration.current === generation) setSelectedTaskId(task.id);
+          rememberDownloadDirectory(effectiveDirectory);
         });
         if (activeGeneration.current !== generation) return;
         if (failed.length) {
           setActiveConfirmation({ ...activeConfirmation, resources: activeConfirmation.resources.map(r => ({ ...r, selected: failed.some(f => f.selectedId === r.id) })) });
-          setNotice({ kind: 'error', message: failed[0].message });
+          throw new Error(failed[0].message);
         } else {
           setActiveConfirmation(null); setHeaderPanel(null); setSearchInput(''); setView('downloads'); setDownloadTab('active');
         }
       } catch (error) {
-        if (activeGeneration.current === generation) setNotice({ kind: 'error', message: String(error instanceof Error ? error.message : error) });
+        if (activeGeneration.current === generation) throw error;
       } finally { shareConfirmationsInFlight.current.delete(planKey); }
       return;
     }
@@ -1274,22 +1275,13 @@ export function App() {
       let createdTaskId: string | undefined;
       const onCreated = (task: QueueTask) => {
         addNewDownloadTask(task);
+        rememberDownloadDirectory(effectiveDirectory);
         if (createdTaskId || activeGeneration.current !== requestGeneration) return;
         createdTaskId = task.id;
-        setActiveConfirmation(null);
-        setHeaderPanel(null);
-        setSearchInput('');
-        setView('downloads');
-        setDownloadTab('active');
-        setSelectedTaskId(task.id);
-        window.setTimeout(() => {
-          Array.from(document.querySelectorAll<HTMLElement>('[data-task-id]'))
-            .find((element) => element.dataset.taskId === task.id)
-            ?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
-        }, 0);
+        revealQueueTask(task.id);
       };
       try {
-        const result = await confirmCloudShareDownload(planSource, selectedIds, destinationDirectory, privateDownload, onCreated);
+        const result = await confirmCloudShareDownload(planSource, selectedIds, effectiveDirectory, privateDownload, onCreated);
         const outcomes = result.outcomes;
         const cloudTasks = outcomes.flatMap((outcome) => outcome.queueTask ? [outcome.queueTask] : outcome.task ? [outcome.task] : []);
         const duplicates = outcomes.flatMap((outcome) => outcome.duplicate ? [outcome.duplicate] : []);
@@ -1310,7 +1302,7 @@ export function App() {
           if (activeGeneration.current === requestGeneration) {
             const first = result.failures[0];
             const prefix = result.failures.length > 1 ? t('download.filesFailedPrefix', { count: result.failures.length }) : '';
-            setNotice({ kind: 'error', message: `${prefix}${downloadErrorMessage(first.message)}` });
+            throw new Error(`${prefix}${downloadErrorMessage(first.message)}`);
           }
         } else {
           setActiveConfirmation((current) => current?.taskId === planSource && activeGeneration.current === requestGeneration ? null : current);
@@ -1318,30 +1310,29 @@ export function App() {
       } catch (error) {
         if (activeGeneration.current === requestGeneration) {
           if (createdTaskId) setActiveConfirmation((current) => current ?? activeConfirmation);
-          setNotice({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
+          throw error;
         }
       } finally {
         shareConfirmationsInFlight.current.delete(planKey);
       }
       return;
     }
-    const task: QueueTask = {
-      id: activeConfirmation.taskId, name: t('download.multipleFilesTask'), kind: 'folder', status: 'queued', progress: 0, speed: t('download.waitingToStart'),
-      children: activeConfirmation.resources.filter((resource) => selectedIds.includes(resource.id)).map((resource) => ({ id: resource.id, name: resource.name, kind: 'file', status: 'queued', progress: 0, size: resource.size }))
-    };
-    const nativeTask = await (destinationDirectory
-      ? confirmDownload(activeConfirmation.taskId, selectedIds, destinationDirectory, privateDownload)
-      : confirmDownload(activeConfirmation.taskId, selectedIds, undefined, privateDownload)).catch(() => undefined);
-    const confirmed = nativeTask ?? task;
-    addNewDownloadTask(confirmed); setSelectedTaskId(confirmed.id); setActiveConfirmation(null);
+    const confirmed = await confirmDownload(activeConfirmation.taskId, selectedIds, effectiveDirectory, privateDownload);
+    if (!confirmed) throw new Error(t('download.error.taskSubmissionFailed', { name: activeConfirmation.title || t('download.name.unnamed') }));
+    addNewDownloadTask(confirmed);
+    rememberDownloadDirectory(effectiveDirectory);
+    if (activeGeneration.current === generationAtSubmit) {
+      setActiveConfirmation(null);
+    }
   }
 
   async function taskCommand(id: string, command: TaskCommand) {
-    const task = findQueueTask(tasks, id);
+    if (taskIsBeingDeleted(id)) return;
+    const task = findQueueTask(tasksRef.current, id);
     if (!task) return;
-    if (command === 'details') { setSelectedTaskId(id); setDetailsTaskId(id); return; }
+    if (command === 'details') { setDetailsTaskId(id); return; }
     if (command === 'delete') { setPendingPurgeTaskIds([id]); return; }
-    const optimisticStart = command === 'resume' || command === 'retry';
+    const optimisticStart = command === 'resume' || command === 'retry' || command === 'retry_direct' || command === 'retry_proxy';
     if (optimisticStart) {
       if (pendingStartTaskIds.current.has(id)) return;
       queueTaskOptimistically(task);
@@ -1349,7 +1340,7 @@ export function App() {
     try {
       if (command === 'reauthorize') {
         if (taskAuthorizationActive.current) return;
-        setNotice({ kind: 'success', message: t('cloud.authorization.opening') });
+        setNotice({ kind: 'working', message: t('cloud.authorization.opening') });
         taskAuthorizationActive.current = true;
         const generation = ++taskAuthorizationGeneration.current;
         let authorization: CloudAuthorization;
@@ -1366,7 +1357,7 @@ export function App() {
           await refreshTaskSnapshot(() => false, 'active');
           await refreshTaskSnapshot(() => false, 'terminal');
         }
-        setNotice({ kind: 'success', message: authorization.instructions });
+        setNotice({ kind: 'info', message: authorization.instructions });
         return;
       }
       if (command === 'move_to_private' || command === 'move_to_normal') {
@@ -1402,11 +1393,12 @@ export function App() {
         await reopenBrowserShare(id, task.source);
         return;
       }
-      const result = await runTaskAction(id, command);
+      const result = command === 'retry_direct' || command === 'retry_proxy'
+        ? await retryTaskWithNetwork(id, command === 'retry_direct' ? 'direct' : 'proxy')
+        : await runTaskAction(id, command);
       if (result.duplicate) {
         const projection = result.queueTask ?? result.duplicate.task;
         applyTaskProjection(projection);
-        setSelectedTaskId(id);
         enqueueDuplicate(result.duplicate);
       } else if (result.queueTask) {
         applyTaskProjection(result.queueTask);
@@ -1420,6 +1412,9 @@ export function App() {
         ? restoreTaskAfterStartFailure(task, error)
         : error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
           ? error.message : String(error);
+      if (['magnet', 'torrent'].includes(task.kind) && ['pause', 'resume', 'retry'].includes(command)) {
+        await refreshTaskSnapshot(() => false, undefined, false);
+      }
       setNotice({ kind: 'error', message });
     } finally {
       if (optimisticStart) pendingStartTaskIds.current.delete(id);
@@ -1435,200 +1430,222 @@ export function App() {
     await navigator.clipboard.writeText(value);
   }
 
-  async function batchTaskCommand(ids: readonly string[], command: BatchTaskCommand) {
-    const uniqueIds = [...new Set(ids)];
-    const targets = uniqueIds.map((id) => findQueueTask(tasks, id)).filter((task): task is QueueTask => Boolean(task));
-    if (!targets.length) return;
+  async function executeDownloadAction(request: DownloadActionRequest) {
+    const current = refreshActionRequest(tasksRef.current, request, {
+      privacyEnabled: settingsRef.current.privacyDownloadEnabled === true,
+      manualProxyAvailable: hasManualProxy(settingsRef.current.proxy),
+      disabledTaskIds: purgingTaskIds.current,
+    });
+    if (!current) {
+      setNotice({ kind: 'info', message: t('download.actions.selectionChanged') });
+      return;
+    }
+    const { command, targets } = current;
+    if (targets.length === 1 && targets[0].kind === 'task' && command !== 'exclude_files') {
+      await taskCommand(targets[0].taskId, command);
+      return;
+    }
+    const tasksById = new Map(targets.flatMap(target => {
+      const task = findQueueTask(tasksRef.current, target.taskId);
+      return task ? [[target.taskId, task] as const] : [];
+    }));
     try {
       if (command === 'copy_link') {
-        const links = targets.map((task) => task.source?.trim()).filter((source): source is string => Boolean(source));
+        const links = [...tasksById.values()].flatMap(task => task.source?.trim() ? [task.source.trim()] : []);
         if (!links.length) throw new Error(t('download.error.noSelectedSourcesToCopy'));
         await writeClipboardText(links.join('\n'));
         setNotice({ kind: 'success', message: t('download.linksCopied', { count: links.length }) });
         return;
       }
       if (command === 'delete') {
-        setPendingPurgeTaskIds(targets.map((task) => task.id));
+        setPendingPurgeTaskIds([...tasksById.keys()]);
         return;
       }
-
       const privacyTarget = command === 'move_to_private' ? true : command === 'move_to_normal' ? false : undefined;
-
-      type BatchTaskOperation = { task: QueueTask; optimisticStart?: boolean; run: () => Promise<QueueTask | undefined> };
-      const operations: BatchTaskOperation[] = targets.flatMap<BatchTaskOperation>((task) => {
-        if (privacyTarget !== undefined) return isPrivateTask(task) === privacyTarget
-          ? []
-          : [{ task, run: () => setTaskPrivacy(task.id, privacyTarget) }];
-        if (command === 'pause') return ['downloading', 'queued'].includes(task.status)
-          ? [{ task, run: () => runTaskAction(task.id, 'pause').then((result) => result.queueTask ?? result.task) }]
-          : [];
-        if (command === 'resume') {
-          if (task.status === 'paused' && !pendingStartTaskIds.current.has(task.id)) return [{ task, optimisticStart: true, run: () => runTaskAction(task.id, 'resume').then((result) => result.queueTask ?? result.task) }];
-          if (task.status === 'failed' && !pendingStartTaskIds.current.has(task.id)) return [{ task, optimisticStart: true, run: () => runTaskAction(task.id, 'retry').then((result) => result.queueTask ?? result.task) }];
-          return [];
-        }
-        return [];
+      type Operation = { task: QueueTask; scoped: boolean; optimistic: boolean; run(): Promise<TaskActionResult | undefined> };
+      const operations = targets.flatMap<Operation>(target => {
+        const task = tasksById.get(target.taskId);
+        if (!task) return [];
+        if (target.kind === 'bt-files') return [{ task, scoped: true, optimistic: false, run: async () => {
+          if (command === 'pause' || command === 'resume' || command === 'exclude_files') {
+            return controlDownloadFiles(task.id, target.indices, command === 'exclude_files' ? 'exclude' : command);
+          }
+          if (command === 'open_file') await openTaskFile(task.id, target.indices);
+          else if (command === 'play_videos') await playTaskVideos(task.id, target.indices);
+          else if (command === 'open_directory') await openTaskDirectory(task.id, target.indices);
+          return undefined;
+        } }];
+        if (command === 'exclude_files') return [];
+        const optimistic = ['resume', 'retry', 'retry_direct', 'retry_proxy'].includes(command);
+        if (optimistic && pendingStartTaskIds.current.has(task.id)) return [];
+        return [{ task, scoped: false, optimistic, run: async () => {
+          if (privacyTarget !== undefined) return { task: await setTaskPrivacy(task.id, privacyTarget) };
+          if (command === 'retry_direct' || command === 'retry_proxy') {
+            return retryTaskWithNetwork(task.id, command === 'retry_direct' ? 'direct' : 'proxy');
+          }
+          if (command === 'pause' || command === 'resume' || command === 'cancel' || command === 'retry' || command === 'retry_cleanup') {
+            return runTaskAction(task.id, command);
+          }
+          throw new Error(t('download.actions.selectionChanged'));
+        } }];
       });
-      operations.filter((operation) => operation.optimisticStart).forEach(({ task }) => queueTaskOptimistically(task));
+      operations.filter(operation => operation.optimistic).forEach(({ task }) => queueTaskOptimistically(task));
       const results = await settleTaskOperations(operations, command === 'pause');
-      let failure: unknown;
+      const failures: { name: string; message: string }[] = [];
       const newlyHiddenIds = new Set<string>();
       let refreshNeeded = false;
+      let scopedFailure = false;
       results.forEach((result, index) => {
         const operation = operations[index];
         if (result.status === 'rejected') {
-          failure ??= result.reason;
-          if (operation.optimisticStart) {
-            restoreTaskAfterStartFailure(operation.task, result.reason);
-            pendingStartTaskIds.current.delete(operation.task.id);
-          }
-          return;
+          const message = operation.optimistic
+            ? restoreTaskAfterStartFailure(operation.task, result.reason)
+            : result.reason instanceof Error ? result.reason.message : String(result.reason);
+          failures.push({ name: displayTaskName(operation.task), message });
+          scopedFailure ||= operation.scoped || ['magnet', 'torrent'].includes(operation.task.kind);
+        } else {
+          const updated = result.value?.queueTask ?? result.value?.task;
+          if (updated) {
+            const projected = applyTaskProjection(updated);
+            if (privacyTarget === true && !privacyVisibility.unlocked && isPrivateTask(projected)) newlyHiddenIds.add(projected.id);
+          } else if (operation.optimistic) refreshNeeded = true;
+          if (result.value?.duplicate) enqueueDuplicate(result.value.duplicate);
         }
-        if (result.value) {
-          const projected = applyTaskProjection(result.value);
-          if (privacyTarget === true && !privacyVisibility.unlocked && isPrivateTask(projected)) newlyHiddenIds.add(projected.id);
-        } else if (operation.optimisticStart) {
-          refreshNeeded = true;
-        }
-        if (operation.optimisticStart) pendingStartTaskIds.current.delete(operation.task.id);
+        if (operation.optimistic) pendingStartTaskIds.current.delete(operation.task.id);
       });
       if (newlyHiddenIds.size) {
-        setSelectedTaskIds((current) => current.filter((id) => !newlyHiddenIds.has(id)));
-        setDetailsTaskId((current) => current && newlyHiddenIds.has(current) ? null : current);
+        setSelectedTaskIds(ids => ids.filter(id => !newlyHiddenIds.has(id)));
+        setDetailsTaskId(id => id && newlyHiddenIds.has(id) ? null : id);
       }
-      if (failure) throw failure;
-      if (refreshNeeded) void refreshTaskSnapshot(() => false, 'active');
+      // A scoped selection can succeed before engine resume fails. Show the
+      // durable result before the error rather than restoring obsolete intent.
+      if (scopedFailure) await refreshTaskSnapshot(() => false, undefined, false);
+      else if (refreshNeeded) void refreshTaskSnapshot(() => false, 'active');
+      if (failures.length) setNotice({ kind: 'error', message: operations.length === 1
+        ? failures[0].message
+        : t('download.actions.partialFailure', {
+          count: operations.length - failures.length, failed: failures.length,
+          details: failures.map(failure => `${failure.name}: ${failure.message}`).join('\n'),
+        }) });
     } catch (error) {
       setNotice({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
     }
   }
 
-  async function selectTaskFile(taskId: string, fileIndex: number, selected: boolean) {
-    const task = findQueueTask(tasks, taskId);
-    const files = task?.files;
-    if (!task || !files?.some((file) => file.index === fileIndex)) return;
-    const wasSelected = files.some((file) => file.index === fileIndex && file.selected);
-    if (selected && wasSelected && task.status === 'paused') {
-      await taskCommand(taskId, 'resume');
-      return;
-    }
-    const selectedIndices = files
-      .filter((file) => file.index === fileIndex ? selected : file.selected)
-      .map((file) => file.index);
-    if (!selectedIndices.length) {
-      await taskCommand(taskId, 'pause');
-      return;
-    }
+  async function applyDetailFileSelection(taskId: string, include: readonly number[], exclude: readonly number[]) {
+    const options = { privacyEnabled: false, manualProxyAvailable: false, disabledTaskIds: purgingTaskIds.current };
     try {
-      const updated = await selectDownloadFiles(taskId, selectedIndices);
-      if (updated) {
-        applyTaskProjection(updated);
+      for (const [command, indices] of [['exclude_files', exclude], ['resume', include]] as const) {
+        if (indices.length === 0) continue;
+        const request = refreshActionRequest(tasksRef.current, {
+          command, targets: [{ kind: 'bt-files', taskId, indices }],
+        }, options);
+        const target = request?.targets[0];
+        if (target?.kind !== 'bt-files' || target.indices.length !== indices.length) throw new Error(t('download.actions.selectionChanged'));
+        const result = await controlDownloadFiles(taskId, target.indices, command === 'exclude_files' ? 'exclude' : 'resume');
+        const task = result.queueTask ?? result.task;
+        if (task) applyTaskProjection(task);
+        else await refreshTaskSnapshot(() => false, undefined, false);
       }
-      if (selected && task.status === 'paused') await taskCommand(taskId, 'resume');
     } catch (error) {
-      setNotice({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
+      await refreshTaskSnapshot(() => false, undefined, false);
+      throw error;
     }
   }
 
-  async function cancelTaskFile(taskId: string, fileIndex: number) {
-    try {
-      const updated = await cancelDownloadFile(taskId, fileIndex);
-      if (updated) {
-        applyTaskProjection(updated);
-      }
-    } catch (error) {
-      setNotice({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
-    }
+  function taskIsBeingDeleted(id: string) {
+    return [...purgingTaskIds.current].some(rootId => {
+      const root = findQueueTask(tasksRef.current, rootId);
+      return rootId === id || Boolean(root && findQueueTask([root], id));
+    });
   }
 
   async function confirmTaskRemoval(deleteFiles: boolean) {
     const ids = pendingPurgeTaskIds ?? [];
     if (!ids.length || purgeInProgressRef.current) return;
-    const removeTasksFromQueue = (taskIds: readonly string[]) => {
-      const removed = new Set(taskIds);
-      tasksRef.current = tasksRef.current.filter((task) => !removed.has(task.id));
-      setTasks(tasksRef.current);
-      setSelectedTaskIds((current) => current.filter((id) => !removed.has(id)));
-      setDetailsTaskId((current) => current && removed.has(current) ? null : current);
-    };
-    const successMessage = deleteFiles ? t('download.removedWithFiles') : t('download.removedKeepingFiles');
     purgeInProgressRef.current = true;
-    for (const id of ids) purgingTaskIds.current.add(id);
-    protectRemovedTasksFromOlderSnapshots(ids);
+    ids.forEach(id => purgingTaskIds.current.add(id));
+    setDeletingTaskIds(ids);
     setPendingPurgeTaskIds(null);
-    setNotice({ kind: 'success', message: t('download.removingProgress', { removed: 0, total: ids.length }) });
-
-    let removed = 0;
-    let timer: number | undefined;
-    const removeVisibleTasks = () => {
-      const batch = ids.slice(removed, removed + backgroundPurgeFrameSize);
-      if (!batch.length) return;
-      removeTasksFromQueue(batch);
-      removed += batch.length;
-      setNotice({ kind: 'success', message: t('download.removingProgress', { removed, total: ids.length }) });
-      if (removed < ids.length) {
-        timer = window.setTimeout(removeVisibleTasks, backgroundPurgeFrameDelayMs);
+    setNotice({ kind: 'working', message: t('download.removingTasks', { count: ids.length }) });
+    try {
+      const result = await deleteTasks(ids, deleteFiles);
+      const deleted = result.outcomes.filter(item => item.deleted).map(item => item.taskId);
+      const removed = new Set(deleted);
+      // Only an acknowledged deletion blocks late engine events and snapshots.
+      const deletedTreeIds = new Set(deleted);
+      const collectDeletedChildren = (task: QueueTask) => {
+        deletedTreeIds.add(task.id);
+        task.children?.forEach(collectDeletedChildren);
+      };
+      deleted.forEach(id => { const task = findQueueTask(tasksRef.current, id); if (task) collectDeletedChildren(task); });
+      protectRemovedTasksFromOlderSnapshots([...deletedTreeIds]);
+      deletedTreeIds.forEach(id => permanentlyPurgedTaskIds.current.add(id));
+      tasksRef.current = tasksRef.current.filter(task => !removed.has(task.id));
+      setTasks(tasksRef.current);
+      setSelectedTaskIds(current => current.filter(id => !removed.has(id)));
+      setDetailsTaskId(current => current && removed.has(current) ? null : current);
+      ids.forEach(id => purgingTaskIds.current.delete(id));
+      await refreshTaskSnapshot(() => false, undefined, false);
+      const failures = result.outcomes.filter(item => !item.deleted);
+      if (failures.length) {
+        // Keep a cancelled/failed item reachable even when deletion began in an active tab.
+        setDownloadTab('all');
+        const detail = failures.map(item => {
+          const task = findQueueTask(tasksRef.current, item.taskId);
+          return `${task ? displayTaskName(task) : item.taskId}: ${item.error ?? t('download.removeFailed')}`;
+        }).join('\n');
+        setNotice({ kind: 'error', message: t('download.removalPartial', { removed: deleted.length, failed: failures.length, detail }) });
+      } else {
+        setNotice({ kind: 'success', message: t(deleteFiles ? 'download.removedWithFiles' : 'download.removedKeepingFiles') });
       }
-    };
-    const removeRemainingVisibleTasks = () => {
-      if (timer !== undefined) window.clearTimeout(timer);
-      timer = undefined;
-      if (removed < ids.length) {
-        removeTasksFromQueue(ids.slice(removed));
-        removed = ids.length;
-      }
-    };
-
-    const purge = deleteTasks(ids, deleteFiles);
-    removeVisibleTasks();
-    void (async () => {
-      try {
-        await purge;
-        removeRemainingVisibleTasks();
-        await refreshTaskSnapshot(() => false, 'terminal');
-        for (const id of ids) {
-          permanentlyPurgedTaskIds.current.add(id);
-          purgingTaskIds.current.delete(id);
-        }
-        purgeInProgressRef.current = false;
-        setNotice({ kind: 'success', message: successMessage });
-      } catch (error) {
-        if (timer !== undefined) window.clearTimeout(timer);
-        timer = undefined;
-        await refreshTaskSnapshot(() => false, 'terminal', false);
-        for (const id of ids) purgingTaskIds.current.delete(id);
-        purgeInProgressRef.current = false;
-        setNotice({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
-      }
-    })();
+    } catch (error) {
+      ids.forEach(id => purgingTaskIds.current.delete(id));
+      // A failed cancel can leave an active task; restore both snapshot scopes.
+      await refreshTaskSnapshot(() => false, undefined, false);
+      setDownloadTab('all');
+      setNotice({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      ids.forEach(id => purgingTaskIds.current.delete(id));
+      setDeletingTaskIds([]);
+      purgeInProgressRef.current = false;
+    }
   }
 
-  function submitHeaderInput() {
-    const input = searchInput.trim();
-    if (!input) { setHeaderPanel(null); return; }
-    if (hasMultipleLines(searchInput) || isDownloadInput(input)) {
-      setHeaderPanel(null);
-      setSearchInput('');
-      setNewDownloadInput(input);
-      setNewDownloadOpen(true);
-      return;
-    }
-    setHeaderPanel('search');
+  useEffect(() => {
+    if (searchLocation && (view !== 'cloud' || cloudPage !== searchLocation.drive.descriptor.provider ||
+      !searchDrives.includes(searchLocation.drive))) setSearchLocation(null);
+  }, [view, cloudPage, searchDrives, searchLocation]);
+
+  function revealCloudHit(hit: CloudHit) {
+    if (!searchDrives.includes(hit.drive)) return;
+    setSearchLocation({ ...hit });
+    setCloudPage(hit.drive.descriptor.provider);
+    setView('cloud');
+    setHeaderPanel(null);
   }
 
   function selectSearchResult(task: QueueTask) {
-    setView('downloads');
-    setDownloadTab(taskTabForSearchResult(task));
     setSelectedTaskId(task.id);
+    revealQueueTask(task.id, taskTabForSearchResult(task));
+  }
+
+  function revealQueueTask(id: string, tab: TaskListTab = 'active') {
     setHeaderPanel(null);
     setSearchInput('');
+    setView('downloads');
+    setDownloadTab(tab);
     window.setTimeout(() => {
       Array.from(document.querySelectorAll<HTMLElement>('[data-task-id]'))
-        .find((element) => element.dataset.taskId === task.id)
+        .find((element) => element.dataset.taskId === id)
         ?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
     }, 0);
   }
 
+  function sortTaskColumn(field: QueueSortField) {
+    const mode = `${field}-${taskSorts[downloadTab] === `${field}-asc` ? 'desc' : 'asc'}` as TaskSortMode;
+    setTaskOrderPreferences(current => ({ sorts: { ...current.sorts, [downloadTab]: mode }, orders: { ...current.orders, [downloadTab]: sortTasks(visibleTasks, mode).map(task => task.id) } }));
+  }
   function selectDownloadTab(tab: TaskListTab) {
     setDownloadTab(tab);
     setSelectedTaskId(null);
@@ -1639,32 +1656,18 @@ export function App() {
     if (outcome?.duplicate) {
       const task = outcome.queueTask ?? outcome.duplicate.task;
       applyTaskProjection(task);
-      setSelectedTaskId(outcome.duplicate.task.id);
       enqueueDuplicate(outcome.duplicate);
       return;
     }
     if (outcome?.queueTask) {
       addNewDownloadTask(outcome.queueTask);
-      setSelectedTaskId(outcome.queueTask.id);
-      setNotice({ kind: 'success', message: t('download.addedToQueue', { name: outcome.queueTask.name }) });
       return;
     }
     const task = outcome?.task ?? value;
     if (!isQueueTask(task)) {
-      setNotice({ kind: 'error', message: t('download.error.invalidCloudResponse') });
-      return;
+      throw new Error(t('download.error.invalidCloudResponse'));
     }
     addNewDownloadTask(task);
-    setSelectedTaskId(task.id);
-    setNotice({ kind: 'success', message: t('download.addedToQueue', { name: task.name }) });
-  }
-
-  async function reopenBrowserSharePage(provider: CloudShareProvider, page: string) {
-    try {
-      await openBrowserShare(provider, page);
-    } catch (error) {
-      setNotice({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
-    }
   }
 
   async function submitPreparedBatch(
@@ -1672,36 +1675,29 @@ export function App() {
     destinationDirectory?: string,
     privateDownload = false,
     postProcessingNote?: string,
+    network: TaskNetwork = 'follow',
   ) {
-    rememberDownloadDirectory(destinationDirectory);
-    const includesVideo = items.some(item => item.result?.confirmation?.video);
-    const closeDialog = () => {
-      setNewDownloadOpen(false);
-      setNewDownloadInput('');
-    };
     let firstCreated = false;
-    const accepted = new Set<string>();
     const acceptCreated = (task: QueueTask, newlyCreated = true) => {
-      if (newlyCreated) addNewDownloadTask(task);
-      else applyTaskProjection(task);
-      if (accepted.has(task.id)) return;
-      accepted.add(task.id);
+      if (!newlyCreated) {
+        applyTaskProjection(task);
+        return;
+      }
+      addNewDownloadTask(task);
       if (firstCreated) return;
       firstCreated = true;
-      if (!includesVideo) closeDialog();
-      setHeaderPanel(null);
-      setSearchInput('');
-      setView('downloads');
-      setDownloadTab('active');
-      setSelectedTaskId(task.id);
-      window.setTimeout(() => {
-        Array.from(document.querySelectorAll<HTMLElement>('[data-task-id]'))
-          .find((element) => element.dataset.taskId === task.id)
-          ?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
-      }, 0);
+      rememberDownloadDirectory(destinationDirectory);
+      revealQueueTask(task.id);
     };
 
     const outcomes = await Promise.allSettled(items.map(async (item) => {
+      if (item.result?.browserShare) {
+        const page = item.result.browserShare.page;
+        pendingBrowserDirectories.current.set(page, destinationDirectory || effectiveDownloadDirectory(settingsRef.current));
+        try { await openBrowserShare(item.result.browserShare.provider, page, destinationDirectory, privateDownload); }
+        catch (error) { pendingBrowserDirectories.current.delete(page); throw error; }
+        return { id: item.id, pending: true, message: t('cloud.browserShare.opened', { provider: cloudProviderLabel(item.result.browserShare.provider, t) }) };
+      }
       if (item.result?.duplicate) {
         acceptCreated(item.result.duplicate.task, false);
         enqueueDuplicate(item.result.duplicate);
@@ -1715,7 +1711,7 @@ export function App() {
       if (!prepared) throw new Error(t('download.error.taskNotParsed', { input: item.input }));
       const ids = selectedResourceIds(item);
       if (prepared.video) {
-        const failed = await submitVideoFormats(prepared.video, ids, destinationDirectory, privateDownload, acceptCreated, postProcessingNote);
+        const failed = await submitVideoFormats(prepared.video, ids, destinationDirectory, privateDownload, acceptCreated, postProcessingNote, network);
         if (failed.length) return { id: item.id, resourceIds: failed.map(f => f.selectedId), message: failed[0].message };
         return;
       }
@@ -1742,6 +1738,7 @@ export function App() {
         destinationDirectory,
         privateDownload,
         postProcessingNote,
+        isCloudSourceTask({ kind: 'file', source: prepared.taskId }) ? 'follow' : network,
       );
       if (!task) throw new Error(t('download.error.taskSubmissionFailed', { name: prepared.title || item.input }));
       acceptCreated(task);
@@ -1757,138 +1754,87 @@ export function App() {
           : String(reason);
       return [{ id: items[index].id, message }];
     });
-    if (failures.length) {
-      if (includesVideo) return failures;
-      const message = t('download.error.tasksSubmissionFailed', { count: failures.length, detail: failures[0].message });
-      setNotice({ kind: 'error', message });
-      if (!firstCreated) throw new Error(message);
-    }
-    if (!firstCreated) throw new Error(t('download.error.noTaskAdded'));
-    if (includesVideo) closeDialog();
+    return failures;
   }
 
+  const hasGlobalFeedback = !engineState.available || sessionPersistenceWarning !== null;
+  const pageFeedbackHost = hasGlobalFeedback ? null : headerFeedbackHost;
+  const workspaceFeedback = (hasGlobalFeedback || view === 'downloads' || view === 'about') && (
+          <StatusRegion key={hasGlobalFeedback ? 'global' : view} scope="header" message={!engineState.available ? engineState.retrying ? t('engine.starting') : t('engine.unavailable') : sessionPersistenceWarning ? t(sessionPersistenceWarning.operationSucceeded ? 'cloud.session.saveFailedAfterSuccess' : 'cloud.session.saveFailed', { name: cloudProviderLabel(sessionPersistenceWarning.provider, t) }) : notice?.message}
+            kind={!engineState.available ? engineState.retrying ? 'working' : 'error' : sessionPersistenceWarning ? 'error' : notice?.kind}
+            details={!engineState.available ? engineState.error : hasGlobalFeedback ? undefined : notice?.details}
+            action={!engineState.available ? { label: t('engine.restart'), disabled: engineState.retrying, onClick: () => { setEngineState(current => ({ ...current, retrying: true })); void retryDownloadEngine().then(setEngineState).catch(error => setEngineState({ available: false, retrying: false, error: String(error) })); } } : undefined}
+            onDismiss={engineState.available ? () => { if (sessionPersistenceWarning) setSessionPersistenceWarning(null); else pageNotice.clear(); } : undefined} />
+  );
+  const pageTitle = view === 'downloads' ? t('ui.workspace.tasks') : view === 'settings' ? t('navigation.settings') : view === 'about' ? t('navigation.about') : cloudPage === 'management' ? t('cloud.myDrives') : cloudProviderLabel(cloudPage, t);
+  const startActions = selectionActions.filter(action => action.command === 'resume' || action.command === 'retry');
+  const pauseAction = selectionActions.find(action => action.command === 'pause');
+  const removeAction = selectionActions.find(action => action.command === 'delete');
+  const categories = ['general', 'transfer', 'network', 'advanced'] as const;
   return (
-    <main className={`app-shell${import.meta.env.DEV ? ' development-build' : ''}`} style={{ WebkitUserSelect: 'none', userSelect: 'none' }}>
-      <header className="app-header" data-native-window-drag={nativeWindowDrag || undefined}>
-        <div className="app-header-drag-space" data-tauri-drag-region={nativeWindowDrag ? undefined : true} aria-hidden="true" />
+    <TooltipProvider><main className={`app-shell v009-workspace${nativeWindowsFrame ? ' native-windows-frame' : ''}`} style={{ WebkitUserSelect: 'none', userSelect: 'none' }}>
+      <aside className="workspace-sidebar">
         <div className="brand" data-tauri-drag-region={nativeWindowDrag ? undefined : 'deep'}>
-          <div className="brand-mark" data-icon-variant={resolvedTheme} aria-hidden="true"><img src={resolvedTheme === 'dark' ? darkMintIcon : mintWhiteIcon} alt="" draggable={false} /></div>
-          <h1>{t('app.brand')}</h1>
-          <button type="button" className="sidebar-toggle" data-window-no-drag aria-label={sidebarCollapsed ? t('navigation.expandSidebar') : t('navigation.collapseSidebar')} aria-controls="primary-navigation" aria-expanded={!sidebarCollapsed} title={sidebarCollapsed ? t('navigation.expandSidebar') : t('navigation.collapseSidebar')} onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}><SidebarToggleIcon collapsed={sidebarCollapsed} /></button>
+          <BrandWordmark />
         </div>
-        <div className="header-input-shell" data-window-no-drag>
-          <label ref={searchDropTarget} className={`global-search${headerPanel === 'search' ? ' has-search-results' : ''}`}>
-            <span aria-hidden="true">⌕</span>
-            <textarea
-              style={{ WebkitUserSelect: 'text', userSelect: 'text' }}
-              rows={1}
-              wrap="off"
-              aria-label={t('search.label')}
-              placeholder={t('search.placeholder')}
-              disabled={newDownloadOpen || Boolean(detailsTask)}
-              value={searchInput}
-              onChange={(event) => {
-                const next = event.target.value;
-                setSearchInput(next);
-                setSelectedSearchResultIndex(null);
-                const query = next.trim();
-                setHeaderPanel(query && !hasMultipleLines(next) && !isDownloadInput(query) ? 'search' : null);
-              }}
-              onPaste={(event) => {
-                const pasted = event.clipboardData.getData('text');
-                if (!pasted.trim()) return;
-                event.preventDefault();
-                setSearchInput('');
-                setHeaderPanel(null);
-                setSelectedSearchResultIndex(null);
-                setNewDownloadInput(pasted);
-                setNewDownloadOpen(true);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape' && headerPanel === 'search') {
-                  event.preventDefault();
-                  setHeaderPanel(null);
-                  setSelectedSearchResultIndex(null);
-                  return;
-                }
-                if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && headerPanel === 'search' && taskSearchResults.length) {
-                  event.preventDefault();
-                  const moveDown = event.key === 'ArrowDown';
-                  setSelectedSearchResultIndex((current) => moveDown
-                    ? Math.min((current ?? -1) + 1, taskSearchResults.length - 1)
-                    : Math.max((current ?? taskSearchResults.length) - 1, 0));
-                  return;
-                }
-                if (event.key === 'Enter' && !event.shiftKey && headerPanel === 'search' && selectedSearchResultIndex !== null) {
-                  const selectedTask = taskSearchResults[selectedSearchResultIndex];
-                  if (selectedTask) {
-                    event.preventDefault();
-                    selectSearchResult(selectedTask);
-                    return;
-                  }
-                }
-                if (event.key === 'Enter' && !event.shiftKey) {
-                  event.preventDefault();
-                  submitHeaderInput();
-                }
-              }}
-            />
-            {headerPanel === 'search' && <button type="button" className="global-search-clear" aria-label={t('search.clear')} onClick={(event) => {
-              event.preventDefault();
-              setSearchInput('');
-              setHeaderPanel(null);
-              setSelectedSearchResultIndex(null);
-            }}>×</button>}
-          </label>
-          {(headerPanel || headerConfirmation) && <div className={`header-input-panel${headerPanel === 'search' ? ' header-search-panel' : ''}`} data-window-no-drag>
-            {headerConfirmation ? <ParseConfirmDialog placement="header" result={headerConfirmation} downloadDirectory={settings.downloadDirectory} browseDirectory={browseDownloadDirectory} privacyEnabled={settings.privacyDownloadEnabled ?? false} onConfirm={(selectedIds, destinationDirectory, privateDownload) => void confirm(selectedIds, destinationDirectory, privateDownload, 'header')} onSelectionChange={(selectedIds) => setHeaderConfirmation((current) => current ? {
-              ...current,
-              resources: current.resources.map((resource) => ({ ...resource, selected: selectedIds.includes(resource.id) }))
-            } : current)} onClose={() => { dismissHeaderConfirmation(); setHeaderPanel(null); }} />
-              : headerPanel === 'download' ? <NewDownloadDialog open placement="header" initialInput={searchInput} browserShareSignals={browserShareSignals} onReopenBrowserShare={reopenBrowserSharePage} onScan={scanDownloadInputs} onParse={async (input, accessCode, probeVideo) => {
-                const result = await parse(input, accessCode, 'header', probeVideo);
-                setView('downloads');
-                setDownloadTab('active');
-                return result;
-              }} onClose={() => { setHeaderPanel(null); setSearchInput(''); }} />
-                : <section className="header-search-results" role="region" aria-label={t('search.results')}>
-                  <header><strong>{t('search.results')}</strong><span>{t('search.taskCount', { count: taskSearchResults.length })}</span></header>
-                  {taskSearchResults.length ? <div>{taskSearchResults.map((task, index) => <button type="button" key={task.id} className={`header-search-result${selectedSearchResultIndex === index ? ' is-keyboard-selected' : ''}`} aria-label={t('search.openTask', { name: displayTaskName(task) })} onClick={() => selectSearchResult(task)}>
-                    <span className={`header-search-status ${task.status === 'failed' ? 'failed' : taskTabForSearchResult(task)}`}>{taskStatusLabel(task)}</span>
-                    <strong title={displayTaskName(task)}>{displayTaskName(task)}</strong>
-                  </button>)}</div> : <p>{t('search.noMatches')}</p>}
-                </section>}
-          </div>}
-        </div>
-        <div className="window-controls" aria-label={t('window.controls')} style={{ marginLeft: 'auto', flex: '0 0 auto' }}>
-          <button aria-label={t('window.minimize')} onClick={() => void runWindowAction('minimize')}><WindowIcon kind="minimize" /></button>
-          <button aria-label={t('window.maximizeRestore')} onClick={() => void runWindowAction('maximize')}><WindowIcon kind="maximize" /></button>
-          <button className="window-close" aria-label={t('dialog.close')} onClick={() => void runWindowAction('hide')}><WindowIcon kind="close" /></button>
-        </div>
-      </header>
-      <StartupNotice />
-      <EngineStatusToast state={engineState} onRetry={() => {
-        if (engineState.retrying) return;
-        setEngineState((current) => ({ ...current, retrying: true, error: undefined }));
-        void retryDownloadEngine().then(setEngineState).catch((error: unknown) => setEngineState({ available: false, retrying: false, error: String(error) }));
-      }} />
-      <div className={`workspace${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}><nav id="primary-navigation" aria-label={t('navigation.primary')} aria-hidden={sidebarCollapsed}>
-        <button className={view === 'downloads' ? 'nav-active' : ''} onClick={() => setView('downloads')}><span className="nav-icon" aria-hidden="true"><NavigationIcon kind="tasks" /></span><span>{t('navigation.tasks')}</span>{activeTasks.length > 0 && <b>{activeTasks.length}</b>}</button>
-        <CloudNavigation providers={authorizedCloudProviders} activePage={view === 'cloud' ? cloudPage : null} icon={<NavigationIcon kind="cloud" />} onSelect={page => { setCloudPage(page); setView('cloud'); }} />
-        <button className={view === 'settings' ? 'nav-active' : ''} onClick={() => setView('settings')}><span className="nav-icon" aria-hidden="true"><NavigationIcon kind="settings" /></span><span>{t('navigation.settings')}</span></button>
-        <button type="button" className={`nav-about${view === 'about' ? ' nav-active' : ''}`} aria-current={view === 'about' ? 'page' : undefined} onClick={() => setView('about')}><span className="nav-icon" aria-hidden="true"><NavigationIcon kind="about" /></span><span>{t('navigation.about')}</span>{appUpdate && <span className="nav-update-badge" title={t('navigation.newVersion')}>{t('navigation.updateBadge')}</span>}</button>
-      </nav>
+        <nav id="primary-navigation" aria-label={t('navigation.primary')}>
+          <button className={view === 'downloads' ? 'nav-active' : ''} aria-current={view === 'downloads' ? 'page' : undefined} onClick={() => setView('downloads')}><Icon name="list" /><span>{t('ui.workspace.tasks')}</span></button>
+          <CloudNavigation providers={authorizedCloudProviders} activePage={view === 'cloud' ? cloudPage : null} onSelect={page => { setCloudPage(page); setView('cloud'); }} />
+          <div className="nav-group"><div className={`nav-parent${view === 'settings' ? ' nav-active' : ''}`}>
+            <button onClick={() => { setView('settings'); setSettingsExpanded(true); }}><Icon name="settings" /><span>{t('navigation.settings')}</span></button>
+            <NavDisclosure name={t('navigation.settings')} controls="settings-navigation" expanded={settingsExpanded}
+              onToggle={() => setSettingsExpanded(value => !value)} />
+          </div><div id="settings-navigation" className="nav-branch" hidden={!settingsExpanded}>{categories.map(category => <button key={category} aria-current={view === 'settings' && category === settingsCategory ? 'page' : undefined} onClick={() => { setSettingsCategory(category); setView('settings'); }}>{t(`ui.workspace.${category}`)}</button>)}</div></div>
+        </nav>
+        <button type="button" className="nav-about" aria-current={view === 'about' ? 'page' : undefined} onClick={() => setView('about')}><Icon name="info" />{t('navigation.about')}{appUpdate ? <span title={t('navigation.newVersion')}>{t('navigation.updateBadge')}</span> : <span aria-hidden="true">v{version}</span>}</button>
+      </aside>
+      <div className="workspace-main">
+        <header className="workspace-header" data-native-window-drag={nativeWindowDrag || undefined}>
+          <div className="app-header-drag-space" data-tauri-drag-region={nativeWindowDrag ? undefined : true} aria-hidden="true" />
+          <h1>{pageTitle}</h1>
+          <div className="workspace-feedback" ref={setHeaderFeedbackHost} data-window-no-drag>{workspaceFeedback}</div>
+          <div ref={searchDropTarget} className="workspace-top-actions" data-window-no-drag>
+            <button type="button" className="vd-secondary open-search" aria-label={t('ui.workspace.search')} data-tooltip={t('ui.workspace.search') + ' · ⌘/Ctrl+K'} aria-keyshortcuts="Meta+K Control+K" aria-haspopup="dialog" onClick={() => setHeaderPanel('search')}><Icon name="search" /></button>
+            <GlassActionButton type="button" className="open-new" aria-label={t('ui.workspace.new')} data-tooltip={t('ui.workspace.new') + ' · ⌘/Ctrl+N'} aria-keyshortcuts="Meta+N Control+N" aria-haspopup="dialog" onClick={() => setNewDownloadOpen(true)}><Icon name="plus" size={14} />{t('ui.workspace.new')}</GlassActionButton>
+          </div>
+          <div className="window-controls" aria-label={t('window.controls')}>
+            <button aria-label={t('window.minimize')} title={t('window.minimize')} onClick={() => void runWindowAction('minimize')}><Icon name="minus" size={14} /></button>
+            <button aria-label={t('window.maximizeRestore')} title={t('window.maximizeRestore')} onClick={() => void runWindowAction('maximize')}><Icon name="maximize" size={14} /></button>
+            <button className="window-close" aria-label={t('dialog.close')} title={t('dialog.close')} onClick={() => void runWindowAction('hide')}><Icon name="close" size={14} /></button>
+          </div>
+          {guideVisible && !newDownloadOpen && headerPanel !== 'search' && <GettingStarted onDismiss={dismissGuide} />}
+        </header>
+        <StartupNotice onNotice={message => downloadFeedback.publish(message, 'error')} />
+        <div className="workspace-content">
         {view === 'downloads' && <section className="downloads-view">
           <header className="download-tabs">
             <div className="download-tab-list workspace-tab-list" role="tablist" aria-label={t('download.taskList')}>
               <button role="tab" aria-selected={downloadTab === 'all'} onClick={() => selectDownloadTab('all')}>{t('download.tabs.all')} <b>{allTasks.length}</b></button>
               <button role="tab" aria-selected={downloadTab === 'active'} onClick={() => selectDownloadTab('active')}>{t('download.tabs.active')} <b>{activeTasks.length}</b></button>
-              <button role="tab" aria-selected={downloadTab === 'completed'} onClick={() => selectDownloadTab('completed')}>{t('download.tabs.completed')} <b>{completedTasks.length}</b></button>
-              <button role="tab" aria-selected={downloadTab === 'failed'} onClick={() => selectDownloadTab('failed')}>{t('download.tabs.failed')} <b>{failedTasks.length}</b></button>
+              <button role="tab" aria-selected={downloadTab === 'completed'} onClick={() => selectDownloadTab('completed')}>{t('download.tabs.doneShort')} <b>{completedTasks.length}</b></button>
+              <button role="tab" aria-selected={downloadTab === 'failed'} onClick={() => selectDownloadTab('failed')}>{t('download.tabs.failedShort')} <b>{failedTasks.length}</b></button>
             </div>
-            <div className="speed-summary" aria-label={t('download.currentSpeed')}><strong>{currentSpeed}</strong></div>
+          </header>
+          <div className="queue-selection" role="group" aria-label={t('ui.workspace.selectionActions')}>
+            <div className="queue-batch-actions" role="group" aria-label={t('ui.workspace.selected', { count: selectedTaskIds.length })}>
+              <button type="button" className="vd-secondary" disabled={!startActions.length}
+                title={startActions.map(action => action.tooltip).join(' · ') || undefined}
+                onClick={async () => { for (const action of startActions) await executeDownloadAction(action.request); }}>
+                <Icon name="play" size={15} />{t('download.action.startTasks')}
+              </button>
+              <button type="button" className="vd-secondary" disabled={!pauseAction} title={pauseAction?.tooltip}
+                onClick={() => { if (pauseAction) void executeDownloadAction(pauseAction.request); }}>
+                <Icon name="pause" size={15} />{t('download.action.pauseTasks')}
+              </button>
+              {selectedTaskIds.length > 0 && <>
+                <span>{t('ui.workspace.selected', { count: selectedTaskIds.length })}</span>
+                <button type="button" className="vd-text-button" disabled={!removeAction} onClick={() => { if (removeAction) void executeDownloadAction(removeAction.request); }}>{t('download.action.removeShort')}</button>
+                <button type="button" className="vd-text-button" onClick={() => setSelectedTaskIds([])}>{t('ui.workspace.clearSelection')}</button>
+              </>}
+            </div>
+            <div className="speed-summary" aria-label={t('download.currentSpeed')}><Icon name="arrowDown" size={14} /><strong>{currentSpeed}</strong></div>
             <div className="task-privacy-actions">
-              {privacyVisibility.enabled && <button type="button" className="task-privacy-lock" aria-label={privacyVisibility.unlocked ? t('privacy.lock') : t('privacy.unlock')} title={privacyVisibility.unlocked ? t('privacy.lock') : t('privacy.unlock')} onClick={() => void togglePrivacyVisibility()}><PrivacyLockIcon unlocked={privacyVisibility.unlocked} /></button>}
+              {privacyVisibility.enabled && <button type="button" className="task-privacy-lock" aria-pressed={privacyVisibility.unlocked} aria-label={privacyVisibility.unlocked ? t('ui.workspace.hidePrivate') : t('ui.workspace.showPrivate')} title={privacyVisibility.unlocked ? t('ui.workspace.hidePrivate') : t('ui.workspace.showPrivate')} onClick={() => void togglePrivacyVisibility()}><PrivacyLockIcon unlocked={privacyVisibility.unlocked} /></button>}
               <TaskSortControl tab={downloadTab} value={taskSorts[downloadTab]} onChange={(mode) => setTaskOrderPreferences((current) => ({
                 sorts: { ...current.sorts, [downloadTab]: mode },
                 orders: mode === 'manual' && !current.orders[downloadTab].length
@@ -1896,9 +1842,9 @@ export function App() {
                   : current.orders,
               }))} privacyFilter={privacyTaskFilter} onPrivacyFilterChange={setPrivacyTaskFilter} showPrivacyFilter={privacyVisibility.unlocked} />
             </div>
-          </header>
+          </div>
           <section className="queue-area">
-            <DownloadQueue tasks={visibleTasks} privacyEnabled={settings.privacyDownloadEnabled === true} selectedTaskId={selectedTaskId} selectedTaskIds={selectedTaskIds} onSelect={() => {}} onSelectionChange={(ids) => setSelectedTaskIds([...ids])} onCommand={taskCommand} onBatchCommand={batchTaskCommand} onReorder={(orderedTaskIds) => setTaskOrderPreferences((current) => ({
+            <DownloadQueue deletingTaskIds={deletingTaskIds} sortMode={taskSorts[downloadTab]} onColumnSort={sortTaskColumn} tasks={visibleTasks} privacyEnabled={settings.privacyDownloadEnabled === true} manualProxyAvailable={hasManualProxy(settings.proxy)} selectedTaskId={selectedTaskId} selectedTaskIds={selectedTaskIds} onSelect={() => {}} onSelectionChange={(ids) => setSelectedTaskIds([...ids])} onAction={executeDownloadAction} onReorder={(orderedTaskIds) => setTaskOrderPreferences((current) => ({
               sorts: { ...current.sorts, [downloadTab]: 'manual' },
               orders: {
                 ...current.orders,
@@ -1908,35 +1854,53 @@ export function App() {
                   orderedTaskIds,
                 ),
               },
-            }))} onFileSelection={selectTaskFile} onFileCancel={cancelTaskFile} />
+            }))} />
           </section>
         </section>}
-        <section className="view-panel" hidden={view !== 'cloud'}><CloudWorkspace client={cloudClient} activePage={cloudPage} onPageChange={setCloudPage} onProvidersChange={setAuthorizedCloudProviders} onDownloadTask={acceptCloudDownload} privacyDownloadEnabled={settings.privacyDownloadEnabled ?? false} /></section>
-        {view === 'settings' && <section className="view-panel"><SettingsPanel initial={settings} onChange={saveSettings} browseDirectory={browseDownloadDirectory} browseVideoCookieFile={browseVideoCookieFile} saveAiSettings={saveAiConfiguration} loadAiModels={listAiModels} onNotice={setNotice} configurePrivacyDownload={savePrivacyConfiguration} /></section>}
-        {view === 'about' && <section className="view-panel" aria-label={t('about.title')}><AboutPanel icon={resolvedTheme === 'dark' ? darkMintIcon : mintWhiteIcon} update={appUpdate} checkStatus={appUpdateStatus} openUpdateFailed={openUpdateFailed} onCheckUpdate={() => { void checkUpdates(); }} onOpenUpdate={(update) => { void openAppUpdate(update); }} /></section>}
+        <section className="view-panel" hidden={view !== 'cloud'}><CloudWorkspace feedbackHost={view === 'cloud' ? pageFeedbackHost : null} visible={view === 'cloud'} authorizedAccount={authorizedAccount} client={cloudClient} activePage={cloudPage} onPageChange={setCloudPage} onProvidersChange={setAuthorizedCloudProviders}
+          onSearchDrivesChange={setSearchDrives} searchLocation={searchLocation} onReturnToSearch={() => setHeaderPanel('search')} onDownloadTask={acceptCloudDownload} onOpenNetworkSettings={() => { setSettingsCategory('network'); setSettingsExpanded(true); setView('settings'); }} privacyDownloadEnabled={settings.privacyDownloadEnabled ?? false} /></section>
+        <section hidden={view !== 'settings'} className="view-panel settings-view-panel"><SettingsPanel feedbackHost={view === 'settings' ? pageFeedbackHost : null} category={settingsCategory} onCategoryChange={setSettingsCategory} hideNavigation initial={settings} onChange={saveSettings} directoryOptions={directoryOptions} browseDirectory={browseDownloadDirectory} browseVideoCookieFile={browseVideoCookieFile} saveAiSettings={saveAiConfiguration} loadAiModels={listAiModels} configurePrivacyDownload={savePrivacyConfiguration} configureAgentAccess={saveAgentConfiguration} /></section>
+        {view === 'about' && <section className="view-panel about-view-panel" aria-label={t('about.title')}><button type="button" className="replay-guide" onClick={() => { setGuideVisible(true); setView('downloads'); }}>{t('ui.workspace.guideReplay')}</button><AboutPanel hideFeedback icon={resolvedTheme === 'dark' ? darkMintIcon : mintWhiteIcon} update={appUpdate} checkStatus={appUpdateStatus} openUpdateFailed={openUpdateFailed} onCheckUpdate={() => { void checkUpdates(); }} onOpenUpdate={(update) => { void openAppUpdate(update); }} /></section>}
+        </div>
+
       </div>
-      {import.meta.env.DEV && <BuildIdentityFooter />}
-      {confirmation && <ParseConfirmDialog result={confirmation} downloadDirectory={settings.downloadDirectory} browseDirectory={browseDownloadDirectory} privacyEnabled={settings.privacyDownloadEnabled ?? false} onConfirm={confirm} onSelectionChange={(selectedIds) => setConfirmation((current) => current ? {
+      <TaskSearchDialog open={headerPanel === 'search'} query={searchInput} tasks={taskSearchResults} onQuery={setSearchInput} onSelect={selectSearchResult}
+        drives={searchDrives} searchNames={cloudClient.searchCloudNames} returning={!!searchLocation}
+        onReveal={revealCloudHit} onManage={() => { setCloudPage('management'); setView('cloud'); }}
+        onClose={() => { setHeaderPanel(null); setSearchLocation(null); }} />
+      {authorizationDescriptor && <CloudAuthorizationDialog descriptor={authorizationDescriptor} client={cloudClient} onAuthorized={account => closeDraftAuthorization(account)} onClose={() => closeDraftAuthorization()} />}
+      {confirmation && <ParseConfirmDialog key={confirmationGeneration.current} result={confirmation} downloadDirectory={effectiveDownloadDirectory(settings)} directoryOptions={directoryOptions} browseDirectory={browseDownloadDirectory} privacyEnabled={settings.privacyDownloadEnabled ?? false} onConfirm={confirm} onSelectionChange={(selectedIds) => setConfirmation((current) => current ? {
         ...current,
         resources: current.resources.map((resource) => ({ ...resource, selected: selectedIds.includes(resource.id) }))
       } : current)} onClose={dismissConfirmation} />}
-      {privacyUnlockOpen && <div className="modal-backdrop" role="presentation"><section className="cloud-trash-confirm" role="dialog" aria-modal="true" aria-labelledby="privacy-unlock-title"><h3 id="privacy-unlock-title">{t('privacy.unlockTitle')}</h3><form onSubmit={(event) => { event.preventDefault(); void unlockPrivateTasks(); }}><div className="cloud-operation-editor"><label><input ref={privacyUnlockPassword} type="password" autoComplete="current-password" aria-label={t('settings.privacy.password')} disabled={privacyUnlocking} /></label></div>{privacyUnlockError && <p className="cloud-operation-status error" role="alert">{privacyUnlockError}</p>}<div className="new-download-actions"><button type="button" onClick={() => setPrivacyUnlockOpen(false)} disabled={privacyUnlocking}>{t('dialog.cancel')}</button><button className="primary" type="submit" disabled={privacyUnlocking}>{privacyUnlocking ? t('privacy.unlocking') : t('privacy.unlockAction')}</button></div></form></section></div>}
+      <Dialog open={privacyUnlockOpen} title={t('ui.workspace.showPrivate')} onClose={() => { if (!privacyUnlocking) setPrivacyUnlockOpen(false); }} initialFocusRef={privacyUnlockPassword} className="privacy-visibility-dialog">
+        <form onSubmit={event => { event.preventDefault(); void unlockPrivateTasks(); }}>
+          <label>{t('settings.privacy.password')}<input ref={privacyUnlockPassword} type="password" autoComplete="current-password" aria-label={t('settings.privacy.password')} disabled={privacyUnlocking} /></label>
+          <StatusRegion scope="dialog" message={privacyUnlockError ?? undefined} kind="error" />
+          <div className="privacy-visibility-actions"><button type="button" className="vd-secondary" onClick={() => setPrivacyUnlockOpen(false)} disabled={privacyUnlocking}>{t('dialog.cancel')}</button><button className="vd-primary" type="submit" disabled={privacyUnlocking}>{privacyUnlocking ? t('privacy.unlocking') : t('ui.workspace.showPrivate')}</button></div>
+        </form>
+      </Dialog>
       {duplicate && <DuplicateDownloadDialog
         task={duplicate.task}
+        busy={resolvingDuplicateId === duplicate.task.id}
+        error={duplicateError}
         state={duplicate.state}
+        onShowExisting={() => {
+          const task = findQueueTask(tasksRef.current, duplicate.task.id) ?? duplicate.task;
+          dismissDuplicate(duplicate.task.id);
+          revealQueueTask(task.id, taskTabForSearchResult(task));
+        }}
         onOpenDirectory={() => void openDuplicateDirectory()}
         onResolve={(action) => void resolveDuplicate(action)}
         onRestartMissing={() => void resolveDuplicate('restart_missing')}
         onClose={() => dismissDuplicate(duplicate.task.id)}
       />}
-      <NewDownloadDialog open={newDownloadOpen} placement="modal" initialInput={newDownloadInput} initialVideos={preparedVideos} browserShareSignals={browserShareSignals} onReopenBrowserShare={reopenBrowserSharePage} onScan={scanDownloadInputs} onParse={(input, accessCode, probeVideo) => probeVideo !== undefined ? parseDownload(input, accessCode, true, probeVideo) : parseDownload(input, accessCode, true)} onDiscardPrepared={discardPreparedDownload} onSubmitBatch={submitPreparedBatch} downloadDirectory={settings.downloadDirectory} browseDirectory={browseDownloadDirectory} privacyEnabled={settings.privacyDownloadEnabled ?? false} onClose={() => { setNewDownloadOpen(false); setNewDownloadInput(''); }} />
-      {detailsTask && <TaskDetailsDialog task={detailsTask} onClose={() => setDetailsTaskId(null)} />}
+      <NewDownloadDialog open={newDownloadOpen} showGuide={guideVisible} onDismissGuide={dismissGuide} inputRequestId={inputRequestId} onAuthorize={authorizeDraftProvider} placement="modal" initialInput={newDownloadInput} initialVideos={preparedVideos} browserShareSignals={browserShareSignals} onScan={scanDownloadInputs} onParse={(input, accessCode, probeVideo, network) => network ? parseDownload(input, accessCode, true, probeVideo, network) : probeVideo !== undefined ? parseDownload(input, accessCode, true, probeVideo) : parseDownload(input, accessCode, true)} onDiscardPrepared={discardPreparedDownload} onSubmitBatch={submitPreparedBatch} downloadDirectory={effectiveDownloadDirectory(settings)}
+        directoryOptions={directoryOptions}
+        browseDirectory={browseDownloadDirectory} privacyEnabled={settings.privacyDownloadEnabled ?? false} onClose={() => { setNewDownloadOpen(false); }} />
+      {detailsTask && <TaskDetailsDialog key={detailsTask.id} task={detailsTask} disabled={taskIsBeingDeleted(detailsTask.id)} onApplyFileSelection={applyDetailFileSelection} onClose={() => setDetailsTaskId(null)} />}
       {pendingPurgeTasks.length > 0 && <RemoveTaskDialog taskNames={pendingPurgeTasks.map(displayTaskName)} onConfirm={(deleteFiles) => void confirmTaskRemoval(deleteFiles)} onClose={() => setPendingPurgeTaskIds(null)} />}
-      {notice && <div className={`task-toast ${notice.kind}`} role="status">{notice.message}</div>}
-      {sessionPersistenceWarning && <div className="cloud-session-warning" role="alert">
-        <span>{t(sessionPersistenceWarning.operationSucceeded ? 'cloud.session.saveFailedAfterSuccess' : 'cloud.session.saveFailed', { name: cloudProviderLabel(sessionPersistenceWarning.provider, t) })}</span>
-        <button type="button" onClick={() => setSessionPersistenceWarning(null)}>{t('dialog.close')}</button>
-      </div>}
-    </main>
+
+    </main></TooltipProvider>
   );
 }

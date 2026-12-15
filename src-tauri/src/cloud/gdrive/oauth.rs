@@ -94,7 +94,7 @@ fn token_set(status: u16, body: &str) -> Result<TokenSet, QuarkError> {
             // Only the codes RFC 6749 defines are echoed; anything else is
             // free text that could carry request data.
             other => QuarkError::Provider(format!(
-                "Google 授权服务拒绝请求（{}）",
+                "cloud.error.gdrive.oauthRejected:{}",
                 [
                     "invalid_request",
                     "invalid_scope",
@@ -110,7 +110,7 @@ fn token_set(status: u16, body: &str) -> Result<TokenSet, QuarkError> {
     }
     if !(200..300).contains(&status) {
         return Err(QuarkError::Provider(format!(
-            "Google 授权服务返回 HTTP {status}"
+            "cloud.error.gdrive.oauthHttp:{status}"
         )));
     }
     let access_token = value["access_token"]

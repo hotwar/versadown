@@ -611,6 +611,95 @@ fn failed_attempts_persist_escalating_backoff_across_restart_and_success_resets_
 }
 
 #[test]
+fn transient_maintenance_failures_survive_restart_without_demanding_login() {
+    let provider = CloudProvider::Baidu;
+    let (supervisor, clock, store) = fixture(1000, 30);
+    store.save(provider.key(), b"saved-session").unwrap();
+    supervisor.ready(&store, provider, Some("owner".into()), None, None).unwrap();
+    for (attempt, expected) in ["network_error", "invalid_response", "provider_error", "credential_storage_error"]
+        .into_iter().enumerate()
+    {
+        let now = 1000 + 300 * attempt as i64;
+        clock.store(now, Ordering::SeqCst);
+        let result = supervisor.maintain(&store, provider, None, true, || {
+            Err(match expected {
+                "network_error" => CloudError::Transport("private fixture detail".into()),
+                "provider_error" => CloudError::Provider("private fixture detail".into()),
+                "credential_storage_error" => CloudError::Storage,
+                _ => CloudError::InvalidResponse,
+            })
+        }).unwrap_err();
+        assert_eq!(serde_json::to_value(&result).unwrap()["code"], expected);
+        let clock_copy = Arc::clone(&clock);
+        let restarted = AuthSupervisor::new(move || clock_copy.load(Ordering::SeqCst), || 30);
+        restarted.restore(&store, provider).unwrap();
+        let record = restarted.record(&store, provider).unwrap();
+        assert_ne!(record.health, AuthHealth::NeedsInteractiveAuth);
+        assert_eq!(record.consecutive_failures, 0, "infrastructure failures must not use the login budget");
+        assert_eq!(record.next_allowed_attempt_at, Some(now + 300));
+        assert!(!serde_json::to_string(&record).unwrap().contains("private fixture detail"));
+        let failure = restarted.run::<()>(&store, provider, SessionWorkKind::Read,
+            |_| Err(CloudError::AuthorizationExpired), |_| panic!("cooldown must survive restarting VD"),
+        ).unwrap_err();
+        assert_eq!(serde_json::to_value(&failure).unwrap()["code"], expected);
+        restarted.run(&store, provider, SessionWorkKind::Read, |_| Ok(()),
+            |_| panic!("a successful request must still work during cooldown")
+        ).unwrap();
+    }
+    clock.store(2200, Ordering::SeqCst);
+    supervisor.maintain(&store, provider, None, true, || Ok(())).unwrap();
+    let record = supervisor.record(&store, provider).unwrap();
+    assert_eq!(record.health, AuthHealth::Ready);
+    assert_eq!(record.next_allowed_attempt_at, None);
+}
+
+#[test]
+fn unfinished_maintenance_only_reserves_a_deadline_on_restart() {
+    let (supervisor, _, store) = fixture(1000, 30);
+    let provider = CloudProvider::Baidu;
+    store.save(provider.key(), b"saved").unwrap();
+    supervisor.ready(&store, provider, Some("owner".into()), None, None).unwrap();
+    supervisor.maintain(&store, provider, None, true, || {
+        // Only the persisted in-flight record would survive a process exit here.
+        let copy = MemoryCredentialStore::default();
+        copy.save(provider.key(), b"saved")?;
+        let record_key = "cloud-auth-maintenance-baidu";
+        copy.save(record_key, &store.load(record_key)?.unwrap())?;
+        let restarted = AuthSupervisor::new(|| 1001, || 30);
+        restarted.restore(&copy, provider)?;
+        let error = restarted.maintain(&copy, provider, None, true, || panic!("reserved cooldown")).unwrap_err();
+        assert!(matches!(error, CloudError::Provider(_)));
+        assert_eq!(restarted.record(&copy, provider)?.consecutive_failures, 0);
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn proactive_profile_continuation_preserves_temporary_failure_after_restart() {
+    let (supervisor, clock, store) = fixture(1000, 30);
+    let provider = CloudProvider::Aliyun;
+    store.save(provider.key(), br#"{"expires_at":2000}"#).unwrap();
+    supervisor.ready(&store, provider, Some("owner".into()), None, Some(2000)).unwrap();
+    clock.store(1670, Ordering::SeqCst);
+    let result: Result<(), _> = supervisor.run(&store, provider, SessionWorkKind::Read,
+        |_| Err(CloudError::AuthorizationExpired),
+        |phase| match phase {
+            RecoveryPhase::Proactive => Err(CloudError::WebAuthorizationRequired),
+            RecoveryPhase::ProfileOnly => Err(CloudError::Transport("connection failed".into())),
+            _ => panic!("unexpected recovery step"),
+        },
+    );
+    assert!(matches!(result, Err(CloudError::Transport(_))));
+    let restarted = AuthSupervisor::new(|| 1671, || 30);
+    restarted.restore(&store, provider).unwrap();
+    assert_eq!(restarted.record(&store, provider).unwrap().consecutive_failures, 0);
+    let retry = restarted.run::<()>(&store, provider, SessionWorkKind::Read,
+        |_| Err(CloudError::AuthorizationExpired), |_| panic!("cooldown"),
+    );
+    assert!(matches!(retry, Err(CloudError::Transport(_))));
+}
+
+#[test]
 fn successful_recovery_resets_previous_failure() {
     let (supervisor, clock, store) = fixture(1000, 30);
     let provider = CloudProvider::Pikpak;
@@ -686,6 +775,26 @@ fn baidu_upload_only_retries_write_token_failure_with_a_verified_profile() {
 }
 
 #[test]
+fn concurrent_baidu_upload_reuses_only_a_verified_revision() {
+    let (supervisor, _, store) = fixture(1000, 30);
+    let provider = CloudProvider::Baidu;
+    store.save("baidu", b"old").unwrap();
+    supervisor.ready(&store, provider, Some("A".into()), None, None).unwrap();
+    let token_error = || CloudError::BaiduUploadAuthorizationRequired(BaiduUploadAuthStage::Token);
+    let mut calls = 0;
+    supervisor.run(&store, provider, SessionWorkKind::Mutation, |snapshot| {
+        calls += 1;
+        if snapshot.load("baidu")?.as_deref() == Some(b"verified") { return Ok(()); }
+        supervisor.run(&store, provider, SessionWorkKind::Mutation,
+            |inner| if inner.load("baidu")?.as_deref() == Some(b"verified") { Ok(()) } else { Err(token_error()) },
+            |_| store.save("baidu", b"verified"),
+        )?;
+        Err(token_error())
+    }, |_| panic!("a second profile recovery should not be needed")).unwrap();
+    assert_eq!(calls, 2);
+}
+
+#[test]
 fn baidu_write_token_probe_failure_preserves_reads_and_is_cooled_down() {
     let (supervisor, _, store) = fixture(1000, 30);
     let provider = CloudProvider::Baidu;
@@ -733,6 +842,33 @@ fn baidu_rejected_upload_after_dispatch_does_not_attempt_recovery() {
         );
         assert!(matches!(result, Err(CloudError::BaiduUploadAuthorizationRequired(s)) if s == stage));
         assert_eq!(calls, 1);
+    }
+}
+
+#[test]
+fn baidu_upload_confirmed_account_expiry_maintains_once_without_replaying_the_write() {
+    for silent_renewal in [true, false] {
+        let (supervisor, _, store) = fixture(1000, 30);
+        let provider = CloudProvider::Baidu;
+        store.save("baidu", b"old").unwrap();
+        supervisor.ready(&store, provider, Some("A".into()), None, None).unwrap();
+        let mut writes = 0;
+        let mut recoveries = 0;
+        let result: Result<(), _> = supervisor.run(
+            &store, provider, SessionWorkKind::Mutation,
+            |_| { writes += 1; Err(CloudError::BaiduUploadWebSessionRequired) },
+            |phase| {
+                assert!(phase == RecoveryPhase::AuthFailure);
+                recoveries += 1;
+                if silent_renewal { store.save("baidu", b"renewed") } else { Err(CloudError::WebAuthorizationRequired) }
+            },
+        );
+        if silent_renewal {
+            assert!(matches!(result, Err(CloudError::SessionRenewedRetryOperation)));
+        } else {
+            assert!(matches!(result, Err(CloudError::BaiduUploadWebSessionRequired)));
+        }
+        assert_eq!((writes, recoveries), (1, 1));
     }
 }
 
@@ -1022,6 +1158,23 @@ fn recovery_tries_refresh_then_saved_password_then_profile_only_for_real_auth_er
 }
 
 #[test]
+fn baidu_uses_existing_profile_before_attempting_another_login() {
+    struct Unused;
+    impl versadown_lib::cloud::driver::ProviderAuth for Unused {
+        fn refresh_session(&mut self) -> Result<bool, CloudError> { panic!("profile already resolved the account") }
+    }
+    let store = MemoryCredentialStore::default();
+    let mut called = 0;
+    recover_in_order(CloudProvider::Baidu, &store, &mut Unused, true, || {
+        called += 1; Ok(true)
+    }).unwrap();
+    assert_eq!(called, 1);
+    assert!(matches!(recover_in_order(CloudProvider::Baidu, &store, &mut Unused, true, || {
+        Err(CloudError::AccountMismatch)
+    }), Err(CloudError::AccountMismatch)));
+}
+
+#[test]
 fn transport_failure_does_not_start_password_or_profile_login() {
     use versadown_lib::cloud::driver::ProviderAuth;
     struct Offline;
@@ -1252,4 +1405,220 @@ fn recovered_read_keeps_its_result_when_final_session_persistence_fails() {
     let warnings = warnings.lock().unwrap();
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].operation_succeeded);
+}
+
+#[test]
+fn cold_start_recovers_a_missing_native_session_only_for_an_existing_account() {
+    for (provider, known_owner, saved_owner, expected_phase) in [
+        (CloudProvider::Quark, Some("owner"), None, Some(RecoveryPhase::AuthFailure)),
+        (CloudProvider::Pikpak, None, Some("owner"), Some(RecoveryPhase::AuthFailure)),
+        (CloudProvider::Pikpak, Some("owner"), Some("other"), Some(RecoveryPhase::ProfileOnly)),
+        (CloudProvider::Pikpak, None, None, None),
+    ] {
+        let (previous, _, store) = fixture(1000, 30);
+        if let Some(owner) = known_owner {
+            previous.ready(&store, provider, Some(owner.into()), None, None).unwrap();
+        }
+        if let Some(owner) = saved_owner {
+            save_password_credential(&store, CloudPasswordCredential::new(provider, owner, "user", "fixture")).unwrap();
+        }
+        let restarted = AuthSupervisor::new(|| 1050, || 30);
+        restarted.restore(&store, provider).unwrap();
+        let mut attempts = 0;
+        let read = restarted.run(&store, provider, SessionWorkKind::Read,
+            |snapshot| snapshot.load(provider.key())?.ok_or(CloudError::NotAuthorized),
+            |phase| {
+                assert!(Some(phase) == expected_phase);
+                attempts += 1;
+                store.save(provider.key(), b"restored")
+            },
+        );
+        assert_eq!(attempts, usize::from(expected_phase.is_some()));
+        if expected_phase.is_some() {
+            assert_eq!(read.unwrap(), b"restored");
+        } else {
+            assert!(matches!(read, Err(CloudError::NotAuthorized)));
+        }
+        restarted.disconnect(&store, provider).unwrap();
+        let restarted = AuthSupervisor::new(|| 1200, || 30);
+        let read = restarted.run::<()>(&store, provider, SessionWorkKind::Read,
+            |_| panic!("explicit logout must stop reads"), |_| panic!("explicit logout must stop recovery"),
+        );
+        assert!(matches!(read, Err(CloudError::NotAuthorized)));
+    }
+}
+
+#[test]
+fn local_xunlei_verification_expiry_does_not_exhaust_account_recovery() {
+  for reason in ["metadata_expired", "metadata_missing", "timestamp_invalid"] {
+    let (supervisor, clock, store) = fixture(1000, 30);
+    let provider = CloudProvider::Xunlei;
+    store.save(provider.key(), b"session").unwrap();
+    supervisor.ready(&store, provider, Some("owner".into()), None, None).unwrap();
+    for _ in 0..4 {
+        let result = supervisor.run::<()>(&store, provider, SessionWorkKind::Read,
+            |_| Err(CloudError::XunleiVerificationUnavailable(reason)),
+            |phase| {
+                assert!(phase == RecoveryPhase::OperationVerification);
+                Err(CloudError::AuthorizationPending)
+            },
+        );
+        assert!(matches!(result, Err(CloudError::XunleiVerificationUnavailable(value)) if value == reason));
+        let record = supervisor.record(&store, provider).unwrap();
+        assert_eq!(record.consecutive_failures, 0);
+        assert_eq!(record.health, AuthHealth::Ready);
+        let cooldown = supervisor.run::<()>(&store, provider, SessionWorkKind::Read,
+            |_| Err(CloudError::XunleiVerificationUnavailable(reason)),
+            |_| panic!("operation-verification cooldown"),
+        );
+        assert!(matches!(cooldown, Err(CloudError::XunleiVerificationUnavailable(value)) if value == reason));
+        clock.store(record.next_allowed_attempt_at.unwrap(), Ordering::SeqCst);
+    }
+    supervisor.maintain(&store, provider, None, true, || Ok(())).unwrap();
+  }
+}
+
+#[test]
+fn xunlei_signing_cooldown_preserves_root_reads_and_allows_genuine_profile_recovery() {
+    use versadown_lib::{extract_cloud_share_candidate, cloud::share::ShareInspect};
+    use std::sync::atomic::AtomicBool;
+    struct RootHttp {
+        reject_original: AtomicBool,
+        calls: AtomicUsize,
+    }
+    impl CloudHttpTransport for RootHttp {
+        fn send(&self, request: CloudHttpRequest) -> Result<CloudHttpResponse, CloudError> {
+            assert_eq!(request.method, "GET", "a failed mutation must never be replayed");
+            assert!(request.url.starts_with("https://api-pan.xunlei.com/drive/v1/files?"));
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let rejected = self.reject_original.load(Ordering::SeqCst)
+                && request.headers.get("X-Captcha-Token").map(String::as_str) == Some("root-ticket");
+            Ok(CloudHttpResponse {
+                status: if rejected { 400 } else { 200 },
+                body: if rejected { r#"{"error":"captcha_invalid"}"# } else { r#"{"files":[]}"# }.into(),
+                ..Default::default()
+            })
+        }
+    }
+    for kind in [SessionWorkKind::Read, SessionWorkKind::Mutation] {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let (supervisor, _, store) = fixture(now as i64, 30);
+        let provider = CloudProvider::Xunlei;
+        let mut session: xunlei::XunleiSession = serde_json::from_slice(&xunlei_web_session("root-ticket", now + 3600)).unwrap();
+        session.expires_at = now + 3600;
+        session.web_security.action = "GET:/drive/v1/files".into();
+        store.save("xunlei", &serde_json::to_vec(&session).unwrap()).unwrap();
+        supervisor.ready(&store, provider, Some("A".into()), None, Some(session.expires_at as i64)).unwrap();
+        let http = RootHttp { reject_original: AtomicBool::new(false), calls: AtomicUsize::new(0) };
+        let candidate = extract_cloud_share_candidate("https://pan.xunlei.com/s/FixtureShare123", Some("1234")).unwrap().unwrap();
+        let share = supervisor.run(&store, provider, SessionWorkKind::Read,
+            |snapshot| xunlei::XunleiShareAdapter { credentials: snapshot, http: &http }.inspect(&candidate),
+            |phase| {
+                assert!(phase == RecoveryPhase::OperationVerification);
+                Err(CloudError::AuthorizationPending)
+            },
+        );
+        assert!(matches!(share, Err(CloudError::XunleiVerificationUnavailable("metadata_missing"))));
+        let mutations = AtomicUsize::new(0);
+        let rename = supervisor.run(&store, provider, SessionWorkKind::Mutation,
+            |snapshot| {
+                mutations.fetch_add(1, Ordering::SeqCst);
+                ProviderRegistry::global().driver(provider, snapshot, &http).rename("fixture-file", "renamed")
+            }, |_| panic!("another signing operation must respect its cooldown"),
+        );
+        assert!(matches!(rename, Err(CloudError::XunleiVerificationUnavailable("metadata_missing"))));
+        assert_eq!(mutations.load(Ordering::SeqCst), 1);
+        assert_eq!(http.calls.load(Ordering::SeqCst), 0);
+        supervisor.run(&store, provider, SessionWorkKind::Read,
+            |snapshot| ProviderRegistry::global().driver(provider, snapshot, &http).list_directory("0"),
+            |_| panic!("valid root reads do not require signing recovery"),
+        ).unwrap();
+        assert_eq!(http.calls.load(Ordering::SeqCst), 1);
+
+        // The persisted action failure must not mask a later server rejection
+        // of the root ticket, including after the application restarts.
+        let restarted = AuthSupervisor::new(move || now as i64 + 1, || 30);
+        restarted.restore(&store, provider).unwrap();
+        http.reject_original.store(true, Ordering::SeqCst);
+        let recoveries = AtomicUsize::new(0);
+        let outcome = restarted.run(&store, provider, kind,
+            |snapshot| {
+                let mut driver = ProviderRegistry::global().driver(provider, snapshot, &http);
+                if kind == SessionWorkKind::Read { driver.list_directory("0").map(|_| ()) }
+                else { driver.create_directory("0", "fixture-directory").map(|_| ()) }
+            },
+            |phase| {
+                assert!(phase == RecoveryPhase::ProfileOnly);
+                recoveries.fetch_add(1, Ordering::SeqCst);
+                session.web_security.captcha_token = "fresh-root-ticket".into();
+                store.save("xunlei", &serde_json::to_vec(&session).unwrap())
+            },
+        );
+        assert_eq!(recoveries.load(Ordering::SeqCst), 1);
+        if kind == SessionWorkKind::Read {
+            outcome.unwrap();
+            assert_eq!(http.calls.load(Ordering::SeqCst), 3);
+        } else {
+            assert!(matches!(outcome, Err(CloudError::SessionRenewedRetryOperation)));
+            assert_eq!(http.calls.load(Ordering::SeqCst), 2);
+        }
+    }
+}
+
+#[test]
+fn scheduled_refresh_defers_the_browser_check_until_a_real_failure_even_across_restart() {
+    let provider = CloudProvider::Aliyun;
+    let (supervisor, clock, store) = fixture(1000, 30);
+    store.save(provider.key(), br#"{"expires_at":2000}"#).unwrap();
+    supervisor.ready(&store, provider, Some("owner".into()), None, Some(2000)).unwrap();
+    clock.store(1670, Ordering::SeqCst);
+    supervisor.maintain(&store, provider, None, false,
+        || Err(CloudError::WebAuthorizationRequired)).unwrap_err();
+    assert_eq!(supervisor.record(&store, provider).unwrap().consecutive_failures, 0);
+    let restarted = AuthSupervisor::new(|| 1671, || 30);
+    restarted.restore(&store, provider).unwrap();
+    assert!(!restarted.is_due(&store, provider).unwrap());
+    restarted.run(&store, provider, SessionWorkKind::Read,
+        |_| Ok(()), |_| panic!("a successful read must not open the provider profile")).unwrap();
+    let mut profiles = 0;
+    let result = restarted.run(&store, provider, SessionWorkKind::Read, |snapshot| {
+        if snapshot.load(provider.key())?.as_deref() == Some(b"restored") { Ok(()) }
+        else { Err(CloudError::AuthorizationExpired) }
+    }, |phase| {
+        assert!(phase == RecoveryPhase::ProfileOnly);
+        profiles += 1;
+        store.save(provider.key(), b"restored")
+    });
+    assert!(result.is_ok());
+    assert_eq!(profiles, 1);
+}
+
+#[test]
+fn concurrent_profile_reads_report_the_same_network_failure() {
+    let provider = CloudProvider::Aliyun;
+    let (supervisor, clock, store) = fixture(1000, 30);
+    store.save(provider.key(), br#"{"expires_at":2000}"#).unwrap();
+    supervisor.ready(&store, provider, Some("owner".into()), None, Some(2000)).unwrap();
+    clock.store(1670, Ordering::SeqCst);
+    supervisor.maintain(&store, provider, None, false, || {
+        Err(CloudError::WebAuthorizationRequired)
+    }).unwrap_err();
+    let read = supervisor.run::<()>(
+        &store, provider, SessionWorkKind::Read,
+        |_| {
+            clock.store(1672, Ordering::SeqCst);
+            let competing = supervisor.run::<()>(
+                &store, provider, SessionWorkKind::Read,
+                |_| Err(CloudError::AuthorizationExpired),
+                |phase| {
+                    assert!(phase == RecoveryPhase::ProfileOnly);
+                    Err(CloudError::Transport("test network failure".into()))
+                },
+            );
+            assert!(matches!(competing, Err(CloudError::Transport(_))));
+            Err(CloudError::AuthorizationExpired)
+        },
+        |_| panic!("another read completed the pending profile check"),
+    );
+    assert!(matches!(read, Err(CloudError::Transport(_))));
 }

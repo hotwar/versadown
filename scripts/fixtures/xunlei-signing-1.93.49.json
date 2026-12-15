@@ -1,0 +1,40 @@
+{
+  "source": "https://static-pan.xunlei.com/prod/dfe79a9d-1660338/utils-initial.df01ac596065a1fa7a32.js",
+  "capturedDate": "2026-12-10",
+  "version": "1.93.49",
+  "modules": {
+    "8": "function(e,n,t){t.d(n,\"pubF5X7Nl6h0eXphoX8V4CfQsMqcoCrdRr7\",(function(){return M}));function M(e){var n=t(0),r=\"XP9JBmUObrIu3b\";return\"end\"!==\"undefined\"?(0,t(10).pubjLZiCmAO0IH51A85XZd4bmZ3Zxyg9MXY)(n(e+r)):e}t.d(n,\"pub5ITqvWHpOds5vXoFjeB90sHIIT3GnWhf\",(function(){return U}));function U(e){var n=t(0),r=\"undefined\";return\"end\"!==\"end\"?(0,t(8).pub8WWJSdjKTLJKFmyF7wFrhM1O2eQDbkhq)(n(e+r)):e}}",
+    "10": "function(e,n,t){t.d(n,\"pubBwwJ6AOilHomkbHNiUBwr7dQaP1wb0cb\",(function(){return A}));function A(e){var n=t(0),r=\"srhUGBIHRs9wdThz\";if(\"end\"!==\"undefined\"){var o=t(8).pubF5X7Nl6h0eXphoX8V4CfQsMqcoCrdRr7,c=t(26).pubHfteVhOvmgO4gKclly52WLbc7jqhLVy0;return o(n(e+r))||c(n(e+r))}return e}t.d(n,\"pubjLZiCmAO0IH51A85XZd4bmZ3Zxyg9MXY\",(function(){return I}));function I(e){var n=t(0),r=\"aDrEXFCk7pHlrwWvVvk8tvl3Bxqpqlx\";if(\"end\"!==\"undefined\"){var o=t(24).pubi9wnvU2dpTivnlo1aVpa0SCeGzuSjMoH,c=t(8).pubiWaOLgB7ycHiUG5OqWsKKrgGddO0g7uk;return o(n(e+r))||c(n(e+r))}return e}}",
+    "12": "function(e,n,t){t.d(n,\"pubyQqFNmw7WKbeSYUNan06FnDlAcQ53Cu3\",(function(){return T}));function T(e){var n=t(0),r=\"L3LSf3zNDpb\";return\"end\"!==\"undefined\"?(0,t(13).pubibBkaisjUOw5CTw3jhyHR1rlg1vaqgKE)(n(e+r)):e}t.d(n,\"pubmUohofnpHwehaAIBKthsBInYwkH9ldQX\",(function(){return R}));function R(e){var n=t(0),r=\"L2jeXuT6rSk\";return\"end\"!==\"undefined\"?(0,t(8).pub5ITqvWHpOds5vXoFjeB90sHIIT3GnWhf)(n(e+r)):e}}",
+    "13": "function(e,n,t){t.d(n,\"pubK1DuWBRJ9ijeTPCLLJFochaCv2Sq6lEX\",(function(){return j}));function j(e){var n=t(0),r=\"I0R/XjM79sKRBfit\";if(\"end\"!==\"undefined\"){var o=t(13).pubJshqKUCGVsFeMsOjAOWNWHaTbXfJlYtN,c=t(14).pubHpgaRdUIcvl9qDucKQiZxesbynCMXo2j;return o(n(e+r))||c(n(e+r))}return e}t.d(n,\"pubJshqKUCGVsFeMsOjAOWNWHaTbXfJlYtN\",(function(){return P}));function P(e){var n=t(0),r=\"ohX5hCkeX9f787sgVzs\";if(\"end\"!==\"undefined\"){var o=t(12).pubyQqFNmw7WKbeSYUNan06FnDlAcQ53Cu3,c=t(12).pubonkeq03vWQMOMUQB0HJATunziOBbWM0J;return o(n(e+r))||c(n(e+r))}return e}t.d(n,\"pubibBkaisjUOw5CTw3jhyHR1rlg1vaqgKE\",(function(){return E}));function E(e){var n=t(0),r=\"\";if(\"end\"!==\"undefined\"){var o=t(24).pubDnMezqGnydW94vbpiy32Bepul6aac23u,c=t(13).pubKd990YY7fFJncvr2Pqw5FCNdqxlDjn7r;return o(n(e+r))||c(n(e+r))}return e}t.d(n,\"pubTKDNIXibuceLDIjAuHx1QQ18raEw8SL3\",(function(){return x}));function x(e){var n=t(0),r=\"fXyXvo4EacGvXDsr0qPlmh1\";return\"end\"!==\"undefined\"?(0,t(20).pubq5GffyRuOHxPjPs0zTfNsgLHbNjdDqU2)(n(e+r)):e}}",
+    "18": "function(e,n,t){t.d(n,\"pub0arA8FCcaYLr7Wft4CSAqkhQm1RnKdne\",(function(){return E}));function E(e){var n=t(0),r=\"FzepIQHm9tobCNqKX1GY3rFuhGkE\";return\"end\"!==\"undefined\"?(0,t(13).pubTKDNIXibuceLDIjAuHx1QQ18raEw8SL3)(n(e+r)):e}}",
+    "20": "function(e,n,t){t.d(n,\"pubq5GffyRuOHxPjPs0zTfNsgLHbNjdDqU2\",(function(){return R}));function R(e){var n=t(0),r=\"GfMAXcA\";return\"end\"!==\"undefined\"?(0,t(24).pubbZMHRqWRKE9W4yXixN2e1nS4Vomo8vcN)(n(e+r)):e}}",
+    "24": "function(e,n,t){t.d(n,\"pubDnMezqGnydW94vbpiy32Bepul6aac23u\",(function(){return m}));function m(e){var n=t(0),r=\"p/OkC7ErSl\";if(\"end\"!==\"undefined\"){var o=t(18).pub0arA8FCcaYLr7Wft4CSAqkhQm1RnKdne,c=t(12).pubqlNEAF95FUuf1x113rx3ADnv4LM3muF8;return o(n(e+r))||c(n(e+r))}return e}t.d(n,\"pubbZMHRqWRKE9W4yXixN2e1nS4Vomo8vcN\",(function(){return _}));function _(e){var n=t(0),r=\"gGuyTs10Sb5AeZ3sxEM1wWhIF\";if(\"end\"!==\"undefined\"){var o=t(24).pubXsNot1DJR4kaM1oe5JcSmr4Qn8CSRCBM,c=t(8).pubtKOJ1YZ0VG2EYJu5dQPSx2vwe231W3xs;return o(n(e+r))||c(n(e+r))}return e}t.d(n,\"pubXsNot1DJR4kaM1oe5JcSmr4Qn8CSRCBM\",(function(){return y}));function y(e){var n=t(0),r=\"udhmZeBoV7XeLBgJG84y7+yiC9knh\";return\"end\"!==\"undefined\"?(0,t(10).pubBwwJ6AOilHomkbHNiUBwr7dQaP1wb0cb)(n(e+r)):e}t.d(n,\"pubi9wnvU2dpTivnlo1aVpa0SCeGzuSjMoH\",(function(){return O}));function O(e){var n=t(0),r=\"x+i5EKzSa\";return\"end\"!==\"undefined\"?(0,t(12).pubmUohofnpHwehaAIBKthsBInYwkH9ldQX)(n(e+r)):e}}",
+    "config": "function(){var c={\"pan.xunlei.com\":{clientId:\"Xqp0kJBXWhwaTpB6\",packageName:\"pan.xunlei.com\",signKey:\"k&&9(rT5LU\",algVersion:\"1\",funName:\"pubK1DuWBRJ9ijeTPCLLJFochaCv2Sq6lEX\",funFile:\"filters\"}};}"
+  },
+  "salts": [
+    "I0R/XjM79sKRBfit",
+    "ohX5hCkeX9f787sgVzs",
+    "L3LSf3zNDpb",
+    "",
+    "p/OkC7ErSl",
+    "FzepIQHm9tobCNqKX1GY3rFuhGkE",
+    "fXyXvo4EacGvXDsr0qPlmh1",
+    "GfMAXcA",
+    "gGuyTs10Sb5AeZ3sxEM1wWhIF",
+    "udhmZeBoV7XeLBgJG84y7+yiC9knh",
+    "srhUGBIHRs9wdThz",
+    "XP9JBmUObrIu3b",
+    "aDrEXFCk7pHlrwWvVvk8tvl3Bxqpqlx",
+    "x+i5EKzSa",
+    "L2jeXuT6rSk"
+  ],
+  "vector": {
+    "client_id": "Xqp0kJBXWhwaTpB6",
+    "client_version": "1.93.49",
+    "package_name": "pan.xunlei.com",
+    "device_id": "proof-device",
+    "timestamp": "2000000000000",
+    "signature": "1.c2362cf5412de41b3600fa023969217c"
+  }
+}

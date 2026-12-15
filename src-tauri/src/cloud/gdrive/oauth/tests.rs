@@ -196,3 +196,14 @@ fn a_build_without_a_client_cannot_sign_in() {
         ));
     }
 }
+
+#[test]
+fn oauth_errors_only_return_localization_keys_and_safe_parameters() {
+    for (status, body, expected) in [
+        (500, "{}", "cloud.error.gdrive.oauthHttp:500"),
+        (400, r#"{"error":"invalid_scope"}"#, "cloud.error.gdrive.oauthRejected:invalid_scope"),
+        (400, r#"{"error":"private text"}"#, "cloud.error.gdrive.oauthRejected:unknown_error"),
+    ] {
+        assert!(matches!(token_set(status, body), Err(QuarkError::Provider(key)) if key == expected));
+    }
+}

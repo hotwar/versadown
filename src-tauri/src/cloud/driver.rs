@@ -1,5 +1,4 @@
 //! Object-safe capabilities; protocol selection happens once in the native factory.
-use super::commands::CloudState;
 use super::*;
 use std::path::Path;
 
@@ -17,6 +16,9 @@ pub trait DriveOps {
         self.account()
     }
     fn storage_capacity(&mut self) -> Result<CloudStorageCapacity, CloudError> {
+        Err(CloudError::ProviderUnsupported)
+    }
+    fn search_names(&mut self, _keyword: &str, _cursor: &str) -> Result<search::SearchPage, CloudError> {
         Err(CloudError::ProviderUnsupported)
     }
     fn list_directory(&mut self, _parent: &str) -> Result<CloudDirectory, CloudError> {
@@ -172,14 +174,21 @@ pub trait UploadHttp: CloudHttpTransport + CloudUploadTransport {}
 impl<T: CloudHttpTransport + CloudUploadTransport> UploadHttp for T {}
 
 pub trait UploadOps {
+    /// Upload with the credential snapshot bound when this driver was created.
+    /// The caller owns the mutation session; implementations must not reopen it.
     fn upload(
         &mut self,
-        _state: &CloudState,
         _http: &dyn UploadHttp,
         _parent: &str,
         _path: &Path,
     ) -> Result<CloudFile, CloudError> {
         Err(CloudError::ProviderUnsupported)
+    }
+
+    /// Most connectors create a new file identity. Path-addressed connectors
+    /// with an overwrite mode must override this to refuse replacement.
+    fn upload_no_replace(&mut self, http: &dyn UploadHttp, parent: &str, path: &Path) -> Result<CloudFile, CloudError> {
+        self.upload(http, parent, path)
     }
 }
 
@@ -217,6 +226,11 @@ impl<'a> ProviderDriver<'a> {
     }
     pub fn storage_capacity(&mut self) -> Result<CloudStorageCapacity, CloudError> {
         self.backend.storage_capacity()
+    }
+    pub fn search_names(&mut self, keyword: &str, cursor: &str) -> Result<search::SearchPage, CloudError> {
+        require(self.capabilities.list)?;
+        search::validate_request(keyword, cursor)?;
+        self.backend.search_names(keyword, cursor)
     }
     pub fn list_directory(&mut self, parent: &str) -> Result<CloudDirectory, CloudError> {
         require(self.capabilities.list)?;
@@ -291,13 +305,17 @@ impl<'a> ProviderDriver<'a> {
     }
     pub fn upload(
         &mut self,
-        state: &CloudState,
         http: &dyn UploadHttp,
         parent: &str,
         path: &Path,
     ) -> Result<CloudFile, CloudError> {
         require(self.capabilities.upload)?;
-        self.backend.upload(state, http, parent, path)
+        self.backend.upload(http, parent, path)
+    }
+
+    pub fn upload_no_replace(&mut self, http: &dyn UploadHttp, parent: &str, path: &Path) -> Result<CloudFile, CloudError> {
+        require(self.capabilities.upload)?;
+        self.backend.upload_no_replace(http, parent, path)
     }
 }
 
@@ -313,6 +331,9 @@ pub(crate) struct StoreRef<'a>(pub(crate) &'a dyn CredentialStore);
 impl CredentialStore for StoreRef<'_> {
     fn automatic_session_recovery(&self) -> bool {
         self.0.automatic_session_recovery()
+    }
+    fn session_loss_means_logged_out(&self) -> bool {
+        self.0.session_loss_means_logged_out()
     }
     fn save(&self, key: &str, bytes: &[u8]) -> Result<(), CloudError> {
         self.0.save(key, bytes)

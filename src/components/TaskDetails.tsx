@@ -1,63 +1,78 @@
-import { useEffect, useState } from 'react';
-import { QueueTask } from '../lib/types';
+import { useId, type ReactNode } from 'react';
+import { useTranslation } from '../i18n';
 import { formatBytes } from '../lib/downloadEvents';
-import { buildTaskFileTree, type TaskFileTreeNode } from '../lib/taskFileTree';
-import { t, useTranslation } from '../i18n';
+import { downloadErrorMessage, isPrivateTask } from '../lib/queueTask';
+import { taskFileTreeRows, taskFileResourcePath } from '../lib/taskFileTree';
+import { taskTransferBytes } from '../lib/taskMetrics';
+import type { QueueTask } from '../lib/types';
+import { Icon, StatusRegion } from '../ui';
+import { displayTaskName, TaskKindIcon, TaskProgress, taskSourceLabel } from './DownloadQueue';
 
-type DetailPanel = 'files' | 'post-processing' | null;
-
-function DetailFileTree({ nodes, expanded, depth, onToggle }: { nodes: readonly TaskFileTreeNode[]; expanded: ReadonlySet<string>; depth: number; onToggle(key: string): void }) {
-  return <>{nodes.map(node => {
-    if (node.kind === 'file') return <div key={node.key} className="detail-file detail-file-leaf" style={{ paddingLeft: `${depth * 18}px` }}><span><i aria-hidden="true">▱</i>{node.name}</span><small>{formatBytes(node.file.completed_length)} / {formatBytes(node.file.length)} · {node.file.selected ? t('details.selected') : t('details.skipped')}</small></div>;
-    const isExpanded = expanded.has(node.key);
-    return <div key={node.key} className="detail-file-branch">
-      <div className="detail-file detail-folder" style={{ paddingLeft: `${depth * 18}px` }}>
-        <button type="button" className="detail-file-expand" aria-label={t(isExpanded ? 'common.collapse' : 'common.expand', { name: node.name })} aria-expanded={isExpanded} onClick={() => onToggle(node.key)}><svg className={isExpanded ? 'expanded' : ''} aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg></button>
-        <span><i aria-hidden="true">▰</i>{node.name}</span><small>{t('batch.itemsCount', { count: node.count })} · {formatBytes(node.bytes)}</small>
-      </div>
-      {isExpanded && <DetailFileTree nodes={node.children} expanded={expanded} depth={depth + 1} onToggle={onToggle} />}
-    </div>;
-  })}</>;
+export function detailFileRows(task: QueueTask): QueueTask[] {
+  const flatten = (rows: readonly QueueTask[], prefix: string): QueueTask[] => rows.flatMap(row => {
+    const name = prefix ? `${prefix}/${row.name}` : row.name;
+    return row.children?.length ? flatten(row.children, name) : row.kind === 'folder' ? []
+      : [{ ...row, name: row.file_index !== undefined && row.files?.[0]?.resource_relative_path
+        ? taskFileResourcePath(row.files[0]) : name }];
+  });
+  return task.kind === 'folder' || ['torrent', 'magnet'].includes(task.kind) || task.children?.length || (task.files?.length ?? 0) > 1
+    ? flatten(taskFileTreeRows(task), '') : [];
 }
 
-export function TaskDetails({ task }: { task: QueueTask | undefined }) {
-  const { t: translate } = useTranslation();
-  const [expandedFiles, setExpandedFiles] = useState<Set<string>>(() => new Set());
-  const [expandedPanel, setExpandedPanel] = useState<DetailPanel>('files');
+function FileLine({ task }: { task: QueueTask }) {
+  const { t } = useTranslation();
+  const { total } = taskTransferBytes(task);
+  const name = displayTaskName(task);
+  return <div className="task-detail-file-body">
+    <span className="task-detail-file-line"><span title={name}>{name}</span><span>{total === undefined ? '–' : formatBytes(total)}</span></span>
+    <TaskProgress task={task} inline status={task.selected === false && task.status !== 'completed' ? t('details.notDownloading') : undefined}
+      tooltip={task.error || task.statusMessage ? downloadErrorMessage(task.error ?? task.statusMessage!) : undefined} />
+  </div>;
+}
 
-  useEffect(() => {
-    setExpandedFiles(new Set());
-    setExpandedPanel('files');
-  }, [task?.id]);
+export function TaskDetails({ task, files = task ? detailFileRows(task) : [], eligible, selected, onSelect, onSelectAll, busy = false, error }: {
+  task: QueueTask | undefined;
+  files?: readonly QueueTask[];
+  eligible?: ReadonlySet<string>;
+  selected?: ReadonlySet<string>;
+  onSelect?(id: string, value: boolean): void;
+  onSelectAll?(value: boolean): void;
+  busy?: boolean;
+  error?: string;
+}) {
+  const { t } = useTranslation();
+  const listId = useId();
+  if (!task) return null;
 
-  if (!task) return <aside className="task-details muted"><b>{translate('details.selectTask')}</b><span>{translate('details.hint')}</span></aside>;
-  const fileTree = buildTaskFileTree(task);
-  const hasFiles = fileTree.length > 0;
-  const filesExpanded = hasFiles && expandedPanel === 'files';
-  const postProcessingExpanded = expandedPanel === 'post-processing' || (!hasFiles && expandedPanel === 'files');
-  const postProcessingNote = task.post_processing_note?.trim() || translate('details.noPostProcessing');
-
-  const togglePanel = (panel: Exclude<DetailPanel, null>) => {
-    setExpandedPanel(current => current === panel ? null : panel);
-  };
-
-  return <aside className="task-details">
-    <h2 className="task-detail-name">{task.name}</h2>
-    <section className="task-detail-source" aria-labelledby="task-source-label">
-      <b id="task-source-label">{translate('details.source')}</b>
-      <p>{task.source ?? translate('details.localTask')}</p>
-    </section>
-    {hasFiles && <section className="detail-files">
-      <button type="button" className="detail-panel-toggle" aria-expanded={filesExpanded} aria-label={filesExpanded ? translate('details.collapseFiles') : translate('details.expandFiles')} onClick={() => togglePanel('files')}>
-        <span>{translate('details.files')}</span><svg className={filesExpanded ? 'expanded' : ''} aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg>
-      </button>
-      {filesExpanded && <div className="detail-file-list" role="region" aria-label={translate('details.files')}><DetailFileTree nodes={fileTree} expanded={expandedFiles} depth={0} onToggle={(key) => setExpandedFiles(current => { const next = new Set(current); next.has(key) ? next.delete(key) : next.add(key); return next; })} /></div>}
+  const privateTask = isPrivateTask(task);
+  const directory = files.length > 0 || task.kind === 'folder' || task.kind === 'magnet' || task.kind === 'torrent';
+  const selectedCount = files.filter(file => selected ? selected.has(file.id) : file.selected !== false).length;
+  const eligibleFiles = files.filter(file => eligible?.has(file.id));
+  const eligibleSelected = eligibleFiles.filter(file => selected?.has(file.id)).length;
+  const fields: [string, ReactNode][] = [
+    [t('details.source'), taskSourceLabel(task)],
+    [t('composer.destination'), task.output_directory],
+    [t('details.originalLink'), task.source],
+    [t('details.statusMessage'), task.error || task.statusMessage ? downloadErrorMessage(task.error ?? task.statusMessage!) : null],
+    [t('details.visibility'), privateTask ? <><Icon name="eyeOff" size={13} /> {t('details.private')}</> : null],
+    [t('details.postProcessing'), task.post_processing_note],
+  ];
+  return <div className="task-details-content" data-private={privateTask || undefined}>
+    <div className="task-detail-file"><span className="task-detail-mark"><TaskKindIcon task={task} /></span><FileLine task={task} /></div>
+    <dl className="task-detail-fields">{fields.filter(([, value]) => Boolean(value)).map(([label, value]) =>
+      <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+    {error && <StatusRegion scope="dialog" kind="error" message={error} />}
+    {directory && <section className="task-directory-files" aria-labelledby={listId}>
+      <header><h3 id={listId}>{t('details.downloadFiles')}</h3>{eligibleFiles.length > 0 && <span>{t('details.fileSelection', { count: selectedCount, total: files.length })}</span>}</header>
+      {eligibleFiles.length > 0 && <label className="task-directory-all"><input type="checkbox"
+        checked={eligibleSelected === eligibleFiles.length}
+        ref={element => { if (element) element.indeterminate = eligibleSelected > 0 && eligibleSelected < eligibleFiles.length; }}
+        disabled={busy} onChange={event => onSelectAll?.(event.target.checked)} />{t('batch.selectAll')}</label>}
+      {files.length > 0 ? <ul className="task-directory-list" aria-labelledby={listId}>{files.map(file => <li key={file.id}>
+        {eligibleFiles.length > 0 && <input type="checkbox" aria-label={file.name} checked={selected?.has(file.id) ?? file.selected !== false}
+          disabled={busy || !eligible?.has(file.id)} onChange={event => onSelect?.(file.id, event.target.checked)} />}
+        <FileLine task={file} />
+      </li>)}</ul> : <p>{t('details.noFiles')}</p>}
     </section>}
-    <section className={`task-post-processing-note${postProcessingExpanded ? ' is-expanded' : ''}`}>
-      <button type="button" className="detail-panel-toggle" aria-expanded={postProcessingExpanded} aria-label={`${postProcessingExpanded ? translate('details.collapse') : translate('details.expand')}${translate('details.postProcessing')}`} onClick={() => togglePanel('post-processing')}>
-        <span>{translate('details.postProcessing')}</span><svg className={postProcessingExpanded ? 'expanded' : ''} aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg>
-      </button>
-      <div className="task-post-processing-content"><p>{postProcessingNote}</p></div>
-    </section>
-  </aside>;
+  </div>;
 }

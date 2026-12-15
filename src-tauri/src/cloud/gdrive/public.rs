@@ -81,7 +81,11 @@ impl PublicDrive<'_> {
         if is_sign_in_page(&detail.final_url) {
             return Err(QuarkError::Gdrive(GdriveFailure::AccessDenied));
         }
-        if is_html(&detail) {
+        let attachment = detail
+            .header("content-disposition")
+            .and_then(|value| value.split(';').next())
+            .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("attachment"));
+        if !attachment && is_html(&detail) {
             let body = &detail.response.body;
             // A confirmation form wins: it is an offer to download, never a refusal.
             if let Some(confirm) = parse_confirm_request(body, &url) {
