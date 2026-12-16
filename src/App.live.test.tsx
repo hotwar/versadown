@@ -78,6 +78,7 @@ vi.mock('@tauri-apps/api/window', async (importOriginal) => ({
   }),
 }));
 import { App } from './App';
+import { guideDismissedKey } from './components/GettingStarted';
 
 const oldTask: QueueTask = { id: 'task-1', name: 'archive.iso', kind: 'file', status: 'downloading', progress: 10, total_length: 100, completed_length: 10 };
 const liveTask: QueueTask = { ...oldTask, progress: 40, completed_length: 40 };
@@ -99,6 +100,7 @@ function deferred<T>() {
 }
 
 beforeEach(() => {
+  window.localStorage.setItem(guideDismissedKey, 'true');
   vi.mocked(scanDownloadInputs).mockReset().mockResolvedValue([]);
   window.localStorage.removeItem('remove-task-delete-files');
   state.cloudInvoke.mockReset().mockImplementation((command: string) => Promise.reject(new Error(`Unexpected command: ${command}`)));
@@ -1471,6 +1473,24 @@ it('keeps typed cleanup retry available when the task action fails', async () =>
 
   expect(await screen.findByRole('alert')).toHaveTextContent('cleanup retry failed');
   expect(screen.getByRole('button', { name: '重试网盘清理 cleanup.bin' })).toBeVisible();
+});
+
+it('lets an incoming launcher link replace the empty tour preview without reading the clipboard', async () => {
+  window.localStorage.removeItem(guideDismissedKey);
+  const input = 'https://example.test/from-launcher';
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(screen.getByRole('button', { name: '下一步' }));
+  expect(screen.getByRole('textbox', { name: '下载内容' })).toHaveAttribute('readonly');
+  expect(state.clipboardRead).not.toHaveBeenCalled();
+  expect(scanDownloadInputs).not.toHaveBeenCalled();
+  await waitFor(() => expect(state.listeners.get('launcher-new-download')).toBeDefined());
+  await act(async () => { state.listeners.get('launcher-new-download')?.({ payload: input }); });
+  expect(screen.queryByRole('button', { name: '下一步' })).not.toBeInTheDocument();
+  const editor = screen.getByRole('textbox', { name: '下载内容' });
+  expect(editor).not.toHaveAttribute('readonly');
+  expect(editor).toHaveValue(input);
+  expect(scanDownloadInputs).toHaveBeenCalledOnce();
 });
 
 it('upserts a parsed task that already arrived through a live event', async () => {

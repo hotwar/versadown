@@ -50,13 +50,13 @@ import { Dialog, GlassActionButton, Icon, StatusRegion, TooltipProvider, useFeed
 import { version } from '../src-tauri/tauri.conf.json';
 import type { CloudHit, SearchDrive } from './lib/cloudSearch';
 import { TaskSearchDialog } from './components/TaskSearchDialog';
-import { GettingStarted, guideDismissedKey, type DownloadGuide, type GuideTopic } from './components/GettingStarted';
+import { GettingStarted, guideDismissedKey } from './components/GettingStarted';
 import { CloudAuthorizationDialog } from './components/CloudAuthorizationDialog';
 import type { CloudAccount, CloudProvider } from './lib/cloudTypes';
 
 type TaskListTab = 'all' | 'active' | 'completed' | 'failed';
 type TaskSortMode = 'manual' | 'default-all' | 'created-desc' | 'created-asc' | 'finished-desc' | 'finished-asc' | 'progress-asc' | 'progress-desc' | 'name-asc' | 'name-desc' | 'size-asc' | 'size-desc' | 'source-asc' | 'source-desc' | 'state-asc' | 'state-desc' | 'downloaded-asc' | 'downloaded-desc' | 'speed-asc' | 'speed-desc';
-type HeaderPanelMode = 'search' | 'drive-search' | null;
+type HeaderPanelMode = 'search' | null;
 type PrivacyTaskFilter = 'all' | 'private' | 'ordinary';
 
 const initialTaskSorts: Record<TaskListTab, TaskSortMode> = {
@@ -356,49 +356,16 @@ export function App() {
   const setNotice = (next: { kind: 'success' | 'error' | 'working' | 'info'; message: string }) => { downloadFeedback.publish(next.message, next.kind); };
   const [settingsCategory, setSettingsCategory] = useState<'general' | 'transfer' | 'network' | 'advanced'>('general');
   const [settingsExpanded, setSettingsExpanded] = useState(false);
-  const [autoGuide, setAutoGuide] = useState(() => {
+  const [guideVisible, setGuideVisible] = useState(() => {
     try { return window.localStorage.getItem(guideDismissedKey) !== 'true'; } catch { return true; }
   });
-  const [guideOpen, setGuideOpen] = useState(autoGuide);
-  const [composerGuide, setComposerGuide] = useState<DownloadGuide>();
   const [authorizationDescriptor, setAuthorizationDescriptor] = useState<ProviderDescriptor | null>(null);
   const authorizationRequest = useRef<{ resolve(): void; reject(error: Error): void } | null>(null);
   const [authorizedAccount, setAuthorizedAccount] = useState<CloudAccount | null>(null);
   function dismissGuide() {
-    setGuideOpen(false);
-    setComposerGuide(undefined);
-    setAutoGuide(false);
+    setGuideVisible(false);
     try { window.localStorage.setItem(guideDismissedKey, 'true'); } catch { /* session still works */ }
   }
-
-  function startGuide(topic: GuideTopic) {
-    setGuideOpen(false);
-    switch (topic) {
-      case 'direct':
-      case 'share':
-      case 'video':
-        setComposerGuide(topic);
-        setNewDownloadOpen(true);
-        break;
-      case 'manage':
-      case 'cloud':
-        setCloudPage('management');
-        setView('cloud');
-        break;
-      case 'tasks':
-        setView('downloads');
-        break;
-      case 'search':
-        // Keep a returning drive search, but never reuse a local task query.
-        if (!searchLocation) setSearchInput('');
-        setHeaderPanel('drive-search');
-        break;
-    }
-  }
-
-  useEffect(() => {
-    if (newDownloadOpen || headerPanel) setGuideOpen(false);
-  }, [newDownloadOpen, headerPanel]);
 
   async function authorizeDraftProvider(provider: CloudProvider): Promise<void> {
     const descriptor = (await cloudApi.getCloudProviderCatalog()).find(item => item.provider === provider && item.account);
@@ -471,7 +438,7 @@ export function App() {
   const activeTasks = useMemo(() => allTasks.filter((task) => isActiveDownloadTask(task.status)), [allTasks]);
   const completedTasks = useMemo(() => allTasks.filter((task) => task.status === 'completed'), [allTasks]);
   const failedTasks = useMemo(() => allTasks.filter((task) => task.status === 'failed'), [allTasks]);
-  const taskSearchResults = useMemo(() => headerPanel !== null && searchInput.trim()
+  const taskSearchResults = useMemo(() => headerPanel === 'search' && searchInput.trim()
     ? filteredPrivacyTasks.filter((task) => searchTaskMatches(task, searchInput))
     : [], [filteredPrivacyTasks, headerPanel, searchInput]);
   const unsortedVisibleTasks = downloadTab === 'all' ? allTasks
@@ -518,6 +485,11 @@ export function App() {
   tasksRef.current = tasks;
   settingsRef.current = settings;
   const duplicate = duplicateQueue[0] ?? null;
+  // A real request from the launcher or browser takes priority over a preview.
+  const guideInterrupted = newDownloadOpen || !!headerPanel || !!confirmation || !!duplicate;
+  useEffect(() => {
+    if (guideInterrupted) setGuideVisible(false);
+  }, [guideInterrupted]);
   const selectionActions = resolveSelectionToolbarActions(visibleTasks, selectedTaskIds, {
     privacyEnabled: settings.privacyDownloadEnabled === true,
     manualProxyAvailable: hasManualProxy(settings.proxy),
@@ -1823,7 +1795,6 @@ export function App() {
               onToggle={() => setSettingsExpanded(value => !value)} />
           </div><div id="settings-navigation" className="nav-branch" hidden={!settingsExpanded}>{categories.map(category => <button key={category} aria-current={view === 'settings' && category === settingsCategory ? 'page' : undefined} onClick={() => { setSettingsCategory(category); setView('settings'); }}>{t(`ui.workspace.${category}`)}</button>)}</div></div>
         </nav>
-        <GettingStarted open={guideOpen} onOpenChange={setGuideOpen} onStart={startGuide} onDismiss={autoGuide ? dismissGuide : undefined} />
         <button type="button" className="nav-about" aria-current={view === 'about' ? 'page' : undefined} onClick={() => setView('about')}><Icon name="info" />{t('navigation.about')}{appUpdate ? <span title={t('navigation.newVersion')}>{t('navigation.updateBadge')}</span> : <span aria-hidden="true">v{version}</span>}</button>
       </aside>
       <div className="workspace-main">
@@ -1897,11 +1868,11 @@ export function App() {
         <section className="view-panel" hidden={view !== 'cloud'}><CloudWorkspace feedbackHost={view === 'cloud' ? pageFeedbackHost : null} visible={view === 'cloud'} authorizedAccount={authorizedAccount} client={cloudClient} activePage={cloudPage} onPageChange={setCloudPage} onProvidersChange={setAuthorizedCloudProviders}
           onSearchDrivesChange={setSearchDrives} searchLocation={searchLocation} onReturnToSearch={() => setHeaderPanel('search')} onDownloadTask={acceptCloudDownload} onOpenNetworkSettings={() => { setSettingsCategory('network'); setSettingsExpanded(true); setView('settings'); }} privacyDownloadEnabled={settings.privacyDownloadEnabled ?? false} /></section>
         <section hidden={view !== 'settings'} className="view-panel settings-view-panel"><SettingsPanel feedbackHost={view === 'settings' ? pageFeedbackHost : null} category={settingsCategory} onCategoryChange={setSettingsCategory} hideNavigation initial={settings} onChange={saveSettings} directoryOptions={directoryOptions} browseDirectory={browseDownloadDirectory} browseVideoCookieFile={browseVideoCookieFile} saveAiSettings={saveAiConfiguration} loadAiModels={listAiModels} configurePrivacyDownload={savePrivacyConfiguration} configureAgentAccess={saveAgentConfiguration} /></section>
-        {view === 'about' && <section className="view-panel about-view-panel" aria-label={t('about.title')}><button type="button" className="replay-guide" onClick={() => setGuideOpen(true)}>{t('ui.workspace.guideReplay')}</button><AboutPanel hideFeedback icon={resolvedTheme === 'dark' ? darkMintIcon : mintWhiteIcon} update={appUpdate} checkStatus={appUpdateStatus} openUpdateFailed={openUpdateFailed} onCheckUpdate={() => { void checkUpdates(); }} onOpenUpdate={(update) => { void openAppUpdate(update); }} /></section>}
+        {view === 'about' && <section className="view-panel about-view-panel" aria-label={t('about.title')}><button type="button" className="replay-guide" onClick={() => { setGuideVisible(true); setView('downloads'); }}>{t('ui.workspace.guideReplay')}</button><AboutPanel hideFeedback icon={resolvedTheme === 'dark' ? darkMintIcon : mintWhiteIcon} update={appUpdate} checkStatus={appUpdateStatus} openUpdateFailed={openUpdateFailed} onCheckUpdate={() => { void checkUpdates(); }} onOpenUpdate={(update) => { void openAppUpdate(update); }} /></section>}
         </div>
 
       </div>
-      <TaskSearchDialog open={headerPanel !== null} initialCloud={headerPanel === 'drive-search'} query={searchInput} tasks={taskSearchResults} onQuery={setSearchInput} onSelect={selectSearchResult}
+      <TaskSearchDialog open={headerPanel === 'search'} query={searchInput} tasks={taskSearchResults} onQuery={setSearchInput} onSelect={selectSearchResult}
         drives={searchDrives} searchNames={cloudClient.searchCloudNames} returning={!!searchLocation}
         onReveal={revealCloudHit} onManage={() => { setCloudPage('management'); setView('cloud'); }}
         onClose={() => { setHeaderPanel(null); setSearchLocation(null); }} />
@@ -1932,12 +1903,18 @@ export function App() {
         onRestartMissing={() => void resolveDuplicate('restart_missing')}
         onClose={() => dismissDuplicate(duplicate.task.id)}
       />}
-      <NewDownloadDialog open={newDownloadOpen} showGuide={autoGuide || !!composerGuide} guideTopic={composerGuide} onDismissGuide={dismissGuide} inputRequestId={inputRequestId} onAuthorize={authorizeDraftProvider} placement="modal" initialInput={newDownloadInput} initialVideos={preparedVideos} browserShareSignals={browserShareSignals} onScan={scanDownloadInputs} onParse={(input, accessCode, probeVideo, network) => network ? parseDownload(input, accessCode, true, probeVideo, network) : probeVideo !== undefined ? parseDownload(input, accessCode, true, probeVideo) : parseDownload(input, accessCode, true)} onDiscardPrepared={discardPreparedDownload} onSubmitBatch={submitPreparedBatch} downloadDirectory={effectiveDownloadDirectory(settings)}
+      <NewDownloadDialog open={newDownloadOpen} inputRequestId={inputRequestId} onAuthorize={authorizeDraftProvider} placement="modal" initialInput={newDownloadInput} initialVideos={preparedVideos} browserShareSignals={browserShareSignals} onScan={scanDownloadInputs} onParse={(input, accessCode, probeVideo, network) => network ? parseDownload(input, accessCode, true, probeVideo, network) : probeVideo !== undefined ? parseDownload(input, accessCode, true, probeVideo) : parseDownload(input, accessCode, true)} onDiscardPrepared={discardPreparedDownload} onSubmitBatch={submitPreparedBatch} downloadDirectory={effectiveDownloadDirectory(settings)}
         directoryOptions={directoryOptions}
-        browseDirectory={browseDownloadDirectory} privacyEnabled={settings.privacyDownloadEnabled ?? false} onClose={() => { setNewDownloadOpen(false); setComposerGuide(undefined); }} />
+        browseDirectory={browseDownloadDirectory} privacyEnabled={settings.privacyDownloadEnabled ?? false} onClose={() => { setNewDownloadOpen(false); }} />
       {detailsTask && <TaskDetailsDialog key={detailsTask.id} task={detailsTask} disabled={taskIsBeingDeleted(detailsTask.id)} onApplyFileSelection={applyDetailFileSelection} onClose={() => setDetailsTaskId(null)} />}
       {pendingPurgeTasks.length > 0 && <RemoveTaskDialog taskNames={pendingPurgeTasks.map(displayTaskName)} onConfirm={(deleteFiles) => void confirmTaskRemoval(deleteFiles)} onClose={() => setPendingPurgeTaskIds(null)} />}
 
+      {guideVisible && !guideInterrupted &&
+        <GettingStarted downloadDirectory={effectiveDownloadDirectory(settings)} onDismiss={dismissGuide}
+          onShowDrives={show => {
+            if (show) setCloudPage('management');
+            setView(show ? 'cloud' : 'downloads');
+          }} />}
     </main></TooltipProvider>
   );
 }

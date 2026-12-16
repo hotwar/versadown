@@ -3,12 +3,14 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, vi } from 'vitest';
+import { readText } from '@tauri-apps/plugin-clipboard-manager';
 import { isTauriRuntime, listPersistedTasks } from '../lib/api';
 import { NewDownloadDialog } from './NewDownloadDialog';
 import type { ParseDownloadResult, ScanDownloadProgress, ScanDownloadResult } from '../lib/types';
 import { videoConfirmation } from '../lib/webVideo';
 import { selectedResourceIds, type DownloadDraftItem } from './useDownloadDraftBatch';
 
+vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ readText: vi.fn(async () => '') }));
 vi.mock('../lib/api', async () => {
   const actual = await vi.importActual<typeof import('../lib/api')>('../lib/api');
   return { ...actual, isTauriRuntime: vi.fn(() => false), listPersistedTasks: vi.fn(async () => []) };
@@ -969,12 +971,11 @@ it('selects the first video format when a generic webpage probe succeeds', async
     ],
   }) }));
   const submit = vi.fn().mockResolvedValue(undefined);
-  render(<NewDownloadDialog open showGuide placement="modal" initialInput={input}
+  render(<NewDownloadDialog open placement="modal" initialInput={input}
     onScan={async () => [{ input, valid: true, kind: 'direct', canProbeVideo: true }]}
     onParse={onParse} onDiscardPrepared={vi.fn().mockResolvedValue(undefined)} onSubmitBatch={submit} onClose={vi.fn()} />);
 
   const card = within(await screen.findByRole('article', { name: '网页中的视频' }));
-  expect(screen.getByRole('status')).toHaveTextContent('选择一个或多个分辨率');
   expect(onParse).toHaveBeenCalledOnce();
   expect(onParse).toHaveBeenCalledWith(input, undefined, true);
   expect(card.getByRole('checkbox', { name: '选择 网页中的视频' })).toBeChecked();
@@ -1423,95 +1424,48 @@ describe('v009 resumable composer', () => {
   } });
   const scan = async (input: string): Promise<ScanDownloadResult[]> => input.split('\n').map(input => ({ input, valid: true, kind: 'direct' }));
 
-  it('follows the real paste, file selection, and destination steps without requiring a tour action', async () => {
-    const props = { showGuide: true, onScan: scan, onParse: async (input: string) => prepared(input), onSubmitBatch: vi.fn(), onClose: vi.fn() };
-    const { rerender } = render(<NewDownloadDialog open {...props} />);
-    const guide = screen.getByRole('region', { name: '新手引导' });
-    const currentStep = () => within(guide).getAllByRole('listitem').find(item => item.getAttribute('aria-current') === 'step');
-    expect(currentStep()).toHaveTextContent('粘贴链接');
-    expect(within(guide).getByRole('status')).toHaveTextContent('可以粘贴多条');
-
-    rerender(<NewDownloadDialog open {...props} initialInput="file" inputRequestId={1} />);
-    await screen.findByText('file');
-    expect(currentStep()).toHaveTextContent('确认文件');
-    expect(screen.getByRole('button', { name: '开始下载' })).toBeEnabled();
-    await userEvent.click(screen.getByRole('textbox', { name: '保存位置' }));
-    expect(currentStep()).toHaveTextContent('保存并下载');
-    expect(within(guide).getAllByRole('listitem').slice(0, 2).every(item => item.hasAttribute('data-done'))).toBe(true);
-    await userEvent.click(screen.getByRole('checkbox', { name: '全选可下载项' }));
-    expect(currentStep()).toHaveTextContent('确认文件');
-    expect(within(guide).getByRole('status')).toHaveTextContent('勾选右侧需要下载的项目');
-  });
-
-  it('guides a shared link from access code verification to file selection', async () => {
-    const user = userEvent.setup();
-    const onParse = async (_input: string, code?: string): Promise<ParseDownloadResult> => code
-      ? prepared('cloud-share://ready')
-      : { shareAccessCodeRequired: { provider: 'quark', message: 'Enter code' } };
-    render(<NewDownloadDialog open showGuide guideTopic="share" onScan={scan} onParse={onParse} onSubmitBatch={vi.fn()} onClose={vi.fn()} />);
-    const hint = screen.getByRole('status');
-    expect(hint).toHaveTextContent('网盘分享链接');
-    await user.paste('https://pan.quark.cn/s/example');
-    const verify = await screen.findByRole('button', { name: '验证' });
-    expect(hint).toHaveTextContent('输入提取码');
-    await user.type(screen.getByLabelText(/访问码/), 'abcd');
-    await user.click(verify);
-    await waitFor(() => expect(hint).toHaveTextContent('勾选分享文件'));
-    await user.click(screen.getByRole('textbox', { name: '保存位置' }));
-    expect(hint).toHaveTextContent('开始下载');
-  });
-
-  it('dismisses the guide without closing or clearing the composer and supports a replay', async () => {
-    const onDismissGuide = vi.fn(), onClose = vi.fn();
-    const props = { initialInput: 'file', onScan: scan, onParse: async (input: string) => prepared(input), onSubmitBatch: vi.fn(), onClose, onDismissGuide };
-    const { rerender } = render(<NewDownloadDialog open showGuide {...props} />);
-    await screen.findByText('file');
-    await userEvent.click(screen.getByRole('button', { name: '关闭引导' }));
-    expect(onDismissGuide).toHaveBeenCalledOnce();
+  it('shows an empty read-only preview without importing clipboard contents or starting a download', async () => {
+    vi.mocked(isTauriRuntime).mockReturnValue(true);
+    vi.mocked(readText).mockClear();
+    const onClose = vi.fn();
+    render(<NewDownloadDialog open preview onClose={onClose} />);
+    await vi.dynamicImportSettled();
+    expect(readText).not.toHaveBeenCalled();
+    const input = screen.getByRole('textbox', { name: '下载内容' });
+    expect(input).toHaveAttribute('readonly');
+    expect(input).toHaveValue('');
+    expect(screen.getByRole('button', { name: '开始下载' })).toBeDisabled();
     expect(onClose).not.toHaveBeenCalled();
-    expect(screen.queryByRole('region', { name: '新手引导' })).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: '下载内容' })).toHaveFocus();
-    expect(screen.getByRole('textbox', { name: '下载内容' })).toHaveValue('file');
-    rerender(<NewDownloadDialog open={false} showGuide={false} {...props} />);
-    rerender(<NewDownloadDialog open showGuide={false} {...props} />);
-    expect(screen.queryByRole('region', { name: '新手引导' })).not.toBeInTheDocument();
-    rerender(<NewDownloadDialog open showGuide {...props} />);
-    expect(screen.getByRole('region', { name: '新手引导' })).toBeVisible();
   });
 
-  it('preserves onboarding and the fixed error after a partial failure until all remaining tasks are accepted', async () => {
-    const onDismissGuide = vi.fn(), onClose = vi.fn();
+  it('shows the error after a partial failure until all remaining tasks are accepted', async () => {
+    const onClose = vi.fn();
     let attempts = 0;
     const submit = vi.fn(async (items: DownloadDraftItem[]) => ++attempts === 1
       ? [{ id: items.find(item => item.input === 'failed')!.id, message: 'Disk unavailable' }] : []);
-    render(<NewDownloadDialog open showGuide initialInput={'accepted\nfailed'} onScan={scan} onParse={async input => prepared(input)} onSubmitBatch={submit} onClose={onClose} onDismissGuide={onDismissGuide} />);
+    render(<NewDownloadDialog open initialInput={'accepted\nfailed'} onScan={scan} onParse={async input => prepared(input)} onSubmitBatch={submit} onClose={onClose} />);
     await screen.findByText('failed');
     await userEvent.click(screen.getByRole('button', { name: '开始下载' }));
     expect(await screen.findByText('Disk unavailable')).toBeVisible();
-    expect(screen.getByRole('region', { name: '新手引导' })).toBeVisible();
     expect(screen.getByText('部分内容未添加，请查看对应提示后重试。')).toBeVisible();
-    expect(onDismissGuide).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: '开始下载' }));
-    expect(onDismissGuide).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it('keeps the guide active while a browser share awaits capture and completes it on a real capture', async () => {
+  it('keeps a browser share open while awaiting capture and closes it on a real capture', async () => {
     const page = 'https://gofile.io/d/AbC123';
-    const onDismissGuide = vi.fn(), onClose = vi.fn();
-    const props = { showGuide: true, initialInput: page, onScan: scan,
+    const onClose = vi.fn();
+    const props = { initialInput: page, onScan: scan,
       onParse: async (): Promise<ParseDownloadResult> => ({ browserShare: { provider: 'gofile', page } }),
-      onSubmitBatch: async (items: DownloadDraftItem[]) => [{ id: items[0].id, message: 'Awaiting capture', pending: true }], onClose, onDismissGuide };
+      onSubmitBatch: async (items: DownloadDraftItem[]) => [{ id: items[0].id, message: 'Awaiting capture', pending: true }], onClose };
     const { rerender } = render(<NewDownloadDialog open {...props} browserShareSignals={[]} />);
     await screen.findByText(/选择保存目录并新建任务后/);
     await userEvent.click(screen.getByRole('button', { name: '开始下载' }));
-    expect(onDismissGuide).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByRole('status')).toHaveTextContent('已打开的分享页');
+    expect(screen.getByText('Awaiting capture')).toBeVisible();
     rerender(<NewDownloadDialog open {...props} browserShareSignals={[{ id: 1, kind: 'finished', sharePage: page }]} />);
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
-    expect(onDismissGuide).toHaveBeenCalledOnce();
   });
 
   it('retains only failed and unfinished source entries after a partial submission', async () => {
