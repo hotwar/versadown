@@ -969,11 +969,12 @@ it('selects the first video format when a generic webpage probe succeeds', async
     ],
   }) }));
   const submit = vi.fn().mockResolvedValue(undefined);
-  render(<NewDownloadDialog open placement="modal" initialInput={input}
+  render(<NewDownloadDialog open showGuide placement="modal" initialInput={input}
     onScan={async () => [{ input, valid: true, kind: 'direct', canProbeVideo: true }]}
     onParse={onParse} onDiscardPrepared={vi.fn().mockResolvedValue(undefined)} onSubmitBatch={submit} onClose={vi.fn()} />);
 
   const card = within(await screen.findByRole('article', { name: '网页中的视频' }));
+  expect(screen.getByRole('status')).toHaveTextContent('选择一个或多个分辨率');
   expect(onParse).toHaveBeenCalledOnce();
   expect(onParse).toHaveBeenCalledWith(input, undefined, true);
   expect(card.getByRole('checkbox', { name: '选择 网页中的视频' })).toBeChecked();
@@ -1442,6 +1443,24 @@ describe('v009 resumable composer', () => {
     expect(within(guide).getByRole('status')).toHaveTextContent('勾选右侧需要下载的项目');
   });
 
+  it('guides a shared link from access code verification to file selection', async () => {
+    const user = userEvent.setup();
+    const onParse = async (_input: string, code?: string): Promise<ParseDownloadResult> => code
+      ? prepared('cloud-share://ready')
+      : { shareAccessCodeRequired: { provider: 'quark', message: 'Enter code' } };
+    render(<NewDownloadDialog open showGuide guideTopic="share" onScan={scan} onParse={onParse} onSubmitBatch={vi.fn()} onClose={vi.fn()} />);
+    const hint = screen.getByRole('status');
+    expect(hint).toHaveTextContent('网盘分享链接');
+    await user.paste('https://pan.quark.cn/s/example');
+    const verify = await screen.findByRole('button', { name: '验证' });
+    expect(hint).toHaveTextContent('输入提取码');
+    await user.type(screen.getByLabelText(/访问码/), 'abcd');
+    await user.click(verify);
+    await waitFor(() => expect(hint).toHaveTextContent('勾选分享文件'));
+    await user.click(screen.getByRole('textbox', { name: '保存位置' }));
+    expect(hint).toHaveTextContent('开始下载');
+  });
+
   it('dismisses the guide without closing or clearing the composer and supports a replay', async () => {
     const onDismissGuide = vi.fn(), onClose = vi.fn();
     const props = { initialInput: 'file', onScan: scan, onParse: async (input: string) => prepared(input), onSubmitBatch: vi.fn(), onClose, onDismissGuide };
@@ -1489,6 +1508,7 @@ describe('v009 resumable composer', () => {
     await userEvent.click(screen.getByRole('button', { name: '开始下载' }));
     expect(onDismissGuide).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent('已打开的分享页');
     rerender(<NewDownloadDialog open {...props} browserShareSignals={[{ id: 1, kind: 'finished', sharePage: page }]} />);
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
     expect(onDismissGuide).toHaveBeenCalledOnce();

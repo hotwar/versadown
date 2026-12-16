@@ -3,6 +3,7 @@ import { StrictMode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import { App } from './App';
+import { guideDismissedKey } from './components/GettingStarted';
 import './styles.css';
 import './styles/index.css';
 
@@ -434,4 +435,85 @@ it('reveals a native Baidu match by resolving only its ancestors after selection
   await user.click(hit);
   expect(await screen.findByRole('treeitem', { name: /报价.pdf/ })).toHaveAttribute('aria-selected', 'true');
   expect(list.mock.calls).toEqual([['baidu', '/', 'baidu-account'], ['baidu', 'docs', 'baidu-account']]);
+});
+
+describe('workflow guides', () => {
+  beforeEach(() => {
+    window.localStorage.removeItem(guideDismissedKey);
+    cloudApiMocks.getCloudAccount.mockRejectedValue({ code: 'not_authorized' });
+  });
+  afterEach(() => window.localStorage.removeItem(guideDismissedKey));
+
+  it('opens the selected download guide and keeps the composer available after dismissal', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const panel = within(screen.getByRole('region', { name: '操作引导' }));
+    expect(panel.getAllByRole('radio')).toHaveLength(7);
+    expect(panel.getByRole('radio', { name: '普通下载' })).toBeChecked();
+    for (const name of ['普通下载', '解析网盘分享', '视频下载']) {
+      await user.click(panel.getByRole('radio', { name }));
+      expect(panel.getByRole('heading', { name })).toBeVisible();
+      expect(panel.getAllByRole('listitem')).toHaveLength(3);
+    }
+    await user.click(panel.getByRole('button', { name: '打开下载窗口' }));
+    const dialog = within(screen.getByRole('dialog', { name: '新建下载' }));
+    expect(dialog.getByRole('status')).toHaveTextContent('视频播放页');
+    await user.click(dialog.getByRole('button', { name: '关闭引导' }));
+    expect(dialog.getByRole('textbox', { name: '下载内容' })).toHaveFocus();
+    expect(window.localStorage.getItem(guideDismissedKey)).toBe('true');
+  });
+
+  it('limits a manual replay to the requested composer session', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: '不再提示' }));
+    await user.click(screen.getByRole('button', { name: '操作引导' }));
+    await user.click(screen.getByRole('radio', { name: '解析网盘分享' }));
+    await user.click(screen.getByRole('button', { name: '打开下载窗口' }));
+    expect(screen.getByRole('region', { name: '新手引导' })).toHaveTextContent('网盘分享链接');
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    await user.click(screen.getByRole('button', { name: '新建下载' }));
+    expect(screen.queryByRole('region', { name: '新手引导' })).not.toBeInTheDocument();
+  });
+
+  it('replays from About or the sidebar and takes users to drives and tasks', async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem(guideDismissedKey, 'true');
+    render(<App />);
+    const trigger = screen.getByRole('button', { name: '操作引导' });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await user.click(screen.getByRole('button', { name: '关于' }));
+    await user.click(screen.getByRole('button', { name: '重新查看操作引导' }));
+    for (const name of ['网盘管理', '网盘下载']) {
+      await user.click(screen.getByRole('radio', { name }));
+      await user.click(screen.getByRole('button', { name: '打开我的网盘' }));
+      expect(screen.getByRole('region', { name: '网盘管理' })).toBeVisible();
+      expect(trigger).toHaveAttribute('aria-expanded', 'false');
+      await user.click(trigger);
+    }
+    await user.click(screen.getByRole('radio', { name: '下载任务' }));
+    await user.click(screen.getByRole('button', { name: '查看下载任务' }));
+    expect(screen.getByRole('table', { name: '下载队列' })).toBeVisible();
+    await user.click(trigger);
+    await user.keyboard('{Escape}');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(window.localStorage.getItem(guideDismissedKey)).toBe('true');
+  });
+
+  it('opens cross-drive search without carrying over a local query or submitting a search', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: '搜索任务' }));
+    await user.type(screen.getByRole('searchbox'), 'local-only');
+    await user.keyboard('{Escape}');
+    cloudApiMocks.searchCloudNames.mockClear();
+    await user.click(screen.getByRole('button', { name: '操作引导' }));
+    await user.click(screen.getByRole('radio', { name: '跨网盘搜索' }));
+    await user.click(screen.getByRole('button', { name: '打开网盘搜索' }));
+    const dialog = within(screen.getByRole('dialog', { name: '搜索我的网盘' }));
+    expect(dialog.getByRole('searchbox')).toHaveValue('');
+    expect(cloudApiMocks.searchCloudNames).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole('button', { name: '网盘管理' }));
+    expect(screen.getByRole('region', { name: '网盘管理' })).toBeVisible();
+  });
 });

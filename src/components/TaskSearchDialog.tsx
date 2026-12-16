@@ -11,6 +11,7 @@ import type { QueueTask } from '../lib/types';
 
 interface SearchProps {
   open: boolean;
+  initialCloud?: boolean;
   returning: boolean;
   query: string;
   tasks: readonly QueueTask[];
@@ -31,12 +32,12 @@ export function TaskSearchDialog(props: SearchProps) {
 type Filter = CloudProvider | 'all';
 const pageSize = 50;
 
-function SearchPanel({ open, query, tasks, drives, searchNames, onQuery, onSelect, onReveal, onClose, onManage }: SearchProps) {
+function SearchPanel({ open, initialCloud = false, query, tasks, drives, searchNames, onQuery, onSelect, onReveal, onClose, onManage }: SearchProps) {
   const { t } = useTranslation();
   const input = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(0);
-  const [cloud, setCloud] = useState(false);
+  const [cloud, setCloud] = useState(initialCloud);
   const [submitted, setSubmitted] = useState<{ keyword: string; drives: readonly SearchDrive[] } | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
   const [groups, setGroups] = useState<readonly SearchGroup[]>([]);

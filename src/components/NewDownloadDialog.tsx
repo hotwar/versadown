@@ -5,6 +5,7 @@ import { formatBytes } from '../lib/downloadEvents';
 import { taskFileResourcePath } from '../lib/taskFileTree';
 import { CloudShareProvider, ConfirmResource, ParseDownloadResult, ScanDownloadProgress, ScanDownloadResult, TaskNetwork, VideoPreview } from '../lib/types';
 import { ResourceFileRow } from './ResourceFileRow';
+import type { DownloadGuide } from './GettingStarted';
 import { VideoFormatCard } from './VideoFormatCard';
 import { canExpandDownloadDraft, isDraftReady, DownloadDraftItem, DraftSubmissionFailure, useDownloadDraftBatch } from './useDownloadDraftBatch';
 import { MagnetMetadataHint } from './MagnetMetadataHint';
@@ -30,6 +31,7 @@ export interface NewDownloadDialogProps {
   inputRequestId?: number;
   /** App-owned onboarding preference; completion and dismissal share one callback. */
   showGuide?: boolean;
+  guideTopic?: DownloadGuide;
   onDismissGuide?(): void;
   /** Resolves after successful authorization; cancellation rejects. */
   onAuthorize?(provider: CloudShareProvider): Promise<void>;
@@ -309,6 +311,24 @@ function BatchLoadingStatus({ children }: { children: ReactNode }) {
   return <span className="batch-loading-status"><span>{children}</span><i className="task-metadata-indicator" aria-hidden="true" /></span>;
 }
 
+function downloadGuideMessage(topic: DownloadGuide, items: readonly DownloadDraftItem[], selected: number, step: number) {
+  if (step === 1) return t(`composer.guide.${topic}Hint`);
+  const browserShare = items.find(item => item.status === 'browser_share' && item.selected);
+  if (browserShare) return t(browserShare.submitted ? 'composer.guide.browserOpenHint' : 'composer.guide.browserHint');
+  if (step === 3) return t('composer.guide.saveHint');
+
+  const blocked = items.find(item => item.status === 'access_code_required' || item.status === 'authorization_required');
+  if (blocked) {
+    const hint = t(blocked.status === 'access_code_required' ? 'composer.guide.codeHint' : 'composer.guide.authorizationHint');
+    return hint + (selected ? t('composer.guide.readyHint') : '');
+  }
+  if (items.every(item => item.status === 'parsing')) return t('download.parsingTask');
+  if (items.every(item => item.status === 'failed')) return t('composer.guide.failedHint');
+  if (items.some(item => item.status === 'ready' && item.result?.confirmation?.video)) return t('composer.guide.resolutionHint');
+  if (items.some(item => item.status === 'ready' && isCloudDraft(item))) return t('composer.guide.filesHint');
+  return selected ? t('composer.guide.checkHint', { count: selected }) : t('composer.guide.selectHint');
+}
+
 function BatchNewDownloadDialog({
   open,
   placement = 'modal',
@@ -316,6 +336,7 @@ function BatchNewDownloadDialog({
   initialVideos,
   inputRequestId,
   showGuide = false,
+  guideTopic = 'direct',
   onDismissGuide,
   onAuthorize,
   onParse,
@@ -367,8 +388,9 @@ function BatchNewDownloadDialog({
 
   // A replay is controlled by the same App preference as the first-run card.
   useEffect(() => {
-    if (!showGuide) { setGuideDismissed(false); setGuideLocationVisited(false); }
-  }, [showGuide]);
+    if (!showGuide) setGuideDismissed(false);
+    if (!showGuide || !open) setGuideLocationVisited(false);
+  }, [showGuide, open]);
 
   function dismissGuide() {
     if (!guideVisible) return;
@@ -575,11 +597,6 @@ function BatchNewDownloadDialog({
   const readyItems = batch.items.filter(isDraftReady);
   const allReadySelected = readyItems.length > 0 && readyItems.every(item => item.selected && !batchItemResources(item).some(resource => !resource.selected));
   const guideStep = !batch.items.length ? 1 : guideLocationVisited && selectedCount > 0 ? 3 : 2;
-  const guideBlocked = batch.items.some(item => item.status === 'access_code_required' || item.status === 'authorization_required');
-  const guideMessage = guideStep === 1 ? t('composer.guide.pasteHint')
-    : guideStep === 3 ? t('composer.guide.saveHint')
-    : guideBlocked ? `${t('composer.guide.authorizationHint')}${selectedCount ? t('composer.guide.readyHint') : ''}`
-    : selectedCount ? t('composer.guide.checkHint', { count: selectedCount }) : t('composer.guide.selectHint');
   const dialog = <aside ref={dialogRef} className={`new-download-dialog batch-download-dialog ${placement}${batch.items.some(i => i.result?.confirmation?.video) ? ' has-video-options' : ''}`} role="dialog" aria-modal={placement === 'modal' || undefined} aria-label={t('download.new')} tabIndex={-1}>
     <div className="launcher-title"><span>{t('composer.title')}</span><button type="button" data-tooltip={t('download.closeNew')} aria-label={placement === 'modal' ? t('download.closeNew') : t('download.collapseInput')} disabled={submitting} onClick={requestClose}><Icon name="close" /></button></div>
     {guideVisible && <section className="composer-guide" aria-label={t('composer.guide.label')}>
@@ -591,7 +608,7 @@ function BatchNewDownloadDialog({
         </ol>
         <button type="button" onClick={() => { dismissGuide(); inputRef.current?.focus(); }}>{t('composer.guide.dismiss')}</button>
       </div>
-      <p className="composer-guide-message" role="status" aria-live="polite">{guideMessage}</p>
+      <p className="composer-guide-message" role="status" aria-live="polite">{downloadGuideMessage(guideTopic, batch.items, selectedCount, guideStep)}</p>
     </section>}
     <div className="composer-columns">
       <section className="composer-source">
