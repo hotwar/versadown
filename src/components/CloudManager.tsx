@@ -1837,6 +1837,12 @@ export function CloudManager({ searchLocation, onReturnToSearch, provider, descr
           <button className="primary" type="submit" disabled={passwordLoginBusy}>{passwordLoginBusy ? t('cloud.autoLogin') : t('cloud.login')}</button>
         </>}
         {effectiveAuthorizationCapabilities.web && <button type="button" className="secondary" disabled={passwordLoginBusy || (browserOAuth && !!webAuthorization) || !descriptor.authorizationConfigured} onClick={() => void beginWebAuthorization()}>{t('cloud.webAuthorization')}</button>}
+        {provider === 'gdrive' && effectiveAuthorizationCapabilities.web && (
+          <p className="cloud-authorization-privacy">
+            {t('cloud.gdrive.readOnlyNotice')}{' '}
+            <a href="https://www.versadown.com/privacy/" target="_blank" rel="noopener noreferrer">{t('cloud.privacyPolicy')}</a>
+          </p>
+        )}
         {effectiveAuthorizationCapabilities.web && !descriptor.authorizationConfigured && <p className="cloud-authorization-feedback" role="status"><span>{t('cloud.authorization.notConfigured', { provider: label })}</span></p>}
         {webAuthorization && <button type="button" className="secondary" disabled={exchangingCode} onClick={() => void completeWebAuthorization()}>{exchangingCode ? t('cloud.authorization.waitingResult') : t('cloud.authorizationCompleted')}</button>}
       </form>}

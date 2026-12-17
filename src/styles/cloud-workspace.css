@@ -134,6 +134,8 @@
 .cloud-authorization-dialog .cloud-heading { min-height: 30px; margin: 0 0 12px; padding: 0; }
 .cloud-authorization-dialog .cloud-heading h2 { font-size: 13px; font-weight: 600; }
 .cloud-authorization-dialog .cloud-login-form { display: flex; flex-direction: column; align-items: stretch; gap: 10px; margin: 0; }
+.cloud-authorization-privacy { grid-column: 1 / -1; margin: 0; color: var(--vd-muted); font-size: 12px; line-height: 1.5; text-align: center; }
+.cloud-authorization-privacy a { color: var(--vd-accent); text-decoration: underline; text-underline-offset: 2px; }
 .cloud-authorization-dialog input, .vd-cloud-editor input { height: 34px; min-width: 0; padding: 6px 8px; border: 1px solid var(--vd-strong-line); border-radius: 8px; background: var(--vd-control-surface); color: var(--vd-text); box-shadow: var(--vd-control-inset); font: inherit; font-size: 13px; }
 .cloud-authorization-dialog :is(.primary,.secondary), .vd-cloud-confirm :is(.primary,.secondary,.danger-button), .vd-cloud-editor :is(.primary,.secondary) { min-height: 34px; padding: 5px 12px; border: 1px solid var(--vd-glass-edge); border-radius: 8px; background: var(--vd-glass-fill); color: var(--vd-text); box-shadow: var(--vd-glass-shadow); font-size: 12px; }
 .cloud-authorization-dialog .primary, .vd-cloud-confirm .primary, .vd-cloud-editor .primary { background: var(--vd-primary-fill); color: var(--vd-primary-text); }

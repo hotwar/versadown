@@ -797,6 +797,8 @@ const messages = {
   'cloud.autoLogin': '正在自动登录…',
   'cloud.login': '登录',
   'cloud.webAuthorization': '使用网页授权',
+  'cloud.gdrive.readOnlyNotice': '仅以只读方式访问您的 Google Drive。',
+  'cloud.privacyPolicy': '隐私政策',
   'cloud.authorizationCompleted': '我已完成授权',
   'cloud.credentialsExpired': '凭据已过期',
   'cloud.reauthorizeWeb': '重新网页授权',
