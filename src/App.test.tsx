@@ -3,6 +3,7 @@ import { StrictMode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import { App } from './App';
+import { guideDismissedKey } from './components/GettingStarted';
 import './styles.css';
 import './styles/index.css';
 
@@ -45,6 +46,8 @@ const cloudApiMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('./lib/cloudApi', () => cloudApiMocks);
+
+beforeEach(() => window.localStorage.setItem(guideDismissedKey, 'true'));
 
 it('places authorized cloud submenus below My Cloud and opens their files from any main view', async () => {
   const user = userEvent.setup();
@@ -434,4 +437,122 @@ it('reveals a native Baidu match by resolving only its ancestors after selection
   await user.click(hit);
   expect(await screen.findByRole('treeitem', { name: /报价.pdf/ })).toHaveAttribute('aria-selected', 'true');
   expect(list.mock.calls).toEqual([['baidu', '/', 'baidu-account'], ['baidu', 'docs', 'baidu-account']]);
+});
+
+describe('first-run tour', () => {
+  beforeEach(() => {
+    window.localStorage.removeItem(guideDismissedKey);
+    cloudApiMocks.getCloudAccount.mockRejectedValue({ code: 'not_authorized' });
+    cloudApiMocks.beginCloudAuthorization.mockClear();
+    cloudApiMocks.searchCloudNames.mockClear();
+  });
+
+  const tip = (index: number) => screen.getByRole('dialog', { name: new RegExp(`（${index} / 6）`) });
+  const controls = () => within(screen.getByRole('dialog', { name: /（\d+ \/ 6）/ }));
+  const next = () => controls().getByRole('button', { name: '下一步' });
+
+  it('walks the actual controls without downloading, signing in or running a search', async () => {
+    const user = userEvent.setup();
+    const app = render(<StrictMode><App /></StrictMode>);
+    expect(tip(1)).toHaveTextContent('新建下载');
+    expect(screen.getByRole('button', { name: '新建下载' })).toHaveAttribute('data-guide-active');
+    expect(next()).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(tip(2)).toHaveTextContent('粘贴链接');
+    const input = screen.getByRole('textbox', { name: '下载内容' });
+    expect(input).toHaveValue('');
+    expect(input).toHaveAttribute('data-guide-active');
+    expect(next()).toHaveFocus();
+    await user.click(next());
+    expect(tip(3)).toHaveTextContent('保存位置');
+    const start = screen.getByRole('button', { name: '开始下载' });
+    expect(start).toBeDisabled();
+    expect(start).toHaveAttribute('data-guide-active');
+    await user.click(next());
+    expect(input).not.toBeInTheDocument();
+    expect(tip(4)).toHaveTextContent('钥匙');
+    const drives = screen.getByRole('region', { name: '网盘管理' });
+    const key = (await within(drives).findAllByRole('button', { name: '授权' }))[0];
+    await waitFor(() => expect(key).toHaveAttribute('data-guide-active'));
+    expect(key).toBeEnabled();
+    await user.click(next());
+    expect(tip(5)).toHaveTextContent('放大镜');
+    expect(key).not.toHaveAttribute('data-guide-active');
+    expect(screen.getByRole('button', { name: '搜索任务' })).toHaveAttribute('data-guide-active');
+    await user.click(next());
+    expect(tip(6)).toHaveTextContent('本地任务');
+    expect(tip(6)).toHaveTextContent('已授权网盘');
+    const scope = screen.getByRole('button', { name: '我的网盘', pressed: false }).parentElement!;
+    expect(scope).toHaveAttribute('data-guide-active');
+    expect(within(scope).getByRole('button', { name: '下载任务', pressed: true })).toBeVisible();
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: '完成' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-guide-active]')).toBeNull();
+    expect(screen.getByRole('table', { name: '下载队列' })).toBeVisible();
+    expect(cloudApiMocks.beginCloudAuthorization).not.toHaveBeenCalled();
+    expect(cloudApiMocks.searchCloudNames).not.toHaveBeenCalled();
+    app.unmount();
+    await act(async () => { render(<App />); });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('points to My drives until an authorization action becomes available', async () => {
+    const { cloudCatalog } = await import('./test/cloudCatalog');
+    let load!: (catalog: typeof cloudCatalog) => void;
+    cloudApiMocks.getCloudProviderCatalog.mockReturnValueOnce(new Promise(resolve => { load = resolve; }));
+    const user = userEvent.setup();
+    render(<App />);
+    for (let step = 1; step < 4; step++) await user.click(next());
+    const drives = screen.getByRole('button', { name: '我的网盘' });
+    expect(drives).toHaveAttribute('data-guide-active');
+    await act(async () => load(cloudCatalog));
+    const key = screen.getAllByRole('button', { name: '授权' })[0];
+    await waitFor(() => expect(key).toHaveAttribute('data-guide-active'));
+    expect(drives).not.toHaveAttribute('data-guide-active');
+    await user.keyboard('{Escape}');
+    expect(key).not.toHaveAttribute('data-guide-active');
+    expect(screen.getByRole('table', { name: '下载队列' })).toBeVisible();
+  });
+
+  async function replay(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('button', { name: '关于' }));
+    await user.click(screen.getByRole('button', { name: '重新查看首次引导' }));
+  }
+
+  it('can skip and replay from About without changing a suspended draft', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(controls().getByRole('button', { name: '跳过引导' }));
+    expect(window.localStorage.getItem(guideDismissedKey)).toBe('true');
+    const editor = () => screen.getByRole('textbox', { name: '下载内容' });
+    await user.click(screen.getByRole('button', { name: '新建下载' }));
+    fireEvent.change(editor(), { target: { value: 'unfinished' } });
+    await user.keyboard('{Escape}');
+    await replay(user);
+    await user.click(next());
+    expect(editor()).toHaveValue('');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '新建下载' }));
+    expect(editor()).toHaveValue('unfinished');
+  });
+
+  it('keeps the previous query separate when navigating back from the search preview', async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem(guideDismissedKey, 'true');
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: '搜索任务' }));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '报告' } });
+    await user.keyboard('{Escape}');
+    await replay(user);
+    for (let step = 1; step < 6; step++) fireEvent.click(next());
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+    await user.click(controls().getByRole('button', { name: '上一步' }));
+    expect(tip(5)).toBeVisible();
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: '搜索任务' }));
+    expect(screen.getByRole('searchbox')).toHaveValue('报告');
+  });
 });

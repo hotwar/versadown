@@ -432,7 +432,7 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
                 aria-label={t('cloud.action.refresh')} data-tooltip={t('cloud.action.refresh')}
                 onClick={() => void restoreProvider(provider, recoveryGeneration.current, true)}><Icon name="refresh" size={16} /></button>
               <button type="button" className="vd-icon-button" disabled={busy || Boolean(account && !needsAuthorization)}
-                aria-label={t(needsAuthorization ? 'ui.cloud.reauthorize' : 'ui.cloud.authorize')} data-tooltip={t(needsAuthorization ? 'ui.cloud.reauthorize' : 'ui.cloud.authorize')}
+                data-guide-anchor="authorize" aria-label={t(needsAuthorization ? 'ui.cloud.reauthorize' : 'ui.cloud.authorize')} data-tooltip={t(needsAuthorization ? 'ui.cloud.reauthorize' : 'ui.cloud.authorize')}
                 onClick={() => setManagedProvider(provider)}><Icon name="key" size={16} /></button>
               <button type="button" className="vd-icon-button" disabled={busy || (!account && !failure)}
                 aria-label={t('ui.cloud.signOut')} data-tooltip={t('ui.cloud.signOut')}

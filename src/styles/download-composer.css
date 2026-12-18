@@ -7,16 +7,6 @@
 }
 .batch-download-dialog > .launcher-title { min-height: 52px; flex: 0 0 52px; padding: 0 20px; font-size: 15px; border-bottom: 1px solid var(--border); }
 .batch-download-dialog > .launcher-title > button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted); }
-.batch-download-dialog .composer-guide { flex: none; padding: 12px 20px; border-bottom: 1px solid var(--border); }
-.batch-download-dialog .composer-guide-topline { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.batch-download-dialog .composer-guide ol { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 0; padding: 0; list-style: none; }
-.batch-download-dialog .composer-guide li { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
-.batch-download-dialog .composer-guide li > span { display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--border); border-radius: 50%; font-size: 11px; }
-.batch-download-dialog .composer-guide li[aria-current=step] { color: var(--text); font-weight: 550; }
-.batch-download-dialog .composer-guide li[aria-current=step] > span { background: var(--vd-cta); border-color: transparent; color: var(--vd-cta-ink); }
-.batch-download-dialog .composer-guide li[data-done] > span { border-color: var(--vd-accent); color: var(--vd-accent); }
-.batch-download-dialog .composer-guide-topline > button { flex: none; min-height: 28px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 12px; }
-.new-download-dialog.batch-download-dialog p.composer-guide-message { margin: 7px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .batch-download-dialog .composer-columns { display: grid; grid-template-columns: .85fr 1.15fr; flex: 1 1 auto; min-height: 130px; overflow: hidden; }
 .batch-download-dialog .composer-source, .batch-download-dialog .composer-results { min-width: 0; min-height: 0; padding: 12px 18px; }
 .batch-download-dialog .composer-source { display: flex; flex-direction: column; overflow: auto; border-right: 1px solid var(--border); background: var(--surface-soft); }

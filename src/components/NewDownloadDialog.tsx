@@ -28,9 +28,6 @@ export interface NewDownloadDialogProps {
   initialVideos?: VideoPreview[];
   /** Changes only when a new external input is explicitly sent to the composer. */
   inputRequestId?: number;
-  /** App-owned onboarding preference; completion and dismissal share one callback. */
-  showGuide?: boolean;
-  onDismissGuide?(): void;
   /** Resolves after successful authorization; cancellation rejects. */
   onAuthorize?(provider: CloudShareProvider): Promise<void>;
   onDiscardPrepared?(reference: string): Promise<void>;
@@ -78,7 +75,11 @@ function directAutoStarts(entry: ScanDownloadResult, text: string): boolean {
     && !entry.canProbeVideo;
 }
 
-export function NewDownloadDialog(props: NewDownloadDialogProps) {
+type DownloadPreviewProps = Pick<NewDownloadDialogProps, 'open' | 'onClose' | 'downloadDirectory' | 'directoryOptions' | 'privacyEnabled'> & { preview: true };
+
+export function NewDownloadDialog(props: NewDownloadDialogProps | DownloadPreviewProps) {
+  // Keep the tour separate from any unfinished download and its external inputs.
+  if ('preview' in props) return <BatchNewDownloadDialog key="preview" {...props} onParse={() => {}} />;
   return props.onSubmitBatch ? <BatchNewDownloadDialog {...props} /> : <LegacyNewDownloadDialog {...props} />;
 }
 
@@ -315,8 +316,7 @@ function BatchNewDownloadDialog({
   initialInput = '',
   initialVideos,
   inputRequestId,
-  showGuide = false,
-  onDismissGuide,
+  preview = false,
   onAuthorize,
   onParse,
   onScan,
@@ -328,7 +328,7 @@ function BatchNewDownloadDialog({
   browseDirectory,
   privacyEnabled = false,
   browserShareSignals,
-}: NewDownloadDialogProps) {
+}: NewDownloadDialogProps & { preview?: boolean }) {
   const { t } = useTranslation();
   // New batches follow settings; a proxy rejection can still be retried directly.
   const networkRef = useRef<TaskNetwork>('follow');
@@ -360,28 +360,15 @@ function BatchNewDownloadDialog({
   const scanGenerationRef = useRef(0);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [guideDismissed, setGuideDismissed] = useState(false);
-  const [guideLocationVisited, setGuideLocationVisited] = useState(false);
   const dialogRef = useRef<HTMLElement>(null);
-  const guideVisible = showGuide && !guideDismissed;
-
-  // A replay is controlled by the same App preference as the first-run card.
-  useEffect(() => {
-    if (!showGuide) { setGuideDismissed(false); setGuideLocationVisited(false); }
-  }, [showGuide]);
-
-  function dismissGuide() {
-    if (!guideVisible) return;
-    setGuideDismissed(true);
-    onDismissGuide?.();
-  }
+  const editing = open && !preview;
 
   useDialogFocus({ open: open && placement === 'modal', containerRef: dialogRef, initialFocusRef: inputRef, onClose: requestClose });
 
   // Hiding preserves the session. External inputs append to unfinished work;
   // editing or clearing the source deliberately replaces prepared work.
   useEffect(() => {
-    if (!open) return;
+    if (!editing) return;
     const previous = consumedInputRef.current;
     const incoming = initialInput.trim();
     const newRequest = inputRequestId !== undefined && inputRequestId !== previous?.request;
@@ -392,10 +379,10 @@ function BatchNewDownloadDialog({
     const source = append ? [manualInput.trim(), initialInput].filter(Boolean).join('\n') : initialInput;
     setManualInput(source);
     void parseSource(initialInput, initialVideos, append, source);
-  }, [open, initialInput, initialVideos, inputRequestId]);
+  }, [editing, initialInput, initialVideos, inputRequestId]);
 
   useEffect(() => {
-    if (!open || initialInput.trim() || manualInput || !isTauriRuntime()) return;
+    if (!editing || initialInput.trim() || manualInput || !isTauriRuntime()) return;
     let cancelled = false;
     void import('@tauri-apps/plugin-clipboard-manager').then(module => module.readText()).then(value => {
       if (!cancelled && value && /(?:https?|ftp):\/\/|magnet:\?|ed2k:\/\/|thunder:\/\/|flashget:\/\/|cloud-share:\/\//i.test(value)) {
@@ -403,15 +390,15 @@ function BatchNewDownloadDialog({
       }
     }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [open, initialInput]);
+  }, [editing, initialInput]);
 
   // Debounce edits while keeping both the source and results visible. A scan
   // generation prevents an older request from clearing the newer busy state.
   useEffect(() => {
-    if (!open || manualInput === lastScannedInputRef.current) return;
+    if (!editing || manualInput === lastScannedInputRef.current) return;
     const timer = window.setTimeout(() => { void parseSource(manualInput); }, 450);
     return () => window.clearTimeout(timer);
-  }, [manualInput, open]);
+  }, [manualInput, editing]);
 
   async function parseSource(input: string, videos?: VideoPreview[], append = false, source = input) {
     if (!append) networkRef.current = 'follow';
@@ -430,7 +417,6 @@ function BatchNewDownloadDialog({
     setManualInput('');
     setScanning(false);
     setSubmitError(null);
-    setGuideLocationVisited(false);
     void batch.discardAll();
     inputRef.current?.focus();
   }
@@ -481,7 +467,7 @@ function BatchNewDownloadDialog({
         if (remaining === 0) closeWhenEmpty = true;
       }
     }
-    if (closeWhenEmpty) { dismissGuide(); clearSource(); onClose(); }
+    if (closeWhenEmpty) { clearSource(); onClose(); }
   });
 
   /** Switch this dialog to direct and parse the rejected draft again. */
@@ -551,7 +537,7 @@ function BatchNewDownloadDialog({
       lastScannedInputRef.current = remainingInput;
       setManualInput(remainingInput);
       if (failures?.some(failure => !failure.pending)) setSubmitError(t('composer.submitFailed'));
-      if (!result.remaining) { dismissGuide(); clearSource(); onClose(); }
+      if (!result.remaining) { clearSource(); onClose(); }
     } catch (reason) {
       batch.markSubmitted(ids, false);
       setSubmitError(reason instanceof Error ? reason.message : String(reason));
@@ -565,39 +551,19 @@ function BatchNewDownloadDialog({
     } catch (reason) { setSubmitError(reason instanceof Error ? reason.message : String(reason)); }
   }
 
-
-  const selectedCount = batch.selectedReadyItems.reduce((count, item) =>
-    count + (item.result?.confirmation?.video ? item.result.confirmation.resources.filter(r => r.selected).length : 1), 0);
-  const canSubmit = batch.canSubmit && manualInput === lastScannedInputRef.current;
+  const canSubmit = !preview && batch.canSubmit && manualInput === lastScannedInputRef.current;
   const choices = privacyEnabled ? [{ value: 'private', label: t('composer.privacy') }] : [];
   const startMenu = useOptionPopover({ options: choices, value: '', onChange: () => void submit(true), disabled: !open || !canSubmit || submitting });
   if (!open) return null;
   const readyItems = batch.items.filter(isDraftReady);
   const allReadySelected = readyItems.length > 0 && readyItems.every(item => item.selected && !batchItemResources(item).some(resource => !resource.selected));
-  const guideStep = !batch.items.length ? 1 : guideLocationVisited && selectedCount > 0 ? 3 : 2;
-  const guideBlocked = batch.items.some(item => item.status === 'access_code_required' || item.status === 'authorization_required');
-  const guideMessage = guideStep === 1 ? t('composer.guide.pasteHint')
-    : guideStep === 3 ? t('composer.guide.saveHint')
-    : guideBlocked ? `${t('composer.guide.authorizationHint')}${selectedCount ? t('composer.guide.readyHint') : ''}`
-    : selectedCount ? t('composer.guide.checkHint', { count: selectedCount }) : t('composer.guide.selectHint');
   const dialog = <aside ref={dialogRef} className={`new-download-dialog batch-download-dialog ${placement}${batch.items.some(i => i.result?.confirmation?.video) ? ' has-video-options' : ''}`} role="dialog" aria-modal={placement === 'modal' || undefined} aria-label={t('download.new')} tabIndex={-1}>
     <div className="launcher-title"><span>{t('composer.title')}</span><button type="button" data-tooltip={t('download.closeNew')} aria-label={placement === 'modal' ? t('download.closeNew') : t('download.collapseInput')} disabled={submitting} onClick={requestClose}><Icon name="close" /></button></div>
-    {guideVisible && <section className="composer-guide" aria-label={t('composer.guide.label')}>
-      <div className="composer-guide-topline">
-        <ol aria-label={t('composer.guide.steps')}>
-          {(['paste', 'check', 'save'] as const).map((step, index) => <li key={step} aria-current={guideStep === index + 1 ? 'step' : undefined} data-done={index + 1 < guideStep || undefined}>
-            <span aria-hidden="true">{index + 1 < guideStep ? <Icon name="check" size={13} /> : index + 1}</span>{t(`composer.guide.${step}`)}
-          </li>)}
-        </ol>
-        <button type="button" onClick={() => { dismissGuide(); inputRef.current?.focus(); }}>{t('composer.guide.dismiss')}</button>
-      </div>
-      <p className="composer-guide-message" role="status" aria-live="polite">{guideMessage}</p>
-    </section>}
     <div className="composer-columns">
       <section className="composer-source">
         <div className="composer-column-heading"><label htmlFor="batch-download-input">{t('composer.source')}</label><button type="button" disabled={submitting || (!manualInput && !batch.items.length)} onClick={clearSource}>{t('composer.clear')}</button></div>
-        <textarea ref={inputRef} id="batch-download-input" aria-label={t('download.content')} value={manualInput} disabled={submitting} onChange={event => setManualInput(event.target.value)} placeholder={t('composer.pasteLinks')} spellCheck={false} />
-    <button type="button" className="disclosure batch-processing-disclosure" aria-label={t('download.postProcessingAndPassword')} aria-expanded={showPostProcessing} onClick={() => setShowPostProcessing(value => !value)}>
+        <textarea ref={inputRef} id="batch-download-input" aria-label={t('download.content')} value={manualInput} readOnly={preview} disabled={submitting} onChange={event => setManualInput(event.target.value)} placeholder={t('composer.pasteLinks')} spellCheck={false} />
+    <button type="button" className="disclosure batch-processing-disclosure" disabled={preview} aria-label={t('download.postProcessingAndPassword')} aria-expanded={showPostProcessing} onClick={() => setShowPostProcessing(value => !value)}>
       <span>{t('download.postProcessingAndPassword')}</span>
       <Icon name="chevronDown" size={14} className={showPostProcessing ? 'expanded' : undefined} />
     </button>
@@ -674,15 +640,15 @@ function BatchNewDownloadDialog({
         </section>
       </section>
     </div>
-    <footer className="batch-download-footer" onFocusCapture={() => setGuideLocationVisited(true)}>
+    <footer className="batch-download-footer">
       {submitError && <StatusRegion scope="dialog" message={submitError} kind="error" />}
       <div className="composer-footer-row">
         <PathField className="composer-destination" label={t('composer.destination')} options={directoryOptions} value={destination ?? downloadDirectory ?? ''}
-          onChange={setDestination} onBrowse={browseDirectory ? () => void chooseDirectory() : undefined} disabled={submitting} />
+          onChange={setDestination} onBrowse={browseDirectory || preview ? () => void chooseDirectory() : undefined} disabled={preview || submitting} />
         <div className="composer-actions">
           <button type="button" className="vd-secondary" disabled={submitting} onClick={requestClose}>{t('dialog.cancel')}</button>
           <div className="composer-start-split" ref={splitRef} data-split={privacyEnabled || undefined}>
-            <button type="button" className="vd-primary" disabled={!canSubmit || submitting} onClick={() => void submit()}>
+            <button type="button" className="vd-primary" data-guide-anchor="start" disabled={!canSubmit || submitting} onClick={() => void submit()}>
               {submitting ? t('download.submitting') : t('composer.start')}
             </button>
             {privacyEnabled && <button type="button" className="vd-primary composer-start-options" ref={startMenu.triggerRef}

@@ -362,7 +362,11 @@ export function App() {
   const [authorizationDescriptor, setAuthorizationDescriptor] = useState<ProviderDescriptor | null>(null);
   const authorizationRequest = useRef<{ resolve(): void; reject(error: Error): void } | null>(null);
   const [authorizedAccount, setAuthorizedAccount] = useState<CloudAccount | null>(null);
-  const dismissGuide = () => { setGuideVisible(false); try { window.localStorage.setItem(guideDismissedKey, 'true'); } catch { /* session still works */ } };
+  function dismissGuide() {
+    setGuideVisible(false);
+    try { window.localStorage.setItem(guideDismissedKey, 'true'); } catch { /* session still works */ }
+  }
+
   async function authorizeDraftProvider(provider: CloudProvider): Promise<void> {
     const descriptor = (await cloudApi.getCloudProviderCatalog()).find(item => item.provider === provider && item.account);
     if (!descriptor) throw new Error(t('ui.workspace.authorizationUnavailable'));
@@ -481,6 +485,11 @@ export function App() {
   tasksRef.current = tasks;
   settingsRef.current = settings;
   const duplicate = duplicateQueue[0] ?? null;
+  // A real request from the launcher or browser takes priority over a preview.
+  const guideInterrupted = newDownloadOpen || !!headerPanel || !!confirmation || !!duplicate;
+  useEffect(() => {
+    if (guideInterrupted) setGuideVisible(false);
+  }, [guideInterrupted]);
   const selectionActions = resolveSelectionToolbarActions(visibleTasks, selectedTaskIds, {
     privacyEnabled: settings.privacyDownloadEnabled === true,
     manualProxyAvailable: hasManualProxy(settings.proxy),
@@ -1802,7 +1811,6 @@ export function App() {
             <button aria-label={t('window.maximizeRestore')} title={t('window.maximizeRestore')} onClick={() => void runWindowAction('maximize')}><Icon name="maximize" size={14} /></button>
             <button className="window-close" aria-label={t('dialog.close')} title={t('dialog.close')} onClick={() => void runWindowAction('hide')}><Icon name="close" size={14} /></button>
           </div>
-          {guideVisible && !newDownloadOpen && headerPanel !== 'search' && <GettingStarted onDismiss={dismissGuide} />}
         </header>
         <StartupNotice onNotice={message => downloadFeedback.publish(message, 'error')} />
         <div className="workspace-content">
@@ -1895,12 +1903,18 @@ export function App() {
         onRestartMissing={() => void resolveDuplicate('restart_missing')}
         onClose={() => dismissDuplicate(duplicate.task.id)}
       />}
-      <NewDownloadDialog open={newDownloadOpen} showGuide={guideVisible} onDismissGuide={dismissGuide} inputRequestId={inputRequestId} onAuthorize={authorizeDraftProvider} placement="modal" initialInput={newDownloadInput} initialVideos={preparedVideos} browserShareSignals={browserShareSignals} onScan={scanDownloadInputs} onParse={(input, accessCode, probeVideo, network) => network ? parseDownload(input, accessCode, true, probeVideo, network) : probeVideo !== undefined ? parseDownload(input, accessCode, true, probeVideo) : parseDownload(input, accessCode, true)} onDiscardPrepared={discardPreparedDownload} onSubmitBatch={submitPreparedBatch} downloadDirectory={effectiveDownloadDirectory(settings)}
+      <NewDownloadDialog open={newDownloadOpen} inputRequestId={inputRequestId} onAuthorize={authorizeDraftProvider} placement="modal" initialInput={newDownloadInput} initialVideos={preparedVideos} browserShareSignals={browserShareSignals} onScan={scanDownloadInputs} onParse={(input, accessCode, probeVideo, network) => network ? parseDownload(input, accessCode, true, probeVideo, network) : probeVideo !== undefined ? parseDownload(input, accessCode, true, probeVideo) : parseDownload(input, accessCode, true)} onDiscardPrepared={discardPreparedDownload} onSubmitBatch={submitPreparedBatch} downloadDirectory={effectiveDownloadDirectory(settings)}
         directoryOptions={directoryOptions}
         browseDirectory={browseDownloadDirectory} privacyEnabled={settings.privacyDownloadEnabled ?? false} onClose={() => { setNewDownloadOpen(false); }} />
       {detailsTask && <TaskDetailsDialog key={detailsTask.id} task={detailsTask} disabled={taskIsBeingDeleted(detailsTask.id)} onApplyFileSelection={applyDetailFileSelection} onClose={() => setDetailsTaskId(null)} />}
       {pendingPurgeTasks.length > 0 && <RemoveTaskDialog taskNames={pendingPurgeTasks.map(displayTaskName)} onConfirm={(deleteFiles) => void confirmTaskRemoval(deleteFiles)} onClose={() => setPendingPurgeTaskIds(null)} />}
 
+      {guideVisible && !guideInterrupted &&
+        <GettingStarted downloadDirectory={effectiveDownloadDirectory(settings)} onDismiss={dismissGuide}
+          onShowDrives={show => {
+            if (show) setCloudPage('management');
+            setView(show ? 'cloud' : 'downloads');
+          }} />}
     </main></TooltipProvider>
   );
 }

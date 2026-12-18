@@ -84,13 +84,37 @@ body:has(.native-windows-frame) { clip-path: none; }
 .workspace-feedback .vd-status-header .vd-icon-button { width: 20px; height: 20px; }
 .workspace-feedback .cloud-authorization-continuation { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
 .workspace-header[data-native-window-drag] .workspace-feedback button { app-region: no-drag; }
-.getting-started { position: absolute; z-index: 3; top: calc(100% - 6px); right: 26px; width: 296px; max-width: calc(100% - 24px); padding: 16px; border: 1px solid var(--vd-line); border-radius: 12px; background: var(--vd-paper); color: var(--vd-text); box-shadow: 0 8px 24px rgb(20 35 48 / .14); }
-.getting-started::before { content: ''; position: absolute; top: -5px; right: 50px; width: 8px; height: 8px; background: var(--vd-paper); border-top: 1px solid var(--vd-line); border-left: 1px solid var(--vd-line); transform: rotate(45deg); }
-.guide-eyebrow { display: block; margin-bottom: 6px; font-size: 11px; color: var(--vd-muted); }
-.getting-started h2 { margin: 0; font-size: 13px; line-height: 1.5; font-weight: 600; }
-.getting-started p { margin: 6px 0 0; font-size: 12px; line-height: 1.65; color: var(--vd-muted); }
-.getting-started footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; font-size: 11px; color: var(--vd-muted); }
-.getting-started button { min-height: 28px; padding: 2px 0; border: 0; background: transparent; color: var(--vd-accent); font-size: 11px; }
+/* The guide floats above both the workspace and the preview dialogs. */
+.guide-overlay {
+  position: fixed; inset: 0; z-index: var(--vd-layer-tooltip); overflow: hidden;
+  app-region: no-drag; color: var(--vd-text); font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+}
+.guide-highlight {
+  position: absolute; border-radius: 10px; outline: 2px solid var(--vd-accent);
+  box-shadow: 0 0 0 100vmax rgb(15 27 39 / .24);
+}
+.vd-cloud-account-row:has([data-guide-active]) { background: var(--vd-list-hover); }
+.vd-cloud-account-actions:has([data-guide-active]) { opacity: 1; }
+.vd-cloud-account-size:has([data-guide-active]) .vd-cloud-size-placeholder { visibility: hidden; }
+.guide-tip {
+  position: absolute; box-sizing: border-box; width: 300px; padding: 16px;
+  background: var(--vd-paper); border: 1px solid var(--vd-line); border-radius: 12px;
+  box-shadow: 0 10px 32px rgb(15 27 39 / .18), 0 2px 5px rgb(15 27 39 / .07);
+}
+.guide-tip::before {
+  content: ''; position: absolute; width: 12px; height: 12px; background: inherit;
+  border-left: 1px solid var(--vd-line); border-top: 1px solid var(--vd-line);
+  left: var(--arrow-x); top: 0; transform: translate(-50%, -50%) rotate(45deg);
+}
+.guide-tip[data-side="above"]::before { top: 100%; transform: translate(-50%, -50%) rotate(225deg); }
+.guide-tip[data-side="right"]::before { top: 50%; left: 0; transform: translate(-50%, -50%) rotate(-45deg); }
+.guide-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.guide-heading h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.guide-heading span { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--vd-accent); white-space: nowrap; }
+.guide-tip p { margin: 6px 0 16px; white-space: pre-line; line-height: 1.6; color: var(--vd-muted); }
+.guide-tip footer { display: flex; justify-content: flex-end; align-items: center; gap: 16px; }
+.guide-tip .guide-skip { margin-inline-end: auto; color: var(--vd-muted); }
+.guide-tip .vd-primary { min-height: 30px; gap: 4px; }
 .vd-modal-backdrop:has(.task-search-dialog) { align-items: start; padding-top: 66px; }
 .task-search-dialog { width: min(100%,570px); background: transparent; border: 0; border-radius: 0; box-shadow: none; backdrop-filter: none; overflow: visible; }
 .task-search-dialog > .vd-dialog-header { display: none; }
@@ -177,7 +201,6 @@ html:is([data-theme="black"], [data-theme="graphite"], [data-theme="emerald"], [
 .v009-workspace .queue-area { scrollbar-gutter: stable; }
 .workspace-feedback { position: fixed; inset: auto 24px 16px auto; height: auto; width: max-content; max-width: min(660px, calc(100% - 210px)); z-index: 12; }
 .workspace-feedback .vd-status-header:not([data-empty]) { height: auto; min-height: 36px; padding: 8px 10px 8px 14px; border: 1px solid var(--vd-line); border-radius: 6px; background: var(--vd-paper); pointer-events: auto; }
-.getting-started { top: 102px; }
 
 .workspace-top-actions .open-new:enabled,
 .composer-start-split > .vd-primary:enabled {
