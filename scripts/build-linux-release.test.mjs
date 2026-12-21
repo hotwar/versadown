@@ -41,9 +41,48 @@ for (const [kind, name] of [['deb', 'VersaDown_0.1.0_amd64.deb'], ['rpm', 'Versa
   const folder = path.join(root, 'release', 'bundle', kind);
   fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(path.join(folder, name), kind + '-payload');
+  if (kind !== 'appimage') continue;
+  const app = path.join(folder, 'VersaDown.AppDir');
+  const lib = path.join(app, 'usr/lib');
+  const bin = path.join(lib, 'VersaDown/binaries');
+  fs.mkdirSync(bin, {recursive:true});
+  fs.writeFileSync(path.join(app, 'AppRun'), '#!/bin/sh', {mode:0o755});
+  fs.writeFileSync(path.join(bin, 'aria2-next-x86_64-unknown-linux-gnu'), 'rewritten ELF');
+  fs.writeFileSync(path.join(lib, 'libwayland-other.so.1'), 'keep');
+  for (const kind of ['client', 'server', 'cursor', 'egl']) {
+    const base = 'libwayland-' + kind + '.so';
+    fs.writeFileSync(path.join(lib, base + '.0'), 'old');
+    fs.symlinkSync(base + '.0', path.join(lib, base));
+  }
 }
 `);
   chmodSync(fakePnpm, 0o755);
+  const plugin = join(root, 'cache/tauri/linuxdeploy-plugin-appimage.AppImage');
+  mkdirSync(dirname(plugin), { recursive: true });
+  // Simulate the output plugin and the AppImage runtime independently. A bad
+  // output must be caught even when the input AppDir was correct.
+  writeFileSync(plugin, `#!/usr/bin/env bash
+set -eu
+[[ "$ARCH" == x86_64 && "$APPIMAGE_EXTRACT_AND_RUN" == 1 && "$1" == --appdir ]]
+lib="$2/usr/lib"
+[[ "$(cat "$lib/libwayland-other.so.1")" == keep ]]
+for kind in client server cursor egl; do
+  [[ ! -e "$lib/libwayland-$kind.so.0" && ! -L "$lib/libwayland-$kind.so" ]]
+done
+cat > "$LDAI_OUTPUT" <<'EOF'
+#!/usr/bin/env bash
+set -e
+[[ "$1" == --appimage-extract && -z "$APPIMAGE_EXTRACT_AND_RUN" ]]
+cp -R "$FIXTURE_ROOT/.tools/linux-release-target/release/bundle/appimage/VersaDown.AppDir" squashfs-root
+engine=squashfs-root/usr/lib/VersaDown/binaries/aria2-next-x86_64-unknown-linux-gnu
+case "$FAULT" in
+  engine) echo corrupt > "$engine" ;;
+  mode) chmod -x "$engine" ;;
+  library) ln -s missing squashfs-root/usr/lib/libwayland-client.so.0 ;;
+esac
+EOF
+chmod +x "$LDAI_OUTPUT"
+`, { mode: 0o755 });
   writeFileSync(fakeUname, `#!/usr/bin/env bash
 case "$1" in
   -s) echo Linux ;;
@@ -59,7 +98,8 @@ function runFixture({ root, script }, extraEnv = {}) {
   return spawnSync('bash', [script], {
     cwd: root,
     encoding: 'utf8',
-    env: { ...process.env, ...extraEnv, FIXTURE_ROOT: root, PATH: `${join(root, 'bin')}:${process.env.PATH}` },
+    env: { ...process.env, ...extraEnv, FIXTURE_ROOT: root, XDG_CACHE_HOME: join(root, 'cache'),
+      APPIMAGE_EXTRACT_AND_RUN: '1', PATH: `${join(root, 'bin')}:${process.env.PATH}` },
   });
 }
 
@@ -75,7 +115,7 @@ test('builds only Linux bundles and publishes all packages with valid checksums'
   const appImage = 'VersaDown_0.1.0_amd64.AppImage';
   assert.equal(readFileSync(join(output, deb), 'utf8'), 'deb-payload');
   assert.equal(readFileSync(join(output, rpm), 'utf8'), 'rpm-payload');
-  assert.equal(readFileSync(join(output, appImage), 'utf8'), 'appimage-payload');
+  assert.match(readFileSync(join(output, appImage), 'utf8'), /--appimage-extract/);
   // sha256sum localizes its verdict ("成功" on zh_CN); pin the C locale.
   const checksum = spawnSync('sha256sum', ['--check', 'SHA256SUMS'], {
     cwd: output,
@@ -87,6 +127,16 @@ test('builds only Linux bundles and publishes all packages with valid checksums'
   assert.match(checksum.stdout, /VersaDown-0\.1\.0-1\.x86_64\.rpm: OK/);
   assert.match(checksum.stdout, /VersaDown_0\.1\.0_amd64\.AppImage: OK/);
 });
+
+for (const fault of ['engine', 'mode', 'library']) {
+  test(`rejects a repacked AppImage with a broken ${fault} before publishing`, (t) => {
+    const fixture = createFixture(t);
+    const result = runFixture(fixture, { FAULT: fault });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, fault === 'library' ? /Wayland library/ : /AppImage aria2/);
+    assert.equal(existsSync(join(fixture.root, 'artifacts/linux/SHA256SUMS')), false);
+  });
+}
 
 test('rejects incomplete bundles even if an older AppImage is present', (t) => {
   const fixture = createFixture(t);
