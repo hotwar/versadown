@@ -157,6 +157,59 @@ async function assertSidebarTopLight(page) {
   assert.ok(brightness(above) > brightness(below), 'the reflection above the sidebar wordmark is visible');
 }
 
+async function verifyWinterScene(page, width) {
+  const shell = page.locator('.app-shell');
+  const sky = page.locator('.vd-winter-sky');
+  const side = page.locator('.vd-side-flurries');
+  const lamps = page.locator('.vd-lamp');
+  const settings = page.getByRole('button', { name: '设置', exact: true });
+  const palette = page.getByRole('radio', { name: '羊年瑞雪' });
+  const buttons = await geometry(page.locator('.workspace-top-actions'));
+  await palette.click();
+  await sky.waitFor();
+  await page.mouse.move(3, 3);
+  assert.equal(await palette.getAttribute('aria-checked'), 'true');
+  assert.equal(await page.locator('.vd-blossoms').isVisible(), false);
+  assert.equal(await shell.getAttribute('data-snow-running'), null);
+  assert.equal(await page.locator('.vd-winter-eyes').evaluate(e => getComputedStyle(e).animationPlayState), 'paused');
+  await page.screenshot({ path: path.join(artifacts, `snow-${width}-settings.png`) });
+  await page.getByRole('button', { name: '收起设置' }).click();
+  await page.getByRole('button', { name: '下载任务', exact: true }).click();
+  await page.mouse.move(3, 3);
+  assert.deepEqual(await geometry(page.locator('.workspace-top-actions')), buttons);
+  assert.deepEqual(await geometry(sky), { x: 170, y: 0, width: width - 170, height: 104 });
+  assert.equal((await geometry(side)).height, 640);
+  assert.equal((await geometry(page.locator('.vd-wool'))).height, 148);
+  assert.equal(await lamps.count(), 2);
+  assert.equal(await page.locator('.vd-blossoms').isVisible(), true);
+  for (const layer of [side, sky.locator('canvas')]) {
+    assert.ok(await layer.evaluate(canvas => getComputedStyle(canvas).pointerEvents === 'none' &&
+      canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some(value => value > 0)));
+  }
+  await page.screenshot({ path: path.join(artifacts, `snow-${width}-queue.png`) });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.locator('.app-shell[data-snow-running]').waitFor();
+  assert.equal(await lamps.first().evaluate(e => getComputedStyle(e).animationPlayState), 'running');
+  const initial = await side.evaluate(canvas => canvas.toDataURL());
+  await page.waitForFunction(frame => document.querySelector('.vd-side-flurries').toDataURL() !== frame, initial);
+  await page.evaluate(() => window.__VD_VISUAL_FIXTURE__.setManagerVisible(false));
+  assert.equal(await shell.getAttribute('data-snow-running'), null);
+  assert.equal(await lamps.first().evaluate(e => getComputedStyle(e).animationPlayState), 'paused');
+  await page.evaluate(() => window.__VD_VISUAL_FIXTURE__.setManagerVisible(true));
+  await page.locator('.app-shell[data-snow-running]').waitFor();
+  await page.getByRole('button', { name: '我的网盘', exact: true }).click();
+  assert.equal(await page.locator('.vd-blossoms').isVisible(), true);
+  await page.getByRole('button', { name: '关于', exact: true }).click();
+  assert.equal(await page.locator('.vd-blossoms').isVisible(), false);
+  await settings.click();
+  await page.locator('[data-theme-value="silver"]').click();
+  await sky.waitFor({ state: 'detached' });
+  assert.equal(await side.count(), 0);
+  assert.equal(await shell.getAttribute('data-snow-running'), null);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  console.log(`PASS snow ${width}×640 · artwork, motion preferences, navigation and cleanup`);
+}
+
 async function verify(page, url, { theme, width }) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -486,8 +539,9 @@ async function verify(page, url, { theme, width }) {
 
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await assertContinuousWorkspaceSurface(page);
+  if (theme === 'silver') await verifyWinterScene(page, width);
   if (theme === 'silver' && width === 960) {
-    for (const swatch of await page.locator('.vd-theme-swatches [data-theme-value]').all()) {
+    for (const swatch of await page.locator('.vd-theme-swatches [data-theme-value]:not([data-theme-value="snow"])').all()) {
       await swatch.click();
       await page.mouse.move(3, 3);
       await assertContinuousWorkspaceSurface(page);
@@ -519,7 +573,7 @@ let browser;
 (async () => {
   const { createServer } = await import('vite');
   await fs.mkdir(artifacts, { recursive: true });
-  server = await createServer({ root, server: { host: '127.0.0.1', port: 0 } });
+  server = await createServer({ root, server: { host: '127.0.0.1', port: 0, strictPort: false } });
   await server.listen();
   const url = `http://127.0.0.1:${server.httpServer.address().port}`;
   browser = await chromium.launch({ channel: process.env.VERSADOWN_BROWSER_CHANNEL || 'chrome', headless: true });

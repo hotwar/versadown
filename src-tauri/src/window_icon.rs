@@ -190,6 +190,10 @@ fn set_pixel(pixels: &mut [u8], x: u32, y: u32, color: Rgb) {
 }
 
 pub(crate) fn rasterize_icon(theme: &str) -> Vec<u8> {
+    if theme == "snow" {
+        // V021 supplies a complete winter mark, including its snow cap and scarf.
+        return tauri::include_image!("icons/glacier-256.png").rgba().to_vec();
+    }
     let palette = palette_for(theme);
     let mut pixels = vec![0; (ICON_SIZE * ICON_SIZE * 4) as usize];
     // The same cropped drawing bounds used by FloatingLauncher. Coordinates
@@ -387,6 +391,16 @@ mod tests {
             max_x - min_x >= 220,
             "window artwork must not retain export-side padding"
         );
+    }
+
+    #[test]
+    fn snow_uses_the_glacier_artwork_at_native_icon_size() {
+        let icon = rasterize_icon("snow");
+        assert_eq!(icon.len(), (ICON_SIZE * ICON_SIZE * 4) as usize);
+        assert_eq!(icon[3], 0);
+        let pixels = || icon.chunks_exact(4).filter(|p| p[3] == 255);
+        assert!(pixels().any(|p| p[0] > 180 && p[1] < 80 && p[2] < 80));
+        assert!(pixels().any(|p| p[2] > 150 && p[0] < 80));
     }
 
     #[test]

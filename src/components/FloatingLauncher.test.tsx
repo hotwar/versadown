@@ -1,20 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { vi } from 'vitest';
-
-const theme = vi.hoisted(() => ({
-  resolved: 'light' as 'light' | 'dark',
-  listeners: new Set<() => void>(),
-}));
-
-vi.mock('../lib/theme', () => ({
-  getResolvedTheme: () => theme.resolved,
-  subscribeTheme: (listener: () => void) => {
-    theme.listeners.add(listener);
-    return () => theme.listeners.delete(listener);
-  },
-}));
-
+import { beforeEach, vi } from 'vitest';
+import { setThemeMode } from '../lib/theme';
 import { FloatingLauncher } from './FloatingLauncher';
+
+beforeEach(() => setThemeMode('silver'));
 
 it('keeps a single left click compact and does not render a new-task dialog', () => {
   const onActivateTaskList = vi.fn();
@@ -87,18 +76,27 @@ it('uses the staged torrent once when Finder also supplies its file URL', async 
 });
 
 it('starts dragging after pointer movement without activating the task list', () => {
+  setThemeMode('snow');
   const onDragStart = vi.fn();
   const onDragMove = vi.fn();
+  const onDragEnd = vi.fn();
   const onActivateTaskList = vi.fn();
-  render(<FloatingLauncher onActivateTaskList={onActivateTaskList} onDragStart={onDragStart} onDragMove={onDragMove} />);
+  render(<FloatingLauncher onActivateTaskList={onActivateTaskList} onDragStart={onDragStart} onDragMove={onDragMove} onDragEnd={onDragEnd} />);
   const trigger = screen.getByRole('button', { name: '打开下载输入' });
+  const target = trigger.closest('.launcher-interaction-target');
 
   fireEvent.mouseDown(trigger, { button: 0, clientX: 10, clientY: 10, screenX: 100, screenY: 200 });
+  fireEvent.mouseMove(trigger, { buttons: 1, screenX: 103, screenY: 200 });
+  expect(target).not.toHaveAttribute('data-moving');
   fireEvent.mouseMove(trigger, { buttons: 1, clientX: 2, clientY: 6, screenX: 108, screenY: 206 });
+  expect(target).toHaveAttribute('data-moving');
+  fireEvent.mouseUp(trigger, { button: 0, screenX: 109, screenY: 207 });
+  expect(target).not.toHaveAttribute('data-moving');
   fireEvent.click(trigger);
 
   expect(onDragStart).toHaveBeenCalledWith({ x: 100, y: 200 }, { x: 10, y: 10 });
   expect(onDragMove).toHaveBeenCalledWith({ x: 108, y: 206 });
+  expect(onDragEnd).toHaveBeenCalledWith({ x: 109, y: 207 });
   expect(onActivateTaskList).not.toHaveBeenCalled();
 });
 
@@ -112,8 +110,27 @@ it('opens the launcher context menu on right click without a new-task dialog', (
   expect(screen.queryByRole('dialog', { name: '新建下载' })).not.toBeInTheDocument();
 });
 
+it('clears the raised icon on lost pointer capture and finishes at the last known position', () => {
+  setThemeMode('snow');
+  const onDragEnd = vi.fn();
+  render(<FloatingLauncher onDragEnd={onDragEnd} />);
+  const trigger = screen.getByRole('button', { name: '打开下载输入' });
+  const target = trigger.closest('.launcher-interaction-target');
+  const pointer = (type: string, screenX: number, screenY: number) =>
+    fireEvent(trigger, Object.assign(new MouseEvent(type, { bubbles: true, screenX, screenY }), { pointerId: 3 }));
+
+  pointer('pointerdown', 100, 200);
+  pointer('pointermove', 110, 210);
+  expect(target).toHaveAttribute('data-moving');
+  pointer('lostpointercapture', 0, 0);
+  pointer('pointerup', 0, 0);
+  expect(target).not.toHaveAttribute('data-moving');
+  expect(onDragEnd).toHaveBeenCalledOnce();
+  expect(onDragEnd).toHaveBeenCalledWith({ x: 110, y: 210 });
+});
+
 it('uses the packaged dark artwork in dark theme', () => {
-  theme.resolved = 'dark';
+  setThemeMode('black');
   render(<FloatingLauncher />);
 
   const trigger = screen.getByRole('button', { name: '打开下载输入' });
@@ -122,21 +139,32 @@ it('uses the packaged dark artwork in dark theme', () => {
 });
 
 it('switches the launcher graphic when the theme changes', () => {
-  theme.resolved = 'light';
   render(<FloatingLauncher />);
 
   const trigger = screen.getByRole('button', { name: '打开下载输入' });
   expect(trigger).toHaveAttribute('data-icon-variant', 'light');
-  act(() => {
-    theme.resolved = 'dark';
-    theme.listeners.forEach((listener) => listener());
-  });
+  act(() => setThemeMode('forest'));
   expect(trigger).toHaveAttribute('data-icon-variant', 'dark');
   expect(trigger.querySelector('img.launcher-mark')).toHaveAttribute('src', expect.stringContaining('dark_mint.svg'));
 });
 
+it('switches between light palettes across windows without replacing the 64px launcher', () => {
+  render(<FloatingLauncher />);
+  const trigger = screen.getByRole('button', { name: '打开下载输入' });
+  const mark = trigger.querySelector('img.launcher-mark');
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'theme-mode', newValue: 'snow' })); });
+  expect(trigger).toHaveAttribute('data-icon-variant', 'snow');
+  expect(mark).toHaveAttribute('src', expect.stringContaining('glacier.svg'));
+  expect(mark).toHaveAttribute('width', '64');
+  expect(mark).toHaveAttribute('height', '64');
+  expect(mark).toHaveAttribute('draggable', 'false');
+
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'theme-mode', newValue: 'mint' })); });
+  expect(trigger).toHaveAttribute('data-icon-variant', 'light');
+  expect(mark).toHaveAttribute('src', expect.stringContaining('mint_white.svg'));
+});
+
 it('renders packaged artwork instead of an inline SVG for the light launcher', () => {
-  theme.resolved = 'light';
   render(<FloatingLauncher />);
 
   const trigger = screen.getByRole('button', { name: '打开下载输入' });
@@ -145,7 +173,6 @@ it('renders packaged artwork instead of an inline SVG for the light launcher', (
 });
 
 it('keeps the 64px packaged light artwork inside the launcher target', () => {
-  theme.resolved = 'light';
   render(<FloatingLauncher />);
 
   const trigger = screen.getByRole('button', { name: '打开下载输入' });

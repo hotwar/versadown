@@ -1,11 +1,19 @@
 import { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, PointerEvent, useRef, useState, useSyncExternalStore } from 'react';
 import darkMintIcon from '../assets/launcher/dark_mint.svg';
+import glacierIcon from '../assets/launcher/glacier.svg';
 import mintWhiteIcon from '../assets/launcher/mint_white.svg';
-import { getResolvedTheme, subscribeTheme } from '../lib/theme';
+import { getResolvedTheme, getResolvedThemeId, subscribeTheme } from '../lib/theme';
 import type { ScanDownloadResult } from '../lib/types';
 import { t } from '../i18n';
 
 export type LauncherPointerPosition = { x: number; y: number };
+
+interface LauncherDrag {
+  id: number;
+  origin: LauncherPointerPosition;
+  grabOffset: LauncherPointerPosition;
+  lastMove?: LauncherPointerPosition;
+}
 
 interface FloatingLauncherProps {
   onScan?(input: string): Promise<ScanDownloadResult[]>;
@@ -40,52 +48,66 @@ function isTorrentFile(file: File): boolean {
   return file.name.trim().toLocaleLowerCase().endsWith('.torrent');
 }
 
-function LauncherMark({ theme }: { theme: 'light' | 'dark' }) {
+const launcherIcons = { light: mintWhiteIcon, dark: darkMintIcon, snow: glacierIcon };
+
+function getLauncherVariant(): keyof typeof launcherIcons {
+  return getResolvedThemeId() === 'snow' ? 'snow' : getResolvedTheme();
+}
+
+function LauncherMark({ variant }: { variant: keyof typeof launcherIcons }) {
   // WebKitGTK composites an external SVG resource correctly in a transparent
-  // window, whereas this complex inline SVG (gradients + clip paths) is not
-  // painted there. These are the same themed assets as the visible main mark.
-  return <img className="launcher-mark" src={theme === 'dark' ? darkMintIcon : mintWhiteIcon} alt="" aria-hidden="true" width={64} height={64} draggable={false} />;
+  // window, whereas inline SVG with gradients and clip paths can disappear.
+  return <img className="launcher-mark" src={launcherIcons[variant]} alt="" aria-hidden="true" width={64} height={64} draggable={false} />;
 }
 
 export function FloatingLauncher({ onScan, onActivateTaskList, onDroppedInput, onStageDroppedTorrent, onDragStart, onDragMove, onDragEnd, onPrimaryClick, onContextMenu }: FloatingLauncherProps) {
-  const dragOrigin = useRef<{ x: number; y: number } | null>(null);
-  const dragGrabOffset = useRef<LauncherPointerPosition>();
-  const dragPointerId = useRef<number | null>(null);
-  const dragging = useRef(false);
+  const drag = useRef<LauncherDrag | null>(null);
+  const [moving, setMoving] = useState(false);
   const suppressClick = useRef(false);
-  const resolvedTheme = useSyncExternalStore(subscribeTheme, getResolvedTheme, getResolvedTheme);
+  const variant = useSyncExternalStore(subscribeTheme, getLauncherVariant, getLauncherVariant);
   const dropInFlight = useRef(false);
   const [dropTarget, setDropTarget] = useState(false);
 
+  function beginDrag(event: ReactMouseEvent<HTMLDivElement>, id: number) {
+    drag.current = { id, origin: screenPointerPosition(event), grabOffset: { x: event.clientX, y: event.clientY } };
+    setMoving(false);
+    suppressClick.current = false;
+  }
+
   function beginPointer(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
-    dragOrigin.current = screenPointerPosition(event);
-    dragGrabOffset.current = { x: event.clientX, y: event.clientY };
-    dragPointerId.current = event.pointerId;
-    dragging.current = false;
-    suppressClick.current = false;
+    beginDrag(event, event.pointerId);
     try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* synthetic events have no native pointer */ }
   }
 
-  function movePointer(event: PointerEvent<HTMLDivElement>) {
-    const origin = dragOrigin.current;
-    if (!origin || dragPointerId.current !== event.pointerId) return;
+  function moveDrag(event: ReactMouseEvent<HTMLDivElement>, pointerId: number) {
+    const active = drag.current;
+    if (!active || active.id !== pointerId) return;
     const pointer = screenPointerPosition(event);
-    if (!dragging.current) {
-      if (Math.hypot(pointer.x - origin.x, pointer.y - origin.y) < dragThreshold) return;
-      dragging.current = true;
+    if (!active.lastMove) {
+      if (Math.hypot(pointer.x - active.origin.x, pointer.y - active.origin.y) < dragThreshold) return;
+      setMoving(true);
       suppressClick.current = true;
-      onDragStart?.(origin, dragGrabOffset.current);
+      onDragStart?.(active.origin, active.grabOffset);
     }
+    active.lastMove = pointer;
     onDragMove?.(pointer);
   }
 
+  function endDrag(event: ReactMouseEvent<HTMLDivElement>, pointerId: number) {
+    const active = drag.current;
+    if (!active || active.id !== pointerId) return;
+    drag.current = null;
+    if (active.lastMove) {
+      setMoving(false);
+      // A lost capture can arrive with zeroed screen coordinates.
+      onDragEnd?.(event.type === 'mouseup' || event.type === 'pointerup' ? screenPointerPosition(event) : active.lastMove);
+    }
+  }
+
   function endPointer(event: PointerEvent<HTMLDivElement>) {
-    if (dragPointerId.current !== event.pointerId) return;
-    if (dragging.current) onDragEnd?.(screenPointerPosition(event));
-    dragging.current = false;
-    dragOrigin.current = null;
-    dragPointerId.current = null;
+    if (drag.current?.id !== event.pointerId) return;
+    endDrag(event, event.pointerId);
     try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* pointer may already be released */ }
   }
 
@@ -94,38 +116,11 @@ export function FloatingLauncher({ onScan, onActivateTaskList, onDroppedInput, o
   // keeps mouse-only runtimes (including the lightweight DOM test environment)
   // functional without weakening the captured production path.
   function beginMouseFallback(event: ReactMouseEvent<HTMLDivElement>) {
-    if (dragPointerId.current !== null || event.button !== 0) return;
-    dragOrigin.current = screenPointerPosition(event);
-    dragGrabOffset.current = { x: event.clientX, y: event.clientY };
-    dragPointerId.current = -1;
-    dragging.current = false;
-    suppressClick.current = false;
-  }
-
-  function moveMouseFallback(event: ReactMouseEvent<HTMLDivElement>) {
-    if (dragPointerId.current !== -1) return;
-    const origin = dragOrigin.current;
-    if (!origin) return;
-    const pointer = screenPointerPosition(event);
-    if (!dragging.current) {
-      if (Math.hypot(pointer.x - origin.x, pointer.y - origin.y) < dragThreshold) return;
-      dragging.current = true;
-      suppressClick.current = true;
-      onDragStart?.(origin, dragGrabOffset.current);
-    }
-    onDragMove?.(pointer);
-  }
-
-  function endMouseFallback(event: ReactMouseEvent<HTMLDivElement>) {
-    if (dragPointerId.current !== -1) return;
-    if (dragging.current) onDragEnd?.(screenPointerPosition(event));
-    dragging.current = false;
-    dragOrigin.current = null;
-    dragPointerId.current = null;
+    if (drag.current || event.button !== 0) return;
+    beginDrag(event, -1);
   }
 
   function clearSuppressedClick() {
-    dragOrigin.current = null;
     if (suppressClick.current) {
       suppressClick.current = false;
       return;
@@ -134,7 +129,6 @@ export function FloatingLauncher({ onScan, onActivateTaskList, onDroppedInput, o
   }
 
   function activateTaskList() {
-    dragOrigin.current = null;
     if (suppressClick.current) return;
     void onActivateTaskList?.();
   }
@@ -180,13 +174,15 @@ export function FloatingLauncher({ onScan, onActivateTaskList, onDroppedInput, o
     <>
       <div
         className={`launcher-interaction-target${dropTarget ? ' launcher-drop-target' : ''}`}
+        data-moving={moving || undefined}
         onPointerDown={beginPointer}
-        onPointerMove={movePointer}
+        onPointerMove={(event) => moveDrag(event, event.pointerId)}
         onPointerUp={endPointer}
         onPointerCancel={endPointer}
+        onLostPointerCapture={endPointer}
         onMouseDown={beginMouseFallback}
-        onMouseMove={moveMouseFallback}
-        onMouseUp={endMouseFallback}
+        onMouseMove={(event) => moveDrag(event, -1)}
+        onMouseUp={(event) => endDrag(event, -1)}
         onDragEnter={beginDrop}
         onDragOver={beginDrop}
         onDragLeave={leaveDrop}
@@ -195,12 +191,11 @@ export function FloatingLauncher({ onScan, onActivateTaskList, onDroppedInput, o
         onDoubleClick={activateTaskList}
         onContextMenu={(event) => {
           event.preventDefault();
-          dragOrigin.current = null;
           onContextMenu?.();
         }}
       >
-        <button className="launcher-trigger" data-size="64" data-icon-variant={resolvedTheme} aria-label={t('launcher.openDownloadInput')}>
-          <LauncherMark theme={resolvedTheme} />
+        <button className="launcher-trigger" data-size="64" data-icon-variant={variant} aria-label={t('launcher.openDownloadInput')}>
+          <LauncherMark variant={variant} />
         </button>
       </div>
     </>

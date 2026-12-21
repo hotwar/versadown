@@ -1,0 +1,121 @@
+/* V021 · 羊年瑞雪. The red action color is independent of selection blue. */
+html[data-theme="snow"] {
+  --vd-row-selection: color-mix(in srgb, #2482bd 26%, var(--vd-paper));
+}
+
+[data-theme="snow"] .workspace-sidebar {
+  isolation: isolate;
+  --vd-muted: #29475e;
+  --vd-glass-fill: linear-gradient(155deg, #ffffffdc, #f6fbff91);
+  --vd-glass-shadow: 0 3px 8px #214c7617;
+  --vd-accent: #0a4f75;
+  backdrop-filter: none;
+}
+[data-theme="snow"] .workspace-sidebar :is(.brand, nav, .nav-about) { position: relative; z-index: 2; }
+[data-theme="snow"] .workspace-sidebar .brand > svg { color: #143852; }
+[data-theme="snow"] .workspace-sidebar .nav-about { flex: none; background: linear-gradient(#edf7fd, #f6fbff); color: #345671; }
+[data-theme="snow"] .workspace-sidebar .nav-about:is(:hover, [aria-current]) { background: #fff; }
+[data-theme="snow"] .workspace-sidebar nav { flex: 0 1 auto; }
+[data-theme="snow"] .workspace-sidebar .nav-branch button { color: #203f58; }
+
+/* Decorations are behind all interactive surfaces, including the native drag region. */
+.vd-winter { display: block; pointer-events: none; user-select: none; overflow: hidden; }
+.vd-winter-land { position: relative; flex: 1 0 0; min-height: 0; container-type: size; }
+.workspace-sidebar .vd-winter-land svg { position: absolute; bottom: 0; left: 0; width: 100%; }
+.workspace-sidebar .vd-winter-land .vd-ranges {
+  height: 276px;
+  mask-image: linear-gradient(to top, #000 max(0px, 100cqh - 36px), transparent 100cqh);
+}
+.workspace-sidebar .vd-winter-land .vd-wool { height: min(148px, 94%); }
+.vd-winter-sky {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 104px;
+  background: linear-gradient(180deg, #97c3de 0%, #d6ecfa 42%, var(--vd-paper) 94%);
+}
+.vd-winter-sky .vd-summits { display: block; width: 100%; height: 100%; }
+.vd-winter-sky .vd-blossoms { position: absolute; top: 0; right: 136px; width: 270px; height: 93px; }
+.workspace-main:is([data-view="settings"], [data-view="about"]) .vd-winter-sky { mask-image: linear-gradient(#000, transparent 45%); }
+.workspace-main:is([data-view="settings"], [data-view="about"]) .vd-blossoms { display: none; }
+
+.vd-flurries { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.vd-side-flurries { z-index: 1; mask-image: linear-gradient(#000 6%, #ffffff94 17%, #ffffff8c 42%, #000 52% 79%, transparent 95%); }
+.workspace-sidebar:has(#settings-navigation:not([hidden])) .vd-side-flurries {
+  mask-image: linear-gradient(#000 6%, #ffffff80 17% 67%, #000 77%, transparent 95%);
+}
+.vd-sky-flurries { mask-image: linear-gradient(#000 30%, transparent 98%); }
+.vd-lamp-near { transform-origin: 89px 26px; animation: vd-winter-sway 5.6s ease-in-out infinite alternate; }
+.vd-lamp-far { transform-origin: 153px 17px; animation: vd-winter-sway 4.7s -2s ease-in-out infinite alternate; }
+.vd-winter-eyes { transform-origin: 83px 57px; animation: vd-winter-wink 6.8s infinite; }
+.app-shell:not([data-snow-running]) :is(.vd-lamp, .vd-winter-eyes) { animation-play-state: paused; }
+@keyframes vd-winter-sway {
+  from { transform: rotate(-4deg); }
+  to { transform: rotate(6deg); }
+}
+@keyframes vd-winter-wink {
+  0%, 57%, 60%, 100% { transform: scaleY(1); }
+  58.5% { transform: scaleY(.1); }
+}
+
+/* Keep the cap outside the clipped glass button and its two reflection layers. */
+[data-theme="snow"] .workspace-top-actions .open-new:enabled {
+  background-image: linear-gradient(170deg, #ff7f524a, transparent 82%);
+  border-color: transparent;
+}
+[data-theme="snow"] .workspace-top-actions .open-new:active:enabled {
+  background-color: var(--vd-cta-pressed);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / .16);
+}
+[data-theme="snow"] .workspace-top-actions::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  top: -6px;
+  left: calc(36px + 8px + 1px);
+  width: 43px;
+  height: 10px;
+  background: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 43 10'%3E%3Cpath fill='%23f9fdff' d='M0 8Q1 3 9 3Q14-1 19 2Q24 1 27 4Q37 2 42 6Q37 8 29 7Q24 10 18 7Q14 6 10 8Q7 6 0 8Z'/%3E%3C/svg%3E");
+  filter: drop-shadow(0 1px 1px #3977a050);
+}
+
+/* Keep the 64px native input target still while the glacier artwork lifts. */
+.launcher-trigger[data-icon-variant="snow"] { overflow: visible; }
+.launcher-trigger[data-icon-variant="snow"]:focus-visible { outline: 2px solid #3077a3; border-radius: 14px; }
+.launcher-trigger[data-icon-variant="snow"] .launcher-mark {
+  filter: drop-shadow(0 2px 1px #10254424) drop-shadow(0 4px 5px #0d2b492c);
+  transition: transform 150ms ease-out, filter 150ms;
+}
+.launcher-trigger[data-icon-variant="snow"]:hover .launcher-mark {
+  transform: translateY(-2px);
+  filter: drop-shadow(0 6px 6px #122e5145);
+}
+.launcher-interaction-target[data-moving] .launcher-trigger[data-icon-variant="snow"] { cursor: grabbing; }
+.launcher-interaction-target[data-moving] .launcher-trigger[data-icon-variant="snow"] .launcher-mark {
+  transform: none;
+  filter: drop-shadow(0 9px 7px #1c344c45);
+}
+.launcher-interaction-target.launcher-drop-target .launcher-trigger[data-icon-variant="snow"] .launcher-mark {
+  filter: drop-shadow(0 0 2px #fff) drop-shadow(0 0 8px #0682ee);
+}
+@media (prefers-reduced-motion: reduce) {
+  .launcher-trigger[data-icon-variant="snow"] .launcher-mark { transition: none; }
+  .launcher-trigger[data-icon-variant="snow"]:hover .launcher-mark { transform: none; }
+}
+
+/* Longer translations may expand inside the existing native popup slot. */
+[data-theme="snow"] .launcher-shell .launcher-context-menu {
+  width: max-content;
+  min-width: 204px;
+  max-width: 280px;
+  background: var(--vd-dialog-surface);
+  border-color: var(--vd-glass-edge);
+  border-radius: 10px;
+  box-shadow: 0 12px 34px #1029422b, 0 1px 4px #132f4d1c;
+  backdrop-filter: blur(18px);
+  --surface-hover: var(--vd-active);
+}
+[data-theme="snow"] .launcher-context-menu > div:not(.menu-separated) { padding-block: 0; }
+[data-theme="snow"] .launcher-context-menu .launcher-menu-speed { align-items: center; height: 32px; }
+[data-theme="snow"] .launcher-menu-speed strong { color: var(--vd-text); font-weight: 500; }
+[data-theme="snow"] .launcher-context-menu button { gap: 9px; border-radius: 5px; }
+[data-theme="snow"] .launcher-context-menu button > .vd-icon { width: 16px; height: 16px; flex-basis: 16px; }

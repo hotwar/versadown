@@ -1,6 +1,6 @@
 export const foundationEn = {
   'ui.agent.existingGrants': 'Existing authorizations', 'ui.agent.grantsHint': 'Save to apply revocations.', 'ui.agent.noGrants': 'No authorizations yet.',
-  'ui.theme.porcelain': 'Porcelain', 'ui.theme.silver': 'Silver blue', 'ui.theme.mint': 'Light mint',
+  'ui.theme.porcelain': 'Porcelain', 'ui.theme.silver': 'Silver blue', 'ui.theme.snow': 'Year of the Sheep · First Snow', 'ui.theme.mint': 'Light mint',
   'ui.theme.orange': 'Warm orange', 'ui.theme.red': 'Warm red', 'ui.theme.emerald': 'Emerald',
   'ui.theme.graphite': 'Graphite', 'ui.theme.forest': 'Forest green', 'ui.theme.black': 'Obsidian',
   'ui.close': 'Close', 'ui.details': 'View details', 'ui.feedbackDetails': 'Details',
@@ -11,7 +11,7 @@ export const foundationEn = {
 
 export const foundationZhCN: Record<keyof typeof foundationEn, string> = {
   'ui.agent.existingGrants': '已有授权', 'ui.agent.grantsHint': '撤销后需保存才会生效。', 'ui.agent.noGrants': '暂无授权。',
-  'ui.theme.porcelain': '雾白', 'ui.theme.silver': '银灰蓝', 'ui.theme.mint': '薄荷浅绿',
+  'ui.theme.porcelain': '雾白', 'ui.theme.silver': '银灰蓝', 'ui.theme.snow': '羊年瑞雪', 'ui.theme.mint': '薄荷浅绿',
   'ui.theme.orange': '热情橘', 'ui.theme.red': '热情红', 'ui.theme.emerald': '深翠绿',
   'ui.theme.graphite': '石墨深灰', 'ui.theme.forest': '深邃墨绿', 'ui.theme.black': '曜石黑',
   'ui.close': '关闭', 'ui.details': '查看详情', 'ui.feedbackDetails': '详细信息',

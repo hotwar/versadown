@@ -113,7 +113,7 @@ it('keeps the hexagon at the same fixed-canvas coordinate for both popup placeme
   expect(styles.includes('launcher-viewport-transitioning')).toBe(false);
 });
 
-it.each(['clear-blue', 'mint', 'warm-gold', 'lavender', 'coral', 'deep-ocean', 'night-violet'])('keeps the launcher viewport transparent with the %s theme', (theme) => {
+it.each(['snow', 'clear-blue', 'mint', 'warm-gold', 'lavender', 'coral', 'deep-ocean', 'night-violet'])('keeps the launcher viewport transparent with the %s theme', (theme) => {
   const stylesheet = document.createElement('style');
   stylesheet.textContent = readFileSync('src/styles.css', 'utf8');
   const themeCanvas = document.createElement('style');

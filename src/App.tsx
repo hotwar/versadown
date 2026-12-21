@@ -18,6 +18,7 @@ import { NavDisclosure } from './components/NavDisclosure';
 import { mergeSettingsPatch, type SettingsPatch } from './components/settings/useSettingsDraft';
 import { SettingsPanel } from './components/SettingsPanel';
 import { AboutPanel, type AppUpdateCheckStatus } from './components/AboutPanel';
+import { useWinterScene } from './components/useWinterScene';
 import { StartupNotice } from './components/StartupNotice';
 import { controlDownloadFiles, checkForAppUpdate, configurePrivacyDownload, confirmCloudShareDownload, confirmDownload, submitVideoFormats, defaultSettings, deleteTasks, discardPreparedDownload, getDownloadEngineState, getPrivacyTaskVisibility, getSettings, isTauriRuntime, listAiModels, listPersistedTasks, lockPrivacyTasks, openExternalUrl, openTaskDirectory, openTaskFile, parseDownload, playTaskVideos, resolveDuplicateDownload, retryDownloadEngine, retryTaskWithNetwork, runTaskAction, scanDownloadInputs, setTaskPrivacy, syncMainWindowIcon, takeExternalLinks, unlockPrivacyTasks, updateAiSettings, updateSettings } from './lib/api';
 import * as cloudApi from './lib/cloudApi';
@@ -397,6 +398,7 @@ export function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const resolvedTheme = useSyncExternalStore(subscribeTheme, getResolvedTheme, getResolvedTheme);
   const resolvedThemeId = useSyncExternalStore(subscribeTheme, getResolvedThemeId, getResolvedThemeId);
+  const winter = useWinterScene(resolvedThemeId === 'snow');
   useEffect(() => {
     // Tauri's regular set_icon call only controls Windows' small title-bar
     // icon.  Keep the native taskbar icon in step with the concrete palette.
@@ -1795,9 +1797,11 @@ export function App() {
               onToggle={() => setSettingsExpanded(value => !value)} />
           </div><div id="settings-navigation" className="nav-branch" hidden={!settingsExpanded}>{categories.map(category => <button key={category} aria-current={view === 'settings' && category === settingsCategory ? 'page' : undefined} onClick={() => { setSettingsCategory(category); setView('settings'); }}>{t(`ui.workspace.${category}`)}</button>)}</div></div>
         </nav>
+        {winter?.sidebar}
         <button type="button" className="nav-about" aria-current={view === 'about' ? 'page' : undefined} onClick={() => setView('about')}><Icon name="info" />{t('navigation.about')}{appUpdate ? <span title={t('navigation.newVersion')}>{t('navigation.updateBadge')}</span> : <span aria-hidden="true">v{version}</span>}</button>
       </aside>
-      <div className="workspace-main">
+      <div className="workspace-main" data-view={view}>
+        {winter?.sky}
         <header className="workspace-header" data-native-window-drag={nativeWindowDrag || undefined}>
           <div className="app-header-drag-space" data-tauri-drag-region={nativeWindowDrag ? undefined : true} aria-hidden="true" />
           <h1>{pageTitle}</h1>
