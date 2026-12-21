@@ -2383,6 +2383,13 @@ async fn run_local_task_action(
             "cancel" => DownloadAction::Cancel,
             _ => unreachable!(),
         };
+        // Serialize the paused binding with prepare_expected_inner's resume
+        // transition. Never wait here for an unbound SDK submission.
+        let _guard = if action == DownloadAction::Cancel && current.status == TaskStatus::Paused {
+            Some(state.cloud_download_dispatch.submission_lock(id).await)
+        } else {
+            None
+        };
         let task = state
             .xunlei_native_backend
             .control(&app, &state.store, current, action)?;
@@ -3229,7 +3236,9 @@ async fn delete_task_target(
             .map_err(|error| error.to_string())?
             .ok_or_else(|| "目录下载任务不存在".to_string())?;
         ensure_private_group_access(state, &group)?;
-        if task_is_active(group.status) {
+        // The root is marked cancelled before its children. A previous
+        // attempt may have failed halfway through cancelling those children.
+        if task_is_active(group.status) || group.status == TaskStatus::Cancelled {
             run_cloud_directory_group_action(app.clone(), state, &group, "cancel").await?;
         }
     } else {
@@ -6334,6 +6343,79 @@ mod tests {
             store.find(cancelled.id).unwrap().status,
             TaskStatus::Cancelled
         );
+    }
+
+    #[test]
+    fn xunlei_native_delete_after_restart_cleans_checkpoints_and_retries_directory_members() {
+        use crate::cloud::commands::cancel_cloud_directory_group_with;
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        for directory in [false, true] {
+            for delete_files in [false, true] {
+                let root = tempfile::tempdir().unwrap();
+                // macOS TMPDIR is under /var, a symlink. Model a real output
+                // directory without weakening the purge path checks.
+                #[cfg(unix)]
+                let download_dir = root.path().canonicalize().unwrap();
+                #[cfg(not(unix))]
+                let download_dir = root.path().to_path_buf();
+                let database = root.path().join("tasks.db");
+                let store = TaskStore::open_path(&database).unwrap();
+                let cloud = Arc::new(CloudState::new(root.path().join("cloud")).unwrap());
+                let task = store.create(NewTask {
+                    kind: "cloud".into(),
+                    ..NewTask::direct("cloud://xunlei/file-id")
+                }).unwrap();
+                let gid = "xunlei-native:4aa8c3e7-f41d-4d2e-bbb0-21a9f87000f1:7";
+                store.apply_transfer_snapshot(DownloadTask {
+                    status: TaskStatus::Paused,
+                    aria_gid: Some(gid.into()),
+                    ..task.clone()
+                }).unwrap();
+                let output = download_dir.join("Series");
+                fs::create_dir(&output).unwrap();
+                let payload = output.join("episode.mkv");
+                fs::write(&payload, b"partial").unwrap();
+                store.upsert_files(task.id, &[(0, payload.to_string_lossy().into_owned(), 100, 7, true)]).unwrap();
+                #[cfg(target_os = "macos")]
+                let checkpoints = [output.join(".episode.mkv.js")];
+                #[cfg(not(target_os = "macos"))]
+                let checkpoints = [output.join("episode.mkv.xltd"), output.join("episode.mkv.xltd.cfg")];
+                for path in &checkpoints { fs::write(path, b"checkpoint").unwrap(); }
+
+                let id = if directory {
+                    let group = store.create_cloud_directory_group(
+                        NewCloudDirectoryGroup::new(CloudProvider::Xunlei, "remote", "Series", &download_dir),
+                        &[NewCloudDirectoryGroupItem::new("file-id", &["Series"], "episode.mkv", Some(100))],
+                    ).unwrap();
+                    let item = store.cloud_directory_group_items(group.id).unwrap()[0].id;
+                    store.link_cloud_directory_group_item_task(group.id, item, task.id).unwrap();
+                    assert!(runtime.block_on(cancel_cloud_directory_group_with(&store, group.id, |_| async {
+                        Err("previous cancellation failed".into())
+                    })).is_err());
+                    group.id
+                } else {
+                    task.id
+                };
+                drop(store);
+                let store = Arc::new(TaskStore::open_path(&database).unwrap());
+                assert!(store.defer_startup_cloud_downloads().unwrap().is_empty());
+                if directory {
+                    assert_eq!(store.cloud_directory_group(id).unwrap().unwrap().status, TaskStatus::Cancelled);
+                    runtime.block_on(cancel_cloud_directory_group_with(&store, id, |child| {
+                        assert_eq!(child, task.id);
+                        assert!(store.cancel_paused_task_if_bound(child, gid).unwrap().is_some());
+                        std::future::ready(Ok(()))
+                    })).unwrap();
+                } else {
+                    assert!(store.cancel_paused_task_if_bound(id, gid).unwrap().is_some());
+                }
+                runtime.block_on(purge_task_batch(store.clone(), cloud, vec![id.to_string()], delete_files, false)).unwrap();
+                assert!(matches!(store.find(task.id), Err(crate::StoreError::NotFound(_))));
+                assert!(store.cloud_directory_group(id).unwrap().is_none());
+                assert_eq!(payload.exists(), !delete_files);
+                assert!(checkpoints.iter().all(|path| !path.exists()));
+            }
+        }
     }
 
     #[test]
