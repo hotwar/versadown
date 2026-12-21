@@ -10,7 +10,7 @@ VersaDown is a local-first desktop download client for Windows, macOS, and Linux
 
 ![VersaDown V019 downloads with status filters, showing each task's name, size, progress, and speed](docs/screenshots/v019/en/downloads.png)
 
-These instructions cover the **V019 interface**. The screenshots show the app with sample tasks, accounts, and paths. See [GitHub Releases](https://github.com/liuwenhuan/versadown/releases/latest) for available installers.
+This guide covers the current source code. Screenshots show the V019 interface with sample tasks, accounts, and paths. Some controls and layouts have changed. See [GitHub Releases](https://github.com/liuwenhuan/versadown/releases/latest) for available installers.
 
 ## Download and install
 
@@ -20,17 +20,19 @@ These instructions cover the **V019 interface**. The screenshots show the app wi
 | macOS 12+ · Apple Silicon / Intel | `.dmg` for your Mac's architecture | Drag `VersaDown.app` into Applications. |
 | Linux · x86_64 | `.deb`, `.rpm`, `.AppImage` | Choose the package for your distribution or run the AppImage. |
 
-The packages include the download engine and the components that extract and merge video streams. You can use them without installing yt-dlp or FFmpeg separately. Set the default save location in **Settings → Downloads & transfers** and choose your language and appearance in **Settings → General**. To run from source, see [Development and builds](docs/development.en.md).
+The packages include the download engine, yt-dlp, and FFmpeg. To run from source, see [Development and builds](docs/development.en.md).
+
+On first launch, a six-step tour shows how to start a download, connect a drive, and choose where to search. You can skip the tour and replay it from **About → Show getting started guide**.
 
 ## Start with a link
 
-1. Click **New** in the upper-right corner and paste one or more links, or text containing links, in the left pane. VD detects and parses supported links automatically.
+1. Click **New download** in the upper-right corner (`Ctrl+N` / `⌘N`) and paste one or more links, or text containing links, in the left pane. VD detects and parses supported links automatically.
 2. In **Parsed results** on the right, select individual items or use **Select all downloadable items**. If an item needs an access code or cloud-drive authorization, complete that step and return to the item. Your other selections and save location are kept.
 3. Check the **Save to** location at the bottom or use **Choose folder** to select another one. Click **Start download** to submit the selected items. When private tasks are enabled, **Private download** is available in the dropdown next to the button.
 
 ![New download dialog with links on the left, selected results on the right, and the save location at the bottom](docs/screenshots/v019/en/new-download.png)
 
-Use the search button in the upper-right corner to find existing tasks. Press `Ctrl+N` / `⌘N` to open **New download** or `Ctrl+K` / `⌘K` to search tasks. Unfinished items stay in the dialog when you close it and are available when you reopen it.
+Unfinished items stay in the dialog when you close it. To find existing tasks or cloud files, click the magnifying glass in the upper-right corner (`Ctrl+K` / `⌘K`) and choose **Downloads** or **My cloud drives**.
 
 In **Downloads**, hover over a task row to reveal start, pause, and more actions in the **Size** column. Click the task name to open its details on the right. For torrents and magnet links that support file-level controls, choose the files you want in the details panel and apply your selection.
 
@@ -84,22 +86,30 @@ If WeChat restricts access or asks you to verify your identity, open the origina
 
 ![WeChat Official Account article link on the left and video resolution choices on the right](docs/screenshots/v019/en/wechat-article-video.png)
 
-## Manage cloud-drive files in one workspace
+## Manage and search cloud drives
 
-Open **My cloud drives** in the sidebar to authorize accounts. Once connected, open a drive to browse folders, select files, and download them. Quark Drive, PikPak, Baidu Netdisk, Aliyun Drive, Xunlei Drive, UC Drive, and MEGA share the same file interface. Uploads, folder creation, sharing, and trash are available where supported by the provider.
+Open **My cloud drives** in the sidebar, hover over a provider, and click the key icon to sign in. Click a folder name or double-click its row to open it, then select files to download. Uploads, folder creation, sharing, and trash are available where supported by the provider.
 
-Click a folder name or double-click elsewhere in its row to open it. Select a file to download it, share it, or open more actions from the toolbar.
+**[Search across drives](docs/getting-started.en.md#search-across-drives)** works with Quark Drive, PikPak, Baidu Netdisk, Aliyun Drive, Xunlei Drive, UC Drive, and MEGA. In the search dialog, choose **My cloud drives**, enter a file or folder name, and press Enter to search your connected personal drives. Select a result to locate a file or open a folder.
+
+**Google Drive and OneDrive Personal** public share links work in **New download** without signing in. To browse your own files, you need a build with the provider's OAuth client configured. Browser authorization grants read-only access for browsing and downloading. Neither provider supports cross-drive search. Google Drive also includes **Shared with me** and **Shared drives**.
 
 ![Cloud-drive workspace with a file selected and download, share, and more actions in the toolbar](docs/screenshots/v019/en/cloud-files.png)
+
+## Lists and appearance
+
+In the download and cloud file lists, drag a divider between column headers to resize columns or double-click it to restore the default widths.
+
+In **Settings → General → Color scheme**, choose **Year of the Sheep · First Snow** for falling snow and a glacier icon on the floating launcher. Click the sheep in the sidebar for a New Year greeting.
 
 <details>
 <summary>View cloud accounts and settings</summary>
 
-**My cloud drives** shows providers, storage usage, and account details. Hover over a provider row to see refresh, authorization, and sign-out controls. The available actions depend on the account's state.
+**My cloud drives** shows account details and authorization status for each provider.
 
 ![My cloud drives showing providers and their authorization status](docs/screenshots/v019/en/cloud-accounts.png)
 
-Settings are grouped under **General**, **Downloads & transfers**, **Network**, and **Advanced & diagnostics**. Use them to adjust appearance, save locations, concurrency, proxies, bandwidth limits, and advanced features.
+Set your default save location in **Settings → Downloads & transfers** and choose your language and appearance in **Settings → General**.
 
 ![General settings showing language, appearance, and desktop behavior controls](docs/screenshots/v019/en/settings.png)
 
