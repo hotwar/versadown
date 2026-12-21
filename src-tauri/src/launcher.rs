@@ -65,7 +65,8 @@ pub struct ExitWindowSnapshot {
 pub struct LauncherInteractionState {
     background_test: bool,
     menu_requests: AtomicUsize,
-    // Regression sentinel: popup transitions must never update native bounds.
+    // Regression sentinel for the old renderer-driven bounds command. AppKit
+    // now fits the native surface to the input map without a separate command.
     bounds_update_requests: AtomicUsize,
     input_region_update_requests: AtomicUsize,
 }

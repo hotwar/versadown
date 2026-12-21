@@ -4,7 +4,7 @@ use crate::{launcher, launcher_input, LauncherVisibility};
 
 #[cfg(target_os = "macos")]
 #[path = "launcher_window_macos.rs"]
-mod macos;
+pub(crate) mod macos;
 
 const LAUNCHER_LABEL: &str = "launcher";
 
@@ -125,8 +125,12 @@ pub fn present_launcher(launcher: WebviewWindow) -> tauri::Result<()> {
     // A PhysicalSize here shrinks its WebKitGTK viewport on
     // fractional-scale X11 desktops, placing the icon outside
     // the rendered surface.
-    launcher.set_size(tauri::LogicalSize::new(756.0, 720.0))?;
-    // A transparent 756x720 WebView is larger than its
+    let icon = launcher_input::LAUNCHER_ICON_REGION;
+    launcher.set_size(tauri::LogicalSize::new(
+        icon.x * 2.0 + icon.width,
+        icon.y * 2.0 + icon.height,
+    ))?;
+    // The transparent WebView is larger than its
     // visible icon. Make its initial state click-through
     // before it can be shown; the region monitor restores
     // input only under the icon/popup once it is ready.

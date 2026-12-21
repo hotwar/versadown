@@ -5761,6 +5761,8 @@ dependencies = [
  "libc",
  "libloading",
  "md5",
+ "objc2-app-kit",
+ "objc2-foundation",
  "percent-encoding",
  "quick-xml 0.42.0",
  "rand 0.8.7",
