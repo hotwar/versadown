@@ -34,10 +34,10 @@ use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings9;
 use windows::core::Interface;
 use windows::Win32::{
     Foundation::HWND,
-    UI::WindowsAndMessaging::{WM_DPICHANGED, WM_WINDOWPOSCHANGED},
+    UI::WindowsAndMessaging::{WM_DWMCOMPOSITIONCHANGED, WM_THEMECHANGED},
 };
 
-use crate::window_frame_windows::WindowFrame;
+use crate::window_frame_windows;
 
 #[derive(Default)]
 struct NativeInteraction(AtomicBool);
@@ -85,23 +85,19 @@ struct Hook {
     window: WebviewWindow,
     state: InteractionState,
     shared: Arc<NativeInteraction>,
-    frame: WindowFrame,
 }
 
 /// Called once on the window thread during setup, before showing the manager.
 pub fn install(window: &WebviewWindow) -> Result<(), String> {
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
-    window
-        .set_shadow(false)
-        .map_err(|error| error.to_string())?;
-    WindowFrame::suppress_system_border(hwnd);
+    window.set_shadow(true).map_err(|error| error.to_string())?;
+    window_frame_windows::configure(hwnd);
     let shared = Arc::new(NativeInteraction::default());
     window.app_handle().manage(Arc::clone(&shared));
     let hook = Box::into_raw(Box::new(Hook {
         window: window.clone(),
         state: InteractionState::default(),
         shared,
-        frame: WindowFrame::default(),
     }));
     // The callback address + id identifies this subclass independently of
     // Tao/Wry's hooks. Ownership transfers only when registration succeeds.
@@ -110,9 +106,6 @@ pub fn install(window: &WebviewWindow) -> Result<(), String> {
             drop(Box::from_raw(hook));
         }
         return Err("无法安装窗口交互监听".to_string());
-    }
-    unsafe {
-        (&(*hook).frame).sync(hwnd);
     }
     Ok(())
 }
@@ -129,8 +122,8 @@ unsafe extern "system" fn window_proc(
     // End the mutable borrow before emitting or forwarding: either operation
     // can re-enter the message loop. Never intercept sizing/hit-test messages.
     let changed = (*hook).state.update(message);
-    if matches!(message, WM_WINDOWPOSCHANGED | WM_DPICHANGED) {
-        (&(*hook).frame).sync(HWND(hwnd));
+    if matches!(message, WM_DWMCOMPOSITIONCHANGED | WM_THEMECHANGED) {
+        window_frame_windows::refresh_appearance(HWND(hwnd));
     }
     if let Some(active) = changed {
         (&(*hook).shared).0.store(active, Ordering::Release);

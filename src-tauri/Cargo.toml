@@ -131,6 +131,6 @@ codegen-units = 1
 incremental = false
 
 [patch.crates-io]
-# Tao 0.36 includes a wider API change. Backport only the Windows DPI fix
-# from tauri-apps/tao#1252 while keeping Tauri's 0.35 dependency contract.
+# Keep Tauri's 0.35 contract with the Windows DPI backport (tao#1252)
+# and shadow frame sizing fix documented in vendor/tao/ALLDOWNLOADER-PATCH.md.
 tao = { path = "vendor/tao" }

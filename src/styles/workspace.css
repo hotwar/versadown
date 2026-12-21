@@ -83,7 +83,6 @@ body:has(.native-windows-frame) { clip-path: none; }
 .workspace-feedback .vd-status-header button { pointer-events: auto; }
 .workspace-feedback .vd-status-header .vd-icon-button { width: 20px; height: 20px; }
 .workspace-feedback .cloud-authorization-continuation { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
-.workspace-header[data-native-window-drag] .workspace-feedback button { app-region: no-drag; }
 /* The guide floats above both the workspace and the preview dialogs. */
 .guide-overlay {
   position: fixed; inset: 0; z-index: var(--vd-layer-tooltip); overflow: hidden;
@@ -142,7 +141,10 @@ body:has(.native-windows-frame) { clip-path: none; }
 
 .v009-workspace .workspace-tab-list button::after { display: none; }
 .v009-workspace .download-tab-list b { background: transparent; border: 0; border-radius: 0; min-width: 0; height: auto; padding: 0; font-weight: 400; }
-.workspace-header[data-native-window-drag] .app-header-drag-space { app-region: drag; }
+.workspace-header[data-native-window-drag] .app-header-drag-space,
+.native-windows-frame .brand:not([data-tauri-drag-region]),
+.native-windows-frame .brand:not([data-tauri-drag-region]) * { app-region: drag; }
+.workspace-header[data-native-window-drag] :is(.workspace-top-actions, .window-controls, button, button *) { app-region: no-drag; }
 .v009-workspace .speed-summary strong { font-size: 11px; }
 
 .workspace-top-actions .open-new { display: inline-flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap; }

@@ -87,9 +87,12 @@ async function run() {
       // SetWindowPos/set_size can bypass interactive limits on Windows.
       // WM_GETMINMAXINFO is the limit actually used by native mouse resizing.
       const minimum = JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'read-window-minimum.ps1'), '-AppProcessId', String(child.pid)], { windowsHide:true, encoding:'utf8' }));
-      const trackWidth = minimum.minTrackWidth / minimum.dpiScale;
-      const trackHeight = minimum.minTrackHeight / minimum.dpiScale;
-      if (Math.abs(trackWidth - 960) > 1 || Math.abs(trackHeight - 640) > 1) throw new Error(`Expected 960x640 native minimum track size: ${JSON.stringify(minimum)}`);
+      // The PowerShell probe subtracts the actual native frame before DPI conversion.
+      const { width, height } = minimum;
+      if (!Number.isFinite(width) || !Number.isFinite(height) ||
+          Math.abs(width - 960) > 1 || Math.abs(height - 640) > 1) {
+        throw new Error(`Expected a 960x640 minimum client area: ${JSON.stringify(minimum)}`);
+      }
       console.log(JSON.stringify({minimumSizeVerified:minimum}));
     }
     await evaluate(`window.__TAURI_INTERNALS__.invoke('activate_launcher_menu_for_test', {action:'launcher.hide_manager'})`);
@@ -97,16 +100,16 @@ async function run() {
       const initialInteraction = await evaluate(`window.__TAURI_INTERNALS__.invoke('main_window_interaction_state')`);
       assert.deepEqual(initialInteraction, {active:false,nativeDrag:true});
       const chrome = await evaluate(`(() => {
-        const header=document.querySelector('.app-header');
+        const header=document.querySelector('.workspace-header');
         return { native:header.hasAttribute('data-native-window-drag'),
-          jsRegions:header.querySelectorAll('[data-tauri-drag-region]').length,
-          captions:['.brand','.brand img','.brand h1','.app-header-drag-space'].map(s=>getComputedStyle(header.querySelector(s)).getPropertyValue('app-region')),
-          controls:[...header.querySelectorAll('textarea,.window-controls button')].map(e=>getComputedStyle(e).getPropertyValue('app-region')) };
+          jsRegions:document.querySelectorAll('.brand[data-tauri-drag-region],.workspace-header [data-tauri-drag-region]').length,
+          captions:['.brand','.brand svg','.app-header-drag-space'].map(s=>getComputedStyle(document.querySelector(s)).getPropertyValue('app-region')),
+          controls:[...header.querySelectorAll('.workspace-top-actions button,.window-controls button')].map(e=>getComputedStyle(e).getPropertyValue('app-region')) };
       })()`);
       assert.equal(chrome.native, true);
       assert.equal(chrome.jsRegions, 0);
-      assert.deepEqual(chrome.captions, ['drag','drag','drag','drag']);
-      assert.ok(chrome.controls.length >= 4 && chrome.controls.every(value => value === 'no-drag'));
+      assert.deepEqual(chrome.captions, ['drag','drag','drag']);
+      assert.ok(chrome.controls.length === 5 && chrome.controls.every(value => value === 'no-drag'));
       const jsDragCalls = await evaluate(`(() => {
         const internals=window.__TAURI_INTERNALS__, original=internals.invoke;
         let calls=0;
@@ -115,7 +118,7 @@ async function run() {
           return original.call(this,command,...args);
         };
         try {
-          for(const selector of ['.brand','.brand img','.brand h1','.app-header-drag-space']) {
+          for(const selector of ['.brand','.brand svg','.app-header-drag-space']) {
             document.querySelector(selector).dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0,buttons:1,detail:1}));
           }
           return calls;

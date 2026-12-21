@@ -32,7 +32,7 @@ node scripts/measure-window-resize.cjs artifacts/window-native-interaction/versa
 
 用户后续明确指定最小尺寸为 **960×640**。最终配置的 `width`、`height`、`minWidth`、`minHeight` 采用 960、640、960、640，不再追加截图推算的边框补偿。以下截图换算和性能数据记录的是此前测试版；其二进制及 SHA-256 不代表最终 master 版本。
 
-诊断脚本的最小尺寸验收同步改为检查原生跟踪尺寸除以 DPI 后是否为 960×640（允许 1px 取整误差）。
+恢复 Windows 原生阴影后，最小跟踪尺寸包含系统边框。诊断脚本先扣除实测的窗口外框与客户区之差，再按 DPI 换算，检查最小客户区是否为 960×640（允许 1px 取整误差）。交互检查覆盖左上角字标和顶部拖动区，搜索、新建及三个窗口按钮均须保持可点击。
 
 960×640 入库验证：`cargo test --manifest-path D:\projects\downloader\src-tauri\Cargo.toml --test window_config`，2 项通过。定向运行 `src/App.test.tsx`、`src/App.live.test.tsx`、`src/components/DownloadQueue.test.tsx` 和 `src/lib/windowResizePerformance.test.ts`（两个历史目录均已排除）；主页面模拟缺失新隐私接口及新增参数断言，补齐后单独重跑 `src/App.live.test.tsx` 的 52 项通过，其余 49 项此前在同轮已通过。未修改隐私下载业务逻辑。
 
