@@ -6,6 +6,7 @@ import { CloudManager as NativeCloudManager, type CloudManagerProps } from './Cl
 import type { CloudProvider } from '../lib/cloudTypes';
 import { cloudCatalog, cloudRecycleBinDirectoryId, cloudRootDirectoryId } from '../test/cloudCatalog';
 import { setLocalePreference, t } from '../i18n';
+import privacyCapability from '../../src-tauri/capabilities/privacy.json';
 
 function CloudManager(props: Omit<CloudManagerProps, 'descriptor'>) {
   return <NativeCloudManager descriptor={cloudCatalog.find(d => d.provider === props.provider)!} {...props} />;
@@ -2585,6 +2586,24 @@ function onedriveCatalog(authorizationConfigured: boolean) {
   }];
 }
 
+it('links the Google Drive read-only notice to the privacy policy below browser authorization', () => {
+  const client = createCloudFake();
+  render(<CloudManager provider="gdrive" client={client} authorizationOnly restoreOnMount={false} />);
+  const start = screen.getByRole('button', { name: '使用网页授权' });
+  const notice = screen.getByText('仅以只读方式访问您的 Google Drive。');
+  expect(start.nextElementSibling).toBe(notice);
+  const link = within(notice).getByRole('link', { name: '隐私政策' });
+  expect(link).toHaveAttribute('href', 'https://www.versadown.com/privacy/');
+  expect(link).toHaveAttribute('target', '_blank');
+  expect(privacyCapability.windows).toEqual(['main']);
+  expect(privacyCapability.permissions).toEqual([
+    { identifier: 'opener:allow-open-url', allow: [{ url: link.getAttribute('href') }] }
+  ]);
+  fireEvent.click(link);
+  expect(client.beginCloudAuthorization).not.toHaveBeenCalled();
+  expect(start).toBeEnabled();
+});
+
 it('disables OneDrive sign-in with an explanation when this build has no application id', async () => {
   const client = createCloudFake({
     getCloudProviderCatalog: vi.fn().mockResolvedValue(onedriveCatalog(false)),
@@ -2609,6 +2628,11 @@ it.each(['gdrive', 'onedrive'] as const)('allows a fresh %s browser sign-in afte
     const descriptor = provider === 'gdrive' ? cloudCatalog.find(d => d.provider === provider)! : onedriveCatalog(true).at(-1)!;
     render(<NativeCloudManager descriptor={descriptor} provider={provider} client={client} restoreOnMount={false} />);
     const start = screen.getByRole('button', { name: t('cloud.webAuthorization') });
+    if (provider === 'gdrive') {
+      expect(screen.getByRole('link', { name: 'Privacy Policy' })).toBeVisible();
+    } else {
+      expect(screen.queryByRole('link', { name: 'Privacy Policy' })).not.toBeInTheDocument();
+    }
     await user.click(start);
     const finish = screen.getByRole('button', { name: t('cloud.authorizationCompleted') });
     await user.click(finish);

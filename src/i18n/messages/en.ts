@@ -797,6 +797,8 @@ const messages = {
   'cloud.autoLogin': 'Signing in automatically…',
   'cloud.login': 'Sign in',
   'cloud.webAuthorization': 'Authorize in browser',
+  'cloud.gdrive.readOnlyNotice': 'Read-only access to your Google Drive.',
+  'cloud.privacyPolicy': 'Privacy Policy',
   'cloud.authorizationCompleted': 'I have completed authorization',
   'cloud.credentialsExpired': 'Credentials expired',
   'cloud.reauthorizeWeb': 'Reauthorize in browser',
