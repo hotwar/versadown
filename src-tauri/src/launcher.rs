@@ -65,7 +65,8 @@ pub struct ExitWindowSnapshot {
 pub struct LauncherInteractionState {
     background_test: bool,
     menu_requests: AtomicUsize,
-    // Regression sentinel: popup transitions must never update native bounds.
+    // Regression sentinel for the old renderer-driven bounds command. AppKit
+    // now fits the native surface to the input map without a separate command.
     bounds_update_requests: AtomicUsize,
     input_region_update_requests: AtomicUsize,
 }
@@ -275,7 +276,11 @@ pub fn hide_manager_window(window: WebviewWindow) -> Result<(), String> {
 
 pub fn set_tray_manager_visibility(app: &AppHandle, manager_visible: bool) {
     if let Some(state) = app.try_state::<TrayMenuState>() {
-        state.manager_visible.store(manager_visible, Ordering::Relaxed);
+        // Hiding the native window does not necessarily hide the web document.
+        // Only send changes, since a resize reports this state repeatedly.
+        if state.manager_visible.swap(manager_visible, Ordering::Relaxed) != manager_visible {
+            let _ = app.emit_to("main", "main-window-visibility", manager_visible);
+        }
         if let Some(labels) = app.try_state::<NativeMenuLabelStore>() {
             let _ = state.manager_item.set_text(labels.current().manager_item(manager_visible));
         }

@@ -5,7 +5,7 @@ import { FloatingLauncher, type LauncherPointerPosition } from './FloatingLaunch
 import { LauncherContextMenu, type LauncherMenuAction } from './LauncherContextMenu';
 import { anchorLauncherToWorkArea, beginLauncherPointerDrag, getLauncherManagerVisible, getLauncherPopupPlacement, getLauncherPopupSide, launcherIconRegion, moveLauncherPointerDrag, openLauncherNewDownload, toggleLauncherManager, runLauncherMenuAction, setLauncherInputRegions, setLauncherWindowVisible, showLauncherMenu, type LauncherInputRegion, type LauncherPointerDragSession, type LauncherPopupPlacement, type LauncherPopupSide } from '../lib/launcherWindow';
 import { getDownloadGlobalStat, getSettings, isTauriRuntime, scanDownloadInputs, stageDroppedTorrent, updateSettings } from '../lib/api';
-import { runNativeLauncherDrag } from '../lib/launcherWindow';
+import { restingLauncherIcon, runNativeLauncherDrag, usesCompactLauncherWindow } from '../lib/launcherWindow';
 import { formatSpeed, subscribeToDownloadEvents } from '../lib/downloadEvents';
 import type { DownloadGlobalStat, LauncherVisibility } from '../lib/types';
 import { useTranslation } from '../i18n';
@@ -29,7 +29,8 @@ export function LauncherWindow() {
   const requestedMode = useRef<LauncherSurfaceMode>('compact');
   const transitionQueue = useRef(Promise.resolve());
   const regionQueue = useRef(Promise.resolve());
-  const lastValidRegions = useRef<LauncherInputRegion[]>([launcherIconRegion]);
+  const lastValidRegions = useRef<LauncherInputRegion[]>([restingLauncherIcon()]);
+  const shell = useRef<HTMLElement>(null);
   const disposed = useRef(false);
   const menuElement = useRef<HTMLElement | null>(null);
   const [inputReady, setInputReady] = useState(false);
@@ -48,11 +49,14 @@ export function LauncherWindow() {
 
   const captureMenu = useCallback((element: HTMLElement | null) => { menuElement.current = element; }, []);
 
-  const applyRegions = useCallback((regions: LauncherInputRegion[]) => {
+  const applyRegions = useCallback((regions?: LauncherInputRegion[]) => {
     const update = regionQueue.current.then(async () => {
       if (disposed.current) return;
-      await setLauncherInputRegions(regions);
-      lastValidRegions.current = regions;
+      // Read the committed map inside the queue. A move event caused by
+      // fitting the AppKit frame must not replay the previous menu state.
+      const next = regions ?? lastValidRegions.current;
+      await setLauncherInputRegions(next);
+      lastValidRegions.current = next;
     });
     // Recover the queue, while propagating this request's failure to native dragging.
     regionQueue.current = update.catch(() => undefined);
@@ -78,9 +82,8 @@ export function LauncherWindow() {
   }, []);
 
   const refreshLauncherGeometry = useCallback(async () => {
-    const regions = lastValidRegions.current;
     try {
-      await applyRegions(regions);
+      await applyRegions();
     } catch {
       // The native adapter retains the previous safe regions on failure.
     }
@@ -98,9 +101,12 @@ export function LauncherWindow() {
     const element = mode === 'context-menu' ? menuElement.current : null;
     const syncInput = () => {
       const rect = element?.getBoundingClientRect();
+      // Menu bounds are relative to the full layout even when AppKit is
+      // still showing its 128-point centre.
+      const origin = rect && shell.current?.getBoundingClientRect();
       const popup = rect && rect.width > 0 && rect.height > 0
-        ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null;
-      const update = applyRegions(popup ? [launcherIconRegion, popup] : [launcherIconRegion]);
+        ? { x: rect.x - (origin?.x ?? 0), y: rect.y - (origin?.y ?? 0), width: rect.width, height: rect.height } : null;
+      const update = applyRegions(popup ? [launcherIconRegion, popup] : [restingLauncherIcon()]);
       // Do not keep the whole launcher hidden if a transient WebView child
       // HWND update fails during startup. The Rust side retains the previous
       // safe region and this component retries on every layout/geometry change.
@@ -249,6 +255,19 @@ export function LauncherWindow() {
     requestedMode.current = 'compact';
     setMode('compact');
     try {
+      if (usesCompactLauncherWindow()) {
+        // The press happened in the expanded viewport. Resolve it against
+        // the compact origin before reading the drag's window position.
+        const icon = restingLauncherIcon();
+        if (grabOffset) grabOffset = {
+          x: grabOffset.x - (window.innerWidth - icon.width) / 2 + icon.x,
+          y: grabOffset.y - (window.innerHeight - icon.height) / 2 + icon.y,
+        };
+        // A drag can also start immediately after Escape, while the previous
+        // frame update is still in flight.
+        if (mode === 'context-menu') await applyRegions([icon]);
+        else await regionQueue.current;
+      }
       const handled = await runNativeLauncherDrag(grabOffset);
       nativeDragInFlight.current = false;
       if (handled) {
@@ -320,7 +339,7 @@ export function LauncherWindow() {
   }
 
   return (
-    <main className={`launcher-shell ${mode === 'context-menu' ? 'launcher-menu-open' : ''} ${popupPlacement === 'below' ? 'launcher-popup-below' : ''} ${popupSide === 'right' ? 'launcher-popup-right' : ''}`} aria-label={t('launcher.windowLabel')}>
+    <main ref={shell} data-centered={usesCompactLauncherWindow() || undefined} className={`launcher-shell ${mode === 'context-menu' ? 'launcher-menu-open' : ''} ${popupPlacement === 'below' ? 'launcher-popup-below' : ''} ${popupSide === 'right' ? 'launcher-popup-right' : ''}`} aria-label={t('launcher.windowLabel')}>
       <FloatingLauncher
         onScan={scanDownloadInputs}
         onDroppedInput={openLauncherNewDownload}

@@ -119,6 +119,39 @@ it('uses the WebView pixel ratio when a Linux monitor reports an unscaled factor
   }
 });
 
+it('anchors the compact macOS frame and clamps only its icon on a Retina screen', async () => {
+  const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+  try {
+    native.currentMonitor.mockResolvedValueOnce({
+      scaleFactor: 2, workArea: { position: { x: 0, y: 40 }, size: { width: 2560, height: 1500 } },
+    });
+    await launcherWindow.anchorLauncherToWorkArea();
+    expect(native.setSize).toHaveBeenCalledWith({ width: 256, height: 256 });
+    expect(native.setPosition).toHaveBeenCalledWith({ x: 2320, y: 1300 });
+    const bounds = { displayScaleFactor: 2, workAreas: [{ x: 0, y: 40, width: 2560, height: 1500 }] };
+    expect(launcherWindow.clampLauncherWindowPosition({ x: -900, y: -900 }, bounds)).toEqual({ x: -64, y: -24 });
+    expect(launcherWindow.clampLauncherWindowPosition({ x: 3000, y: 2000 }, bounds)).toEqual({ x: 2368, y: 1348 });
+  } finally { platform.mockRestore(); }
+});
+
+it('uses the same menu direction before and after expanding the macOS frame at the screen edge', async () => {
+  const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+  try {
+    for (const [x, y, width, height] of [[-64, -64, 256, 256], [-692, -656, 1512, 1440]]) {
+      native.currentMonitor.mockResolvedValue({
+        scaleFactor: 2, workArea: { position: { x: 0, y: 0 }, size: { width: 2560, height: 1500 } },
+      });
+      native.launcherPosition.mockResolvedValue({ x, y });
+      native.launcherSize.mockResolvedValue({ width, height });
+      await expect(launcherWindow.getLauncherPopupPlacement()).resolves.toBe('below');
+      await expect(launcherWindow.getLauncherPopupSide()).resolves.toBe('right');
+      native.launcherPosition.mockResolvedValue({ x: x + 900, y: y + 900 });
+      await expect(launcherWindow.getLauncherPopupPlacement()).resolves.toBe('above');
+      await expect(launcherWindow.getLauncherPopupSide()).resolves.toBe('left');
+    }
+  } finally { platform.mockRestore(); }
+});
+
 it.each([
   [{ x: 100, y: -400 }, 'below'],
   [{ x: 100, y: 100 }, 'above'],

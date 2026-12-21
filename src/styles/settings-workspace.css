@@ -93,6 +93,7 @@
 .vd-settings .vd-setting-row > .vd-select-field > label { margin:0; text-align:right; font-weight:400; }
 .vd-settings .vd-setting-field > label { margin:0; font-weight:400; }
 .vd-settings .vd-setting-field-hint { display:block; margin-top:2px; color:var(--vd-muted); font-size:12px; line-height:1.5; }
+.vd-settings .vd-theme-swatches [data-theme-value=snow] > .vd-icon { color:#153956; }
 .vd-settings .vd-theme-swatches [data-theme-value=silver] { --swatch:#c3d2de !important; }
 .vd-settings .vd-theme-swatches [data-theme-value=orange] { --swatch:#ed6b29 !important; }
 .vd-settings .vd-theme-swatches [data-theme-value=red] { --swatch:#ce3a46 !important; }

@@ -12,18 +12,22 @@ const initial = { ...defaultSettings, downloadDirectory: '/Downloads', lastDownl
 const saveButton = (group: string) => screen.getByRole('button', { name: t('ui.settings.saveGroup', { group }) });
 const openGroup = async (user: ReturnType<typeof userEvent.setup>, title: string) => { await user.click(screen.getByText(title, { selector: 'summary' })); };
 
-it('provides four settings categories and nine keyboard-operable palette choices', async () => {
+it('provides four settings categories and ten keyboard-operable palette choices', async () => {
   const user = userEvent.setup();
   render(<SettingsPanel initial={initial} onChange={vi.fn()} />);
   expect(screen.getAllByRole('tab')).toHaveLength(4);
   const palette = screen.getByRole('radiogroup', { name: t('settings.appearance') });
   const colors = within(palette).getAllByRole('radio');
-  expect(colors).toHaveLength(9);
-  await user.click(colors[3]);
-  expect(document.documentElement).toHaveAttribute('data-theme', 'orange');
+  expect(colors).toHaveLength(10);
+  await user.click(within(palette).getByRole('radio', { name: t('ui.theme.silver') }));
   await user.keyboard('{ArrowRight}');
-  expect(document.documentElement).toHaveAttribute('data-theme', 'red');
-  expect(colors[4]).toHaveFocus();
+  expect(document.documentElement).toHaveAttribute('data-theme', 'snow');
+  expect(localStorage.getItem('theme-mode')).toBe('snow');
+  expect(colors[2]).toHaveAccessibleName(t('ui.theme.snow'));
+  expect(colors[2]).toHaveFocus();
+  await user.keyboard('{ArrowRight}');
+  expect(document.documentElement).toHaveAttribute('data-theme', 'mint');
+  expect(colors[3]).toHaveFocus();
   expect(screen.getByRole('combobox', { name: t('settings.language.label') })).toBeVisible();
   await user.click(screen.getByRole('combobox', { name: t('settings.language.label') }));
   expect(screen.getAllByRole('option')).toHaveLength(11);

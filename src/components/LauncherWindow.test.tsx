@@ -26,9 +26,8 @@ vi.mock('@tauri-apps/api/window', () => ({
     onScaleChanged: state.onScaleChanged,
   }),
 }));
-vi.mock('../lib/launcherWindow', () => ({
-  launcherCanvas: { width: 756, height: 720, popupSlotWidth: 346, popupSlotHeight: 328, iconSize: 64, iconLeft: 346, iconTop: 328, margin: 24 },
-  launcherIconRegion: { x: 346, y: 328, width: 64, height: 64 },
+vi.mock('../lib/launcherWindow', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../lib/launcherWindow')>(),
   setLauncherInputRegions: state.setLauncherInputRegions,
   getLauncherPopupPlacement: state.getLauncherPopupPlacement,
   getLauncherPopupSide: state.getLauncherPopupSide,
@@ -113,7 +112,7 @@ it('keeps the hexagon at the same fixed-canvas coordinate for both popup placeme
   expect(styles.includes('launcher-viewport-transitioning')).toBe(false);
 });
 
-it.each(['clear-blue', 'mint', 'warm-gold', 'lavender', 'coral', 'deep-ocean', 'night-violet'])('keeps the launcher viewport transparent with the %s theme', (theme) => {
+it.each(['snow', 'clear-blue', 'mint', 'warm-gold', 'lavender', 'coral', 'deep-ocean', 'night-violet'])('keeps the launcher viewport transparent with the %s theme', (theme) => {
   const stylesheet = document.createElement('style');
   stylesheet.textContent = readFileSync('src/styles.css', 'utf8');
   const themeCanvas = document.createElement('style');
@@ -189,7 +188,7 @@ it('closes the launcher context menu after a left click on the floating trigger'
   await waitFor(() => expect(screen.queryByRole('menu', { name: '悬浮球菜单' })).not.toBeInTheDocument());
 });
 
-it('never resizes, clips, hides, or shows the native window for context-menu transitions', async () => {
+it('keeps fixed-canvas platforms on their original input map and visibility for menu transitions', async () => {
   render(<LauncherWindow />);
   await waitFor(() => expect(setLauncherWindowVisible).toHaveBeenCalledOnce());
   const trigger = screen.getByRole('button', { name: '打开下载输入' });
@@ -199,6 +198,52 @@ it('never resizes, clips, hides, or shows the native window for context-menu tra
   await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
   expect(setLauncherInputRegions).toHaveBeenLastCalledWith([icon]);
   expect(vi.mocked(setLauncherWindowVisible).mock.calls.slice(1)).toEqual([]);
+});
+
+it('reports the full macOS menu map from the cropped viewport, including during a native move', async () => {
+  const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+  const compact = { x: 32, y: 32, width: 64, height: 64 };
+  try {
+    render(<LauncherWindow />);
+    await waitFor(() => expect(setLauncherInputRegions).toHaveBeenLastCalledWith([compact]));
+    const trigger = screen.getByRole('button', { name: '打开下载输入' });
+    const shell = trigger.closest('main')!;
+    expect(shell).toHaveAttribute('data-centered');
+    const origin = { x: -314, y: -296 };
+    shell.getBoundingClientRect = () => new DOMRect(origin.x, origin.y, 756, 720);
+    const pending = deferred<void>();
+    state.setLauncherInputRegions.mockClear().mockReturnValueOnce(pending.promise);
+    fireEvent.contextMenu(trigger);
+    const fullMap = [icon, { ...menu, x: menu.x - origin.x, y: menu.y - origin.y }];
+    await waitFor(() => expect(setLauncherInputRegions).toHaveBeenLastCalledWith(fullMap));
+    act(() => state.movedHandler?.());
+    await act(async () => pending.resolve());
+    await waitFor(() => expect(setLauncherInputRegions).toHaveBeenCalledTimes(2));
+    expect(setLauncherInputRegions).toHaveBeenLastCalledWith(fullMap);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(setLauncherInputRegions).toHaveBeenLastCalledWith([compact]));
+  } finally { platform.mockRestore(); }
+});
+
+it('waits for the macOS compact frame before dragging directly from an open menu', async () => {
+  const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+  vi.stubGlobal('innerWidth', 756);
+  vi.stubGlobal('innerHeight', 720);
+  try {
+    render(<LauncherWindow />);
+    const trigger = screen.getByRole('button', { name: '打开下载输入' });
+    fireEvent.contextMenu(trigger);
+    await screen.findByRole('menu');
+    const pending = deferred<void>();
+    state.setLauncherInputRegions.mockReturnValueOnce(pending.promise);
+    fireEvent.mouseDown(trigger, { button: 0, buttons: 1, clientX: 378, clientY: 360, screenX: 100, screenY: 200 });
+    fireEvent.mouseMove(trigger, { buttons: 1, screenX: 110, screenY: 210 });
+    await waitFor(() => expect(state.setLauncherInputRegions).toHaveBeenLastCalledWith([{ ...icon, x: 32, y: 32 }]));
+    expect(beginLauncherPointerDrag).not.toHaveBeenCalled();
+    await act(async () => pending.resolve());
+    await waitFor(() => expect(beginLauncherPointerDrag).toHaveBeenCalledWith({ x: 100, y: 200 }, { x: 64, y: 64 }));
+    expect(moveLauncherPointerDrag).toHaveBeenCalledWith(expect.anything(), { x: 110, y: 210 });
+  } finally { vi.unstubAllGlobals(); platform.mockRestore(); }
 });
 
 it('uses the last intent while an earlier placement lookup is pending', async () => {

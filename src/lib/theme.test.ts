@@ -66,13 +66,13 @@ describe('theme state', () => {
     expect(document.documentElement.dataset.theme).toBe('orange');
   });
 
-  it('offers the nine prototype palettes with five light and four dark themes', async () => {
+  it('offers the ten prototype palettes with six light and four dark themes', async () => {
     installSystemTheme(false);
 
     const theme = await loadTheme();
 
     expect(theme.themeOptions.map(({ id, appearance }) => [id, appearance])).toEqual([
-      ['porcelain', 'light'], ['silver', 'light'], ['mint', 'light'], ['orange', 'light'], ['red', 'light'],
+      ['porcelain', 'light'], ['silver', 'light'], ['snow', 'light'], ['mint', 'light'], ['orange', 'light'], ['red', 'light'],
       ['emerald', 'dark'], ['graphite', 'dark'], ['forest', 'dark'], ['black', 'dark']
     ]);
   });

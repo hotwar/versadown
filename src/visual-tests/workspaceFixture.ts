@@ -174,6 +174,7 @@ export function createWorkspaceFixture() {
   };
   return {
     internals,
+    setManagerVisible: (shown: boolean) => emit('main-window-visibility', shown),
     snapshot: () => copy(tasks),
     calls: () => copy(calls),
     clearCalls: () => { calls.length = 0; },

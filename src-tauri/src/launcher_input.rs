@@ -14,12 +14,22 @@ pub struct LauncherInputRegion {
     pub height: f64,
 }
 
-/// The compact icon in CSS pixels of the fixed launcher canvas.
-pub(crate) const LAUNCHER_ICON_REGION: LauncherInputRegion = LauncherInputRegion {
+/// Icon coordinates on the full menu canvas, in CSS pixels.
+pub(crate) const MENU_ICON_REGION: LauncherInputRegion = LauncherInputRegion {
     x: 346.0,
     y: 328.0,
     width: 64.0,
     height: 64.0,
+};
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) const LAUNCHER_ICON_REGION: LauncherInputRegion = MENU_ICON_REGION;
+// On macOS the compact window contains only the icon and its shadow.
+#[cfg(target_os = "macos")]
+pub(crate) const LAUNCHER_ICON_REGION: LauncherInputRegion = LauncherInputRegion {
+    x: 32.0,
+    y: 32.0,
+    ..MENU_ICON_REGION
 };
 
 /// Input regions as last reported by the renderer, with the WebView's own
@@ -250,7 +260,19 @@ pub async fn set_launcher_input_regions(
     }
     #[cfg(target_os = "macos")]
     {
-        macos::install(window, physical)?;
+        // The renderer reports the icon alone or the icon plus its menu.
+        // Switch the backing window and its input map together on AppKit.
+        let expanded = regions.len() > 1;
+        let target = window.clone();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        window
+            .run_on_main_thread(move || {
+                let result = crate::launcher_window::macos::fit_canvas(&target, expanded)
+                    .and_then(|()| macos::install(target, physical));
+                let _ = sender.send(result);
+            })
+            .map_err(|error| error.to_string())?;
+        receiver.await.map_err(|error| error.to_string())??;
         interaction.record_input_region_update();
         Ok(())
     }

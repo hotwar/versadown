@@ -4,8 +4,8 @@ import { availableMonitors, currentMonitor, getCurrentWindow, PhysicalPosition, 
 import { isTauriRuntime } from './api';
 
 export const LAUNCHER_WINDOW_LABEL = 'launcher';
-// The icon sits between equal popup slots on every side, so the menu can open
-// toward whichever side has room without ever resizing the native window.
+// The full layout has a menu slot on every side. AppKit exposes just the
+// centre of this layout until the renderer requests a menu hit region.
 export const launcherCanvas = {
   width: 756,
   height: 720,
@@ -38,6 +38,16 @@ export const launcherIconRegion: LauncherInputRegion = {
   height: launcherCanvas.iconSize,
 };
 
+export function usesCompactLauncherWindow() {
+  return navigator.platform.startsWith('Mac');
+}
+
+export function restingLauncherIcon() {
+  return usesCompactLauncherWindow()
+    ? { ...launcherIconRegion, x: 32, y: 32 }
+    : launcherIconRegion;
+}
+
 function launcherDisplayScaleFactor(nativeScaleFactor = 1) {
   // On fractional-scale X11 desktops WebKitGTK's CSS viewport follows
   // devicePixelRatio, while Tao can report an unscaled monitor factor. Use
@@ -68,10 +78,9 @@ export async function setLauncherInputRegions(regions: LauncherInputRegion[]) {
 }
 
 export function launcherCanvasPosition(workArea: WorkArea, scaleFactor: number) {
-  const iconRight = Math.round((launcherCanvas.iconLeft + launcherCanvas.iconSize) * scaleFactor);
-  const iconBottom = Math.round(
-    (launcherCanvas.iconTop + launcherCanvas.iconSize) * scaleFactor,
-  );
+  const icon = restingLauncherIcon();
+  const iconRight = Math.round((icon.x + icon.width) * scaleFactor);
+  const iconBottom = Math.round((icon.y + icon.height) * scaleFactor);
   const margin = Math.round(launcherCanvas.margin * scaleFactor);
   return {
     x: workArea.x + workArea.width - iconRight - margin,
@@ -82,12 +91,16 @@ export function launcherCanvasPosition(workArea: WorkArea, scaleFactor: number) 
 export function launcherIconScreenRect(
   windowPosition: { x: number; y: number },
   scaleFactor: number,
+  frame?: { width: number; height: number },
 ): Rect {
+  const icon = restingLauncherIcon();
+  const width = Math.round(icon.width * scaleFactor);
+  const height = Math.round(icon.height * scaleFactor);
   return {
-    x: windowPosition.x + Math.round(launcherCanvas.iconLeft * scaleFactor),
-    y: windowPosition.y + Math.round(launcherCanvas.iconTop * scaleFactor),
-    width: Math.round(launcherCanvas.iconSize * scaleFactor),
-    height: Math.round(launcherCanvas.iconSize * scaleFactor),
+    x: windowPosition.x + Math.round(frame ? (frame.width - width) / 2 : icon.x * scaleFactor),
+    y: windowPosition.y + Math.round(frame ? (frame.height - height) / 2 : icon.y * scaleFactor),
+    width,
+    height,
   };
 }
 
@@ -222,10 +235,14 @@ export function isLauncherWindow() {
 async function currentIconGeometry() {
   if (!isTauriRuntime()) return null;
   const launcher = getCurrentWindow();
-  const [position, monitor] = await Promise.all([launcher.outerPosition(), currentMonitor()]);
+  const [position, monitor, size] = await Promise.all([
+    launcher.outerPosition(), currentMonitor(),
+    usesCompactLauncherWindow() ? launcher.outerSize() : undefined,
+  ]);
   if (!monitor) return null;
   const scaleFactor = launcherDisplayScaleFactor(monitor.scaleFactor);
-  return { icon: launcherIconScreenRect(position, scaleFactor), scaleFactor, workArea: monitorWorkArea(monitor) };
+  // During a menu transition the native frame can precede the WebView resize.
+  return { icon: launcherIconScreenRect(position, scaleFactor, size), scaleFactor, workArea: monitorWorkArea(monitor) };
 }
 
 export async function getLauncherPopupPlacement(): Promise<LauncherPopupPlacement> {
@@ -260,9 +277,10 @@ export async function anchorLauncherToWorkArea() {
   if (!monitor) return;
   const workArea = monitor.workArea;
   const scaleFactor = launcherDisplayScaleFactor(monitor.scaleFactor);
+  const icon = restingLauncherIcon();
   await launcher.setSize(new PhysicalSize(
-    Math.round(launcherCanvas.width * scaleFactor),
-    Math.round(launcherCanvas.height * scaleFactor),
+    Math.round((2 * icon.x + icon.width) * scaleFactor),
+    Math.round((2 * icon.y + icon.height) * scaleFactor),
   ));
   const corner = launcherCanvasPosition(
     { x: workArea.position.x, y: workArea.position.y, width: workArea.size.width, height: workArea.size.height },

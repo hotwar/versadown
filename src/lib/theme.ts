@@ -1,4 +1,4 @@
-export type ThemeId = 'porcelain' | 'silver' | 'mint' | 'orange' | 'red' | 'emerald' | 'graphite' | 'forest' | 'black';
+export type ThemeId = 'porcelain' | 'silver' | 'snow' | 'mint' | 'orange' | 'red' | 'emerald' | 'graphite' | 'forest' | 'black';
 export type ThemeMode = 'auto' | ThemeId;
 export type ResolvedTheme = 'light' | 'dark';
 
@@ -14,6 +14,10 @@ type ThemeListener = () => void;
 export const themeOptions: readonly ThemeOption[] = [
   { id: 'porcelain', labelKey: 'ui.theme.porcelain', appearance: 'light', preview: ['#edf1ef', '#e4ebe7', '#e9eeeb'] },
   { id: 'silver', labelKey: 'ui.theme.silver', appearance: 'light', preview: ['#eaf0f4', '#e1e8ed', '#c6d6e2'] },
+  {
+    id: 'snow', labelKey: 'ui.theme.snow', appearance: 'light',
+    preview: ['#e3f1fb', '#dfebf4', 'linear-gradient(140deg,#6cb3d7 24%,#d0f1ff 49%,#fff 50% 58%,#e74736 59%,#be2622)'],
+  },
   { id: 'mint', labelKey: 'ui.theme.mint', appearance: 'light', preview: ['#e9f2ed', '#dcebe3', '#a9dac1'] },
   { id: 'orange', labelKey: 'ui.theme.orange', appearance: 'light', preview: ['#f2efed', '#fff6ee', '#f87329'] },
   { id: 'red', labelKey: 'ui.theme.red', appearance: 'light', preview: ['#f7f2f0', '#fff2ed', '#d83e4d'] },

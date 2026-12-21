@@ -95,24 +95,12 @@ async fn launcher_geometry(app: &AppHandle) -> Result<(), String> {
     let area = monitor.work_area();
     // The transparent canvas must be able to leave the work area while its
     // visible 64px icon reaches the top-left and bottom-right corners.
-    for (x, y) in [
-        (
-            area.position.x - (346.0 * scale) as i32,
-            area.position.y - (328.0 * scale) as i32,
-        ),
-        (
-            area.position.x + area.size.width as i32 - (410.0 * scale) as i32,
-            area.position.y - (328.0 * scale) as i32,
-        ),
-        (
-            area.position.x - (346.0 * scale) as i32,
-            area.position.y + area.size.height as i32 - (392.0 * scale) as i32,
-        ),
-        (
-            area.position.x + area.size.width as i32 - (410.0 * scale) as i32,
-            area.position.y + area.size.height as i32 - (392.0 * scale) as i32,
-        ),
-    ] {
+    let icon = crate::launcher_input::LAUNCHER_ICON_REGION;
+    let left = area.position.x - (icon.x * scale).round() as i32;
+    let top = area.position.y - (icon.y * scale).round() as i32;
+    let right = left + area.size.width as i32 - (icon.width * scale).round() as i32;
+    let bottom = top + area.size.height as i32 - (icon.height * scale).round() as i32;
+    for (x, y) in [(left, top), (right, top), (left, bottom), (right, bottom)] {
         // The renderer's initial bottom-right anchor can finish after show.
         // Wait for our position request to settle rather than racing it.
         let mut actual = window.outer_position().map_err(|e| e.to_string())?;
