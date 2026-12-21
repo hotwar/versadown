@@ -57,7 +57,9 @@ function getLauncherVariant(): keyof typeof launcherIcons {
 function LauncherMark({ variant }: { variant: keyof typeof launcherIcons }) {
   // WebKitGTK composites an external SVG resource correctly in a transparent
   // window, whereas inline SVG with gradients and clip paths can disappear.
-  return <img className="launcher-mark" src={launcherIcons[variant]} alt="" aria-hidden="true" width={64} height={64} draggable={false} />;
+  return <span className="launcher-art" aria-hidden="true">
+    <img className="launcher-mark" src={launcherIcons[variant]} alt="" width={64} height={64} draggable={false} />
+  </span>;
 }
 
 export function FloatingLauncher({ onScan, onActivateTaskList, onDroppedInput, onStageDroppedTorrent, onDragStart, onDragMove, onDragEnd, onPrimaryClick, onContextMenu }: FloatingLauncherProps) {

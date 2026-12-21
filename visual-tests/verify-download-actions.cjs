@@ -187,9 +187,23 @@ async function verifyWinterScene(page, width) {
       canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some(value => value > 0)));
   }
   await page.screenshot({ path: path.join(artifacts, `snow-${width}-queue.png`) });
+  const sheep = page.getByRole('button', { name: '小羊送祝福' });
+  const body = sheep.locator('.vd-sheep-body');
+  const greeting = page.locator('.vd-sheep-wish');
+  const face = await geometry(sheep.locator('.vd-winter-eyes'));
+  const clickSheep = () => page.mouse.click(face.x + face.width / 2, face.y + face.height / 2);
+  await clickSheep();
+  assert.equal(await greeting.textContent(), '咩～喜气洋洋！');
+  assert.equal(await body.evaluate(e => e.getAnimations().length), 0);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.locator('.app-shell[data-snow-running]').waitFor();
   assert.equal(await lamps.first().evaluate(e => getComputedStyle(e).animationPlayState), 'running');
+  await clickSheep();
+  assert.equal(await greeting.textContent(), '羊年大吉！');
+  assert.equal(await body.evaluate(e => e.getAnimations().length), 1);
+  const bubble = await geometry(greeting);
+  assert.ok(bubble.y + bubble.height < face.y && bubble.x >= 0 && bubble.x + bubble.width < 170);
+  await page.screenshot({ path: path.join(artifacts, `snow-${width}-wish.png`) });
   const initial = await side.evaluate(canvas => canvas.toDataURL());
   await page.waitForFunction(frame => document.querySelector('.vd-side-flurries').toDataURL() !== frame, initial);
   await page.evaluate(() => window.__VD_VISUAL_FIXTURE__.setManagerVisible(false));

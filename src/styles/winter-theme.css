@@ -18,15 +18,61 @@ html[data-theme="snow"] {
 [data-theme="snow"] .workspace-sidebar nav { flex: 0 1 auto; }
 [data-theme="snow"] .workspace-sidebar .nav-branch button { color: #203f58; }
 
-/* Decorations are behind all interactive surfaces, including the native drag region. */
+/* Only the painted sheep responds to a pointer. Snow and scenery remain transparent to input. */
 .vd-winter { display: block; pointer-events: none; user-select: none; overflow: hidden; }
-.vd-winter-land { position: relative; flex: 1 0 0; min-height: 0; container-type: size; }
+.vd-winter-land { position: relative; flex: 1 0 0; min-height: 104px; container-type: size; }
 .workspace-sidebar .vd-winter-land svg { position: absolute; bottom: 0; left: 0; width: 100%; }
 .workspace-sidebar .vd-winter-land .vd-ranges {
   height: 276px;
   mask-image: linear-gradient(to top, #000 max(0px, 100cqh - 36px), transparent 100cqh);
 }
-.workspace-sidebar .vd-winter-land .vd-wool { height: min(148px, 94%); }
+.vd-sheep {
+  position: absolute;
+  inset: auto 0 0;
+  width: 100%;
+  height: min(148px, 94%);
+  padding: 0;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  pointer-events: none;
+  cursor: default;
+}
+.workspace-sidebar .vd-winter-land .vd-wool { height: 100%; }
+.vd-sheep-body { pointer-events: visiblePainted; transform-origin: 85px 120px; }
+.vd-sheep:focus-visible { outline: none; }
+.vd-sheep:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 4% 12% 16%;
+  border-radius: 50%;
+  outline: 2px solid var(--vd-accent);
+}
+.vd-sheep-wish:not(:empty) {
+  position: absolute;
+  bottom: min(150px, 100% - 31px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 8px);
+  padding: 4px 10px;
+  border-radius: 14px;
+  color: #9d2b21;
+  background: #fffdf7;
+  box-shadow: 0 2px 6px #214c7626;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  text-align: center;
+}
+.vd-sheep-wish:not(:empty)::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: calc(50% - 5px);
+  border: 5px solid transparent;
+  border-top-color: #fffdf7;
+}
 .vd-winter-sky {
   position: absolute;
   inset: 0 0 auto;
@@ -78,28 +124,36 @@ html[data-theme="snow"] {
   filter: drop-shadow(0 1px 1px #3977a050);
 }
 
-/* Keep the 64px native input target still while the glacier artwork lifts. */
+/* A separate filter surface leaves room for 9px offset + 3 × 7px blur.
+   The button and the native hit target both stay 64px square. */
+.launcher-art { display: contents; }
+.launcher-trigger[data-icon-variant="snow"] .launcher-mark { filter: none; }
 .launcher-trigger[data-icon-variant="snow"] { overflow: visible; }
 .launcher-trigger[data-icon-variant="snow"]:focus-visible { outline: 2px solid #3077a3; border-radius: 14px; }
-.launcher-trigger[data-icon-variant="snow"] .launcher-mark {
+.launcher-trigger[data-icon-variant="snow"] .launcher-art {
+  position: absolute;
+  inset: -32px;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
   filter: drop-shadow(0 2px 1px #10254424) drop-shadow(0 4px 5px #0d2b492c);
   transition: transform 150ms ease-out, filter 150ms;
 }
-.launcher-trigger[data-icon-variant="snow"]:hover .launcher-mark {
+.launcher-trigger[data-icon-variant="snow"]:hover .launcher-art {
   transform: translateY(-2px);
   filter: drop-shadow(0 6px 6px #122e5145);
 }
 .launcher-interaction-target[data-moving] .launcher-trigger[data-icon-variant="snow"] { cursor: grabbing; }
-.launcher-interaction-target[data-moving] .launcher-trigger[data-icon-variant="snow"] .launcher-mark {
+.launcher-interaction-target[data-moving] .launcher-trigger[data-icon-variant="snow"] .launcher-art {
   transform: none;
   filter: drop-shadow(0 9px 7px #1c344c45);
 }
-.launcher-interaction-target.launcher-drop-target .launcher-trigger[data-icon-variant="snow"] .launcher-mark {
+.launcher-interaction-target.launcher-drop-target .launcher-trigger[data-icon-variant="snow"] .launcher-art {
   filter: drop-shadow(0 0 2px #fff) drop-shadow(0 0 8px #0682ee);
 }
 @media (prefers-reduced-motion: reduce) {
-  .launcher-trigger[data-icon-variant="snow"] .launcher-mark { transition: none; }
-  .launcher-trigger[data-icon-variant="snow"]:hover .launcher-mark { transform: none; }
+  .launcher-trigger[data-icon-variant="snow"] .launcher-art { transition: none; }
+  .launcher-trigger[data-icon-variant="snow"]:hover .launcher-art { transform: none; }
 }
 
 /* Longer translations may expand inside the existing native popup slot. */

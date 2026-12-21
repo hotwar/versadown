@@ -1,5 +1,42 @@
-import { createRef } from 'react';
+import { createRef, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from '../i18n';
 import { startWinterSnow } from '../lib/winterSnow';
+
+const wishes = ['ui.snow.joy', 'ui.snow.luck', 'ui.snow.peace', 'ui.snow.wishes', 'ui.snow.speed', 'ui.snow.spring'] as const;
+
+function WinterSheep({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
+  const [wish, setWish] = useState<number | null>(null);
+  const next = useRef(0);
+  const hop = useRef<Animation>();
+
+  useEffect(() => {
+    if (wish === null) return;
+    const timer = window.setTimeout(() => setWish(null), 2400);
+    return () => window.clearTimeout(timer);
+  }, [wish]);
+
+  function greet(button: HTMLButtonElement) {
+    setWish(next.current);
+    next.current = (next.current + 1) % wishes.length;
+    hop.current?.cancel();
+    if (!button.closest('[data-snow-running]')) return;
+    // Only the sheep moves. The prints, ground shadow and blinking eyes keep their own timing.
+    hop.current = button.querySelector('.vd-sheep-body')?.animate([
+      { transform: 'none' },
+      { transform: 'scale(1.025, .96)', offset: .18 },
+      { transform: 'translateY(-6px)', offset: .5 },
+      { transform: 'scale(1.015, .98)', offset: .82 },
+      { transform: 'none' },
+    ], { duration: 420, easing: 'ease-in-out' });
+  }
+
+  return <>
+    <button type="button" className="vd-sheep" aria-label={t('ui.snow.sheep')}
+      onClick={event => greet(event.currentTarget)}>{children}</button>
+    <span className="vd-sheep-wish" role="status">{wish === null ? null : t(wishes[wish])}</span>
+  </>;
+}
 
 // The four V021 vectors stay mounted across page changes and download progress updates.
 export function createWinterScene() {
@@ -15,8 +52,8 @@ export function createWinterScene() {
       }
     },
     sidebar: <>
-      <div ref={land} className="vd-winter vd-winter-land" aria-hidden="true">
-        <svg className="vd-ranges" viewBox="0 0 170 276" preserveAspectRatio="none">
+      <div ref={land} className="vd-winter vd-winter-land">
+        <svg aria-hidden="true" className="vd-ranges" viewBox="0 0 170 276" preserveAspectRatio="none">
           <defs>
             <linearGradient id="wy-dawn" x2="0" y2="1">
               <stop stopColor="#c4e4f7" stopOpacity="0"/><stop offset=".24" stopColor="#f6dfd6" stopOpacity=".68"/>
@@ -75,89 +112,93 @@ export function createWinterScene() {
           <path fill="#c0dbed" d="M0 188Q37 200 71 202Q140 207 170 189V258H0Z"/>
           <path fill="url(#wy-slope)" d="M0 207C48 220 102 202 170 195V276H0Z"/>
         </svg>
-        <svg className="vd-wool" viewBox="0 0 170 148" preserveAspectRatio="xMidYMax meet">
-          <defs>
-            <radialGradient id="wy-fleece" cx=".36" cy=".23" r=".79">
-              <stop stopColor="#fffef9"/><stop offset=".57" stopColor="#fffdf4"/><stop offset=".88" stopColor="#f1eae3"/><stop offset="1" stopColor="#c5d3e1"/>
-            </radialGradient>
-            <radialGradient id="wy-face" cx=".51" cy=".75" r=".76">
-              <stop stopColor="#fff3db"/><stop offset=".65" stopColor="#ffe4c4"/><stop offset="1" stopColor="#edb080"/>
-            </radialGradient>
-            <linearGradient id="wy-silk" x2=".35" y2=".98">
-              <stop stopColor="#fe7152"/><stop offset=".45" stopColor="#ed3d2c"/><stop offset="1" stopColor="#b71b2b"/>
-            </linearGradient>
-            <linearGradient id="wy-horn" x2=".3" y2="1">
-              <stop stopColor="#ffe5ae"/><stop offset=".45" stopColor="#d49654"/><stop offset=".78" stopColor="#b8703f"/><stop offset="1" stopColor="#915132"/>
-            </linearGradient>
-            <radialGradient id="wy-bell" cx=".3" cy=".35" r=".7"><stop stopColor="#fff8bb"/><stop offset=".5" stopColor="#ffd46a"/><stop offset=".87" stopColor="#d78925"/><stop offset="1" stopColor="#bf6420"/></radialGradient>
-            <radialGradient id="wy-shade"><stop stopColor="#51789a" stopOpacity=".54"/><stop offset="1" stopColor="#82b0d1" stopOpacity="0"/></radialGradient>
-            <g id="wy-ear">
-              <path fill="url(#wy-fleece)" d="M58 49C54 48 30 51 26 60Q25 66 37 68Q48 69 58 56Z"/>
-              <path fill="#f1aa91" d="M49 55Q39 54 30 62Q38 68 49 59Z"/>
+        <WinterSheep>
+          <svg aria-hidden="true" className="vd-wool" viewBox="0 0 170 148" preserveAspectRatio="xMidYMax meet">
+            <defs>
+              <radialGradient id="wy-fleece" cx=".36" cy=".23" r=".79">
+                <stop stopColor="#fffef9"/><stop offset=".57" stopColor="#fffdf4"/><stop offset=".88" stopColor="#f1eae3"/><stop offset="1" stopColor="#c5d3e1"/>
+              </radialGradient>
+              <radialGradient id="wy-face" cx=".51" cy=".75" r=".76">
+                <stop stopColor="#fff3db"/><stop offset=".65" stopColor="#ffe4c4"/><stop offset="1" stopColor="#edb080"/>
+              </radialGradient>
+              <linearGradient id="wy-silk" x2=".35" y2=".98">
+                <stop stopColor="#fe7152"/><stop offset=".45" stopColor="#ed3d2c"/><stop offset="1" stopColor="#b71b2b"/>
+              </linearGradient>
+              <linearGradient id="wy-horn" x2=".3" y2="1">
+                <stop stopColor="#ffe5ae"/><stop offset=".45" stopColor="#d49654"/><stop offset=".78" stopColor="#b8703f"/><stop offset="1" stopColor="#915132"/>
+              </linearGradient>
+              <radialGradient id="wy-bell" cx=".3" cy=".35" r=".7"><stop stopColor="#fff8bb"/><stop offset=".5" stopColor="#ffd46a"/><stop offset=".87" stopColor="#d78925"/><stop offset="1" stopColor="#bf6420"/></radialGradient>
+              <radialGradient id="wy-shade"><stop stopColor="#51789a" stopOpacity=".54"/><stop offset="1" stopColor="#82b0d1" stopOpacity="0"/></radialGradient>
+              <g id="wy-ear">
+                <path fill="url(#wy-fleece)" d="M58 49C54 48 30 51 26 60Q25 66 37 68Q48 69 58 56Z"/>
+                <path fill="#f1aa91" d="M49 55Q39 54 30 62Q38 68 49 59Z"/>
+              </g>
+              <g id="wy-curl">
+                <path fill="url(#wy-horn)" stroke="#ad6c43" strokeWidth=".7" d="M59 26C47 18 32 24 32 38C32 54 52 58 55 44C57 34 43 32 43 41Q44 44 46 42C46 46 39 45 40 38Q42 30 53 37Z"/>
+                <path fill="none" stroke="#ffd990" strokeWidth="1.6" strokeLinecap="round" d="M38 29Q45 22 54 26M34 35L34 37M44 49Q50 50 52 44"/>
+                <path fill="none" stroke="#8c5034" strokeWidth="1.05" opacity=".62" d="M43 25L45 31M36 30L41 34M33 39L38 39M36 47L40 44M43 51L43 46M50 49L48 45"/>
+              </g>
+              <linearGradient id="wy-track-ice" x2=".25" y2="1">
+                <stop stopColor="#5787aa"/><stop offset=".6" stopColor="#83afd2"/><stop offset="1" stopColor="#a2c6de"/>
+              </linearGradient>
+              {/* Each impression has two adjacent, blunt lobes separated by unbroken snow. */}
+              <g id="wy-hoof">
+                <path id="wy-toe" d="M-.85-3.9C-.9-5.6-2.7-5.8-3.9-3.5C-5.2-1-5.4 2.5-4.5 4.2C-3.8 5.7-1.25 5.4-1.1 3.6Z"/>
+                <use href="#wy-toe" transform="scale(-1 1)"/>
+              </g>
+              <g id="wy-track">
+                <use href="#wy-hoof" fill="#fff" transform="translate(.95 .1)" opacity=".93"/>
+                <use href="#wy-hoof" fill="url(#wy-track-ice)"/>
+              </g>
+              <g id="wy-feet">
+                <path fill="#624134" d="M63 105Q60 120 68.6 119.5L69.6 115.7 70.8 119.4Q76 119 76 115V105Z"/>
+                <path fill="url(#wy-fleece)" d="M61 96Q55 106 61 110Q62 115 68 113Q76 117 78 110V99Z"/>
+              </g>
+            </defs>
+            <ellipse cx="86" cy="119" rx="60" ry="11" fill="url(#wy-shade)"/>
+            <g transform="translate(0 110) scale(1 .74)">
+              <use href="#wy-track" transform="translate(8 1) rotate(91) scale(.82)" opacity=".66"/>
+              <use href="#wy-track" transform="translate(20 12) rotate(95) scale(.89)" opacity=".78"/>
+              <use href="#wy-track" transform="translate(35 4) rotate(100) scale(.93)" opacity=".84"/>
+              <use href="#wy-track" transform="translate(48 16) rotate(104)" opacity=".92"/>
             </g>
-            <g id="wy-curl">
-              <path fill="url(#wy-horn)" stroke="#ad6c43" strokeWidth=".7" d="M59 26C47 18 32 24 32 38C32 54 52 58 55 44C57 34 43 32 43 41Q44 44 46 42C46 46 39 45 40 38Q42 30 53 37Z"/>
-              <path fill="none" stroke="#ffd990" strokeWidth="1.6" strokeLinecap="round" d="M38 29Q45 22 54 26M34 35L34 37M44 49Q50 50 52 44"/>
-              <path fill="none" stroke="#8c5034" strokeWidth="1.05" opacity=".62" d="M43 25L45 31M36 30L41 34M33 39L38 39M36 47L40 44M43 51L43 46M50 49L48 45"/>
+            <g className="vd-sheep-body">
+              <use href="#wy-feet"/><use href="#wy-feet" transform="translate(169 0) scale(-1 1)"/>
+              <path fill="url(#wy-fleece)" stroke="#c2d3e2" strokeWidth=".7" d="M61 73Q49 76 52 85Q44 91 51 98Q50 105 60 105Q63 111 73 108Q82 115 91 109Q102 113 108 105Q120 106 118 97Q124 92 118 83Q117 73 104 71Z"/>
+              <g className="vd-winter-scarf">
+                <path fill="#991a26" d="M104 77Q119 72 131 85L124 89 126 94Q119 95 103 86Z"/>
+                <path fill="url(#wy-silk)" d="M102 77C116 74 120 65 131 68Q140 71 149 64L146 72 151 75Q141 84 129 80C122 78 119 88 102 86Z"/>
+                <path fill="#ffd58b" d="M139 68L142 79 139 80 136 69ZM134 69L137 80H135L132 69Z"/>
+                <path fill="none" stroke="#ff9885" strokeWidth="1.2" d="M119 73Q126 67 134 70"/>
+              </g>
+              <path fill="url(#wy-silk)" d="M58 69Q47 73 57 84Q83 96 112 83Q119 74 110 69Z"/>
+              <path fill="none" stroke="#ff8160" strokeWidth="1.2" d="M57 80Q82 91 112 79"/>
+              <path fill="url(#wy-silk)" d="M100 81Q97 92 100 103L112 99Q110 88 107 80Z"/>
+              <path fill="#ffd583" d="M99 96L111 93 111 95 99 98Z"/>
+              <g transform="translate(84 92)">
+                <circle r="6.7" cy="1" fill="#9e5732" opacity=".36"/><circle r="6.5" fill="url(#wy-bell)"/>
+                <path fill="#a45d20" d="M-3.6-2.8L0-.8 3.6-2.8v1.7L0 1-3.6-1.1Zm0 3L0 2.2 3.6.2v1.7L0 4-3.6 1.9Z"/>
+              </g>
+              <g transform="rotate(-6 83 62)">
+                <use href="#wy-ear"/><use href="#wy-ear" transform="translate(166 0) scale(-1 1)"/>
+                <path fill="url(#wy-fleece)" stroke="#d4d5d4" strokeWidth=".6" d="M48 49C37 43 44 27 56 28Q53 17 69 17C73 7 89 6 94 15Q108 12 112 23Q126 24 123 39Q133 46 122 57Q126 69 114 70Q109 82 97 78Q85 86 76 80Q62 84 57 74C43 76 40 60 47 57Z"/>
+                <use href="#wy-curl"/><use href="#wy-curl" transform="translate(166 0) scale(-1 1)"/>
+                <path fill="url(#wy-face)" d="M56 53C55 32 111 29 110 54C119 70 98 77 83 77C70 77 47 72 56 53Z"/>
+                <path fill="#e69577" opacity=".42" d="M57 53Q66 53 70 45Q81 53 91 44Q103 48 110 51L108 36 58 36Z"/>
+                <path fill="url(#wy-fleece)" d="M51 38Q46 26 61 26Q61 17 73 19Q82 5 94 17Q107 15 109 27Q122 31 113 43Q106 49 99 41Q93 49 85 43Q76 52 69 44C59 55 49 48 51 38Z"/>
+                <path fill="none" stroke="#e4dbcd" strokeWidth="1.1" strokeLinecap="round" d="M73 29c-3-6 9-9 9-2s-7 6-5 2M97 22q6 1 6 6M58 35q0-4 5-5"/>
+                <g fill="#f48e80" opacity=".72"><ellipse cx="63" cy="64" rx="6.5" ry="3.6"/><ellipse cx="103" cy="64" rx="6.5" ry="3.6"/></g>
+                <g className="vd-winter-eyes">
+                  <g fill="#342933"><ellipse cx="68" cy="57" rx="3.3" ry="4.6"/><ellipse cx="98" cy="57" rx="3.3" ry="4.6"/></g>
+                  <g fill="white"><circle cx="67" cy="55.5" r="1.2"/><circle cx="97" cy="55.5" r="1.2"/></g>
+                </g>
+                <path fill="#824836" d="M80 61Q83 59 86 61Q86 63 83 64Q80 63 80 61Z"/>
+                <path d="M83 63V65M78 65Q80 68 83 65Q86 68 88 65" fill="none" stroke="#804232" strokeWidth="1.35" strokeLinecap="round"/>
+              </g>
             </g>
-            <linearGradient id="wy-track-ice" x2=".25" y2="1">
-              <stop stopColor="#5787aa"/><stop offset=".6" stopColor="#83afd2"/><stop offset="1" stopColor="#a2c6de"/>
-            </linearGradient>
-            {/* Each impression has two adjacent, blunt lobes separated by unbroken snow. */}
-            <g id="wy-hoof">
-              <path id="wy-toe" d="M-.85-3.9C-.9-5.6-2.7-5.8-3.9-3.5C-5.2-1-5.4 2.5-4.5 4.2C-3.8 5.7-1.25 5.4-1.1 3.6Z"/>
-              <use href="#wy-toe" transform="scale(-1 1)"/>
-            </g>
-            <g id="wy-track">
-              <use href="#wy-hoof" fill="#fff" transform="translate(.95 .1)" opacity=".93"/>
-              <use href="#wy-hoof" fill="url(#wy-track-ice)"/>
-            </g>
-            <g id="wy-feet">
-              <path fill="#624134" d="M63 105Q60 120 68.6 119.5L69.6 115.7 70.8 119.4Q76 119 76 115V105Z"/>
-              <path fill="url(#wy-fleece)" d="M61 96Q55 106 61 110Q62 115 68 113Q76 117 78 110V99Z"/>
-            </g>
-          </defs>
-          <ellipse cx="86" cy="119" rx="60" ry="11" fill="url(#wy-shade)"/>
-          <g transform="translate(0 110) scale(1 .74)">
-            <use href="#wy-track" transform="translate(8 1) rotate(91) scale(.82)" opacity=".66"/>
-            <use href="#wy-track" transform="translate(20 12) rotate(95) scale(.89)" opacity=".78"/>
-            <use href="#wy-track" transform="translate(35 4) rotate(100) scale(.93)" opacity=".84"/>
-            <use href="#wy-track" transform="translate(48 16) rotate(104)" opacity=".92"/>
-          </g>
-          <use href="#wy-feet"/><use href="#wy-feet" transform="translate(169 0) scale(-1 1)"/>
-          <path fill="url(#wy-fleece)" stroke="#c2d3e2" strokeWidth=".7" d="M61 73Q49 76 52 85Q44 91 51 98Q50 105 60 105Q63 111 73 108Q82 115 91 109Q102 113 108 105Q120 106 118 97Q124 92 118 83Q117 73 104 71Z"/>
-          <g className="vd-winter-scarf">
-            <path fill="#991a26" d="M104 77Q119 72 131 85L124 89 126 94Q119 95 103 86Z"/>
-            <path fill="url(#wy-silk)" d="M102 77C116 74 120 65 131 68Q140 71 149 64L146 72 151 75Q141 84 129 80C122 78 119 88 102 86Z"/>
-            <path fill="#ffd58b" d="M139 68L142 79 139 80 136 69ZM134 69L137 80H135L132 69Z"/>
-            <path fill="none" stroke="#ff9885" strokeWidth="1.2" d="M119 73Q126 67 134 70"/>
-          </g>
-          <path fill="url(#wy-silk)" d="M58 69Q47 73 57 84Q83 96 112 83Q119 74 110 69Z"/>
-          <path fill="none" stroke="#ff8160" strokeWidth="1.2" d="M57 80Q82 91 112 79"/>
-          <path fill="url(#wy-silk)" d="M100 81Q97 92 100 103L112 99Q110 88 107 80Z"/>
-          <path fill="#ffd583" d="M99 96L111 93 111 95 99 98Z"/>
-          <g transform="translate(84 92)">
-            <circle r="6.7" cy="1" fill="#9e5732" opacity=".36"/><circle r="6.5" fill="url(#wy-bell)"/>
-            <path fill="#a45d20" d="M-3.6-2.8L0-.8 3.6-2.8v1.7L0 1-3.6-1.1Zm0 3L0 2.2 3.6.2v1.7L0 4-3.6 1.9Z"/>
-          </g>
-          <g transform="rotate(-6 83 62)">
-            <use href="#wy-ear"/><use href="#wy-ear" transform="translate(166 0) scale(-1 1)"/>
-            <path fill="url(#wy-fleece)" stroke="#d4d5d4" strokeWidth=".6" d="M48 49C37 43 44 27 56 28Q53 17 69 17C73 7 89 6 94 15Q108 12 112 23Q126 24 123 39Q133 46 122 57Q126 69 114 70Q109 82 97 78Q85 86 76 80Q62 84 57 74C43 76 40 60 47 57Z"/>
-            <use href="#wy-curl"/><use href="#wy-curl" transform="translate(166 0) scale(-1 1)"/>
-            <path fill="url(#wy-face)" d="M56 53C55 32 111 29 110 54C119 70 98 77 83 77C70 77 47 72 56 53Z"/>
-            <path fill="#e69577" opacity=".42" d="M57 53Q66 53 70 45Q81 53 91 44Q103 48 110 51L108 36 58 36Z"/>
-            <path fill="url(#wy-fleece)" d="M51 38Q46 26 61 26Q61 17 73 19Q82 5 94 17Q107 15 109 27Q122 31 113 43Q106 49 99 41Q93 49 85 43Q76 52 69 44C59 55 49 48 51 38Z"/>
-            <path fill="none" stroke="#e4dbcd" strokeWidth="1.1" strokeLinecap="round" d="M73 29c-3-6 9-9 9-2s-7 6-5 2M97 22q6 1 6 6M58 35q0-4 5-5"/>
-            <g fill="#f48e80" opacity=".72"><ellipse cx="63" cy="64" rx="6.5" ry="3.6"/><ellipse cx="103" cy="64" rx="6.5" ry="3.6"/></g>
-            <g className="vd-winter-eyes">
-              <g fill="#342933"><ellipse cx="68" cy="57" rx="3.3" ry="4.6"/><ellipse cx="98" cy="57" rx="3.3" ry="4.6"/></g>
-              <g fill="white"><circle cx="67" cy="55.5" r="1.2"/><circle cx="97" cy="55.5" r="1.2"/></g>
-            </g>
-            <path fill="#824836" d="M80 61Q83 59 86 61Q86 63 83 64Q80 63 80 61Z"/>
-            <path d="M83 63V65M78 65Q80 68 83 65Q86 68 88 65" fill="none" stroke="#804232" strokeWidth="1.35" strokeLinecap="round"/>
-          </g>
-          <path fill="#f7fcff" opacity=".77" d="M55 121Q65 117 79 120L69 121ZM88 119Q102 116 115 120Z"/>
-        </svg>
+            <path fill="#f7fcff" opacity=".77" d="M55 121Q65 117 79 120L69 121ZM88 119Q102 116 115 120Z"/>
+          </svg>
+        </WinterSheep>
       </div>
       <canvas ref={side} className="vd-winter vd-flurries vd-side-flurries" aria-hidden="true"></canvas>
     </>,
