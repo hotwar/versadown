@@ -265,7 +265,7 @@ async fn main_window_interaction_state(app: tauri::AppHandle) -> Result<serde_js
     #[cfg(not(windows))]
     {
         let _ = app;
-        Ok(serde_json::json!({ "active": false, "nativeDrag": false }))
+        Ok(serde_json::json!({ "active": false, "nativeDrag": false, "frameOutline": false }))
     }
 }
 

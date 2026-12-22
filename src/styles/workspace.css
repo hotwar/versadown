@@ -8,7 +8,8 @@ body:has(.native-windows-frame) { clip-path: none; }
 [hidden] { display: none !important; }
 .v009-workspace { position: relative; display: grid; grid-template-columns: 170px minmax(0,1fr); min-width: 960px; min-height: 640px; width: 100vw; height: 100vh; padding: 0; gap: 0; overflow: hidden; background: linear-gradient(var(--vd-window-surface), var(--vd-window-surface)), var(--vd-canvas); color: var(--vd-text); font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; border: 0; border-radius: var(--vd-frame-radius); }
 .v009-workspace::after { content: ''; position: absolute; inset: 0; z-index: 4; pointer-events: none; border: 1px solid var(--vd-window-edge); border-radius: inherit; }
-.native-windows-frame::after { content: none; }
+.native-windows-frame:not([data-frame-outline])::after { content: none; }
+.native-windows-frame[data-frame-outline]::after { border-color: var(--vd-line); }
 .v009-workspace::before {
   content: '';
   position: absolute;

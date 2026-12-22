@@ -42,6 +42,8 @@ try {
         $frameHeight = $outer.bottom - $outer.top - $client.bottom
         $script:minimumResult = [pscustomobject]@{
             dpiScale = $scale
+            frameWidth = $frameWidth
+            frameHeight = $frameHeight
             minTrackWidth = $info.minTrackSize.x
             minTrackHeight = $info.minTrackSize.y
             width = ($info.minTrackSize.x - $frameWidth) / $scale

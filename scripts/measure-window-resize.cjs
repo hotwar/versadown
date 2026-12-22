@@ -43,7 +43,9 @@ async function run() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'versadown-resize-'));
   const executable = path.resolve(process.argv[2] || 'artifacts/window-resize-test/versadown.exe');
   const child = spawn(executable, [], { windowsHide: true, stdio: 'ignore', env: {
-    ...process.env, VERSADOWN_BACKGROUND_UI_TEST: '1',
+    // The isolated single-instance mode installs native desktop hooks and
+    // shows the manager. Background mode alone skips both steps.
+    ...process.env, VERSADOWN_BACKGROUND_UI_TEST: '1', VERSADOWN_TEST_SINGLE_INSTANCE: '1',
     VERSADOWN_TEST_DATA_DIR: root, VERSADOWN_TEST_DOWNLOAD_DIR: path.join(root, 'downloads'),
     WEBVIEW2_USER_DATA_FOLDER: path.join(root, 'webview2'),
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
@@ -89,24 +91,31 @@ async function run() {
       const minimum = JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'read-window-minimum.ps1'), '-AppProcessId', String(child.pid)], { windowsHide:true, encoding:'utf8' }));
       // The PowerShell probe subtracts the actual native frame before DPI conversion.
       const { width, height } = minimum;
+      assert.equal(minimum.frameWidth, 0, 'Main WebView must span both side edges');
+      assert.equal(minimum.frameHeight, 0, 'Main WebView must span top and bottom');
       if (!Number.isFinite(width) || !Number.isFinite(height) ||
           Math.abs(width - 960) > 1 || Math.abs(height - 640) > 1) {
         throw new Error(`Expected a 960x640 minimum client area: ${JSON.stringify(minimum)}`);
       }
       console.log(JSON.stringify({minimumSizeVerified:minimum}));
     }
-    await evaluate(`window.__TAURI_INTERNALS__.invoke('activate_launcher_menu_for_test', {action:'launcher.hide_manager'})`);
     if (process.argv.includes('--interaction-smoke')) {
       const initialInteraction = await evaluate(`window.__TAURI_INTERNALS__.invoke('main_window_interaction_state')`);
-      assert.deepEqual(initialInteraction, {active:false,nativeDrag:true});
+      assert.deepEqual(initialInteraction, {active:false,nativeDrag:true,frameOutline:false});
       const chrome = await evaluate(`(() => {
         const header=document.querySelector('.workspace-header');
+        const frame=document.querySelector('.native-windows-frame');
         return { native:header.hasAttribute('data-native-window-drag'),
+          radius:getComputedStyle(frame).borderTopLeftRadius,
+          outline:getComputedStyle(frame,'::after').content,
+          reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches,
           jsRegions:document.querySelectorAll('.brand[data-tauri-drag-region],.workspace-header [data-tauri-drag-region]').length,
           captions:['.brand','.brand svg','.app-header-drag-space'].map(s=>getComputedStyle(document.querySelector(s)).getPropertyValue('app-region')),
           controls:[...header.querySelectorAll('.workspace-top-actions button,.window-controls button')].map(e=>getComputedStyle(e).getPropertyValue('app-region')) };
       })()`);
       assert.equal(chrome.native, true);
+      assert.equal(chrome.radius, '0px');
+      assert.equal(chrome.outline, 'none');
       assert.equal(chrome.jsRegions, 0);
       assert.deepEqual(chrome.captions, ['drag','drag','drag']);
       assert.ok(chrome.controls.length === 5 && chrome.controls.every(value => value === 'no-drag'));

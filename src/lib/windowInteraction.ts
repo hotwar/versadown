@@ -4,21 +4,27 @@ export function supportsNativeWindowDrag(hostEnabled: boolean): boolean {
     && typeof CSS !== 'undefined' && CSS.supports('app-region', 'drag');
 }
 
-export type WindowInteractionSnapshot = { active: boolean; nativeDrag: boolean };
+export type WindowInteractionState = { active: boolean; frameOutline: boolean };
+export type WindowInteractionSnapshot = WindowInteractionState & { nativeDrag: boolean };
 
 /** Subscribe first; never let a stale startup snapshot overwrite newer edges. */
 export function connectWindowInteraction(
   interaction: ReturnType<typeof createWindowInteraction>,
-  listen: (handler: (active: boolean) => void) => Promise<() => void>,
+  listen: (handler: (state: WindowInteractionState) => void) => Promise<() => void>,
   snapshot: () => Promise<WindowInteractionSnapshot>,
   onNativeDrag: (enabled: boolean) => void,
+  onFrameOutline: (enabled: boolean) => void,
 ): () => void {
   let disposed = false;
   let stop: (() => void) | undefined;
   let eventEpoch = 0;
-  void listen((active) => {
+  function apply({ active, frameOutline }: WindowInteractionState) {
+    interaction.setActive(active);
+    onFrameOutline(frameOutline);
+  }
+  void listen((state) => {
     eventEpoch += 1;
-    if (!disposed) interaction.setActive(active);
+    if (!disposed) apply(state);
   }).then(async (unlisten) => {
     if (disposed) { unlisten(); return; }
     stop = unlisten;
@@ -26,7 +32,7 @@ export function connectWindowInteraction(
     const current = await snapshot();
     if (disposed) return;
     onNativeDrag(current.nativeDrag);
-    if (epoch === eventEpoch) interaction.setActive(current.active);
+    if (epoch === eventEpoch) apply(current);
   }).catch(() => undefined); // Keep the drag and resize fallbacks on older hosts.
   return () => { disposed = true; stop?.(); };
 }
