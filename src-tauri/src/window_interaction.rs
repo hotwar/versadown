@@ -4,23 +4,25 @@ const ENTER_SIZE_MOVE: u32 = 0x0231;
 const EXIT_SIZE_MOVE: u32 = 0x0232;
 const NC_DESTROY: u32 = 0x0082;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 struct InteractionState {
-    active: bool,
+    active: AtomicBool,
+    frame_outline: AtomicBool,
 }
 
 impl InteractionState {
-    fn update(&mut self, message: u32) -> Option<bool> {
+    fn update(&self, message: u32) -> Option<bool> {
         let next = match message {
             ENTER_SIZE_MOVE => true,
             EXIT_SIZE_MOVE | NC_DESTROY => false,
             _ => return None,
         };
-        if next == self.active {
-            return None;
-        }
-        self.active = next;
-        Some(next)
+        (self.active.swap(next, Ordering::AcqRel) != next).then_some(next)
+    }
+
+    fn set_outline(&self, needed: bool) -> bool {
+        self.frame_outline.swap(needed, Ordering::AcqRel) != needed
     }
 }
 
@@ -39,13 +41,10 @@ use windows::Win32::{
 
 use crate::window_frame_windows;
 
-#[derive(Default)]
-struct NativeInteraction(AtomicBool);
-
 pub async fn snapshot(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     let window = app.get_webview_window("main").ok_or("主窗口不存在")?;
     let state = app
-        .try_state::<Arc<NativeInteraction>>()
+        .try_state::<Arc<InteractionState>>()
         .ok_or("窗口交互尚未初始化")?;
     let state = Arc::clone(state.inner());
     let (send, receive) = tokio::sync::oneshot::channel();
@@ -64,7 +63,9 @@ pub async fn snapshot(app: tauri::AppHandle) -> Result<serde_json::Value, String
                     .unwrap_or(false)
             };
             let _ = send.send(serde_json::json!({
-                "active": state.0.load(Ordering::Acquire), "nativeDrag": native_drag,
+                "active": state.active.load(Ordering::Acquire),
+                "frameOutline": state.frame_outline.load(Ordering::Acquire),
+                "nativeDrag": native_drag,
             }));
         })
         .map_err(|error| error.to_string())?;
@@ -83,21 +84,20 @@ extern "system" {
 
 struct Hook {
     window: WebviewWindow,
-    state: InteractionState,
-    shared: Arc<NativeInteraction>,
+    state: Arc<InteractionState>,
 }
 
 /// Called once on the window thread during setup, before showing the manager.
 pub fn install(window: &WebviewWindow) -> Result<(), String> {
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
-    window.set_shadow(true).map_err(|error| error.to_string())?;
-    window_frame_windows::configure(hwnd);
-    let shared = Arc::new(NativeInteraction::default());
-    window.app_handle().manage(Arc::clone(&shared));
+    // Keep Tao's full-client resize handles. Re-enabling its shadow here
+    // would bring back the native left, right and bottom margins.
+    let state = Arc::new(InteractionState::default());
+    state.set_outline(window_frame_windows::configure(hwnd).is_err());
+    window.app_handle().manage(Arc::clone(&state));
     let hook = Box::into_raw(Box::new(Hook {
         window: window.clone(),
-        state: InteractionState::default(),
-        shared,
+        state,
     }));
     // The callback address + id identifies this subclass independently of
     // Tao/Wry's hooks. Ownership transfers only when registration succeeds.
@@ -119,16 +119,24 @@ unsafe extern "system" fn window_proc(
     data: usize,
 ) -> isize {
     let hook = data as *mut Hook;
-    // End the mutable borrow before emitting or forwarding: either operation
-    // can re-enter the message loop. Never intercept sizing/hit-test messages.
-    let changed = (*hook).state.update(message);
-    if matches!(message, WM_DWMCOMPOSITIONCHANGED | WM_THEMECHANGED) {
-        window_frame_windows::refresh_appearance(HWND(hwnd));
-    }
-    if let Some(active) = changed {
-        (&(*hook).shared).0.store(active, Ordering::Release);
+    // Clone before calling DWM or emitting: either can re-enter the window
+    // procedure. Do no allocation or IPC during individual resize messages.
+    if matches!(
+        message,
+        WM_DWMCOMPOSITIONCHANGED | WM_THEMECHANGED | ENTER_SIZE_MOVE | EXIT_SIZE_MOVE | NC_DESTROY
+    ) {
+        let state = Arc::clone(&(*hook).state);
         let window = (*hook).window.clone();
-        let _ = window.emit("main-window-interaction", active);
+        let changed = match message {
+            WM_DWMCOMPOSITIONCHANGED | WM_THEMECHANGED => {
+                let fallback = window_frame_windows::refresh_appearance(HWND(hwnd)).is_err();
+                state.set_outline(fallback)
+            }
+            _ => state.update(message).is_some(),
+        };
+        if changed {
+            let _ = window.emit("main-window-interaction", state.as_ref());
+        }
     }
     if message == NC_DESTROY {
         RemoveWindowSubclass(hwnd, window_proc, id);
@@ -143,7 +151,7 @@ mod tests {
 
     #[test]
     fn native_loop_emits_only_entry_and_exit_not_each_resize() {
-        let mut state = InteractionState::default();
+        let state = InteractionState::default();
         assert_eq!(state.update(ENTER_SIZE_MOVE), Some(true));
         assert_eq!(state.update(ENTER_SIZE_MOVE), None);
         for message in [0x0005, 0x0214, 0x0216, 0x0007] {
@@ -155,9 +163,24 @@ mod tests {
 
     #[test]
     fn destruction_ends_an_active_interaction() {
-        let mut state = InteractionState::default();
+        let state = InteractionState::default();
         assert_eq!(state.update(NC_DESTROY), None);
         state.update(ENTER_SIZE_MOVE);
         assert_eq!(state.update(NC_DESTROY), Some(false));
+    }
+
+    #[test]
+    fn frame_fallback_changes_only_the_outline_and_can_recover() {
+        let state = InteractionState::default();
+        state.update(ENTER_SIZE_MOVE);
+        assert!(!state.set_outline(false));
+        assert!(state.set_outline(true));
+        assert!(!state.set_outline(true));
+        assert_eq!(
+            serde_json::json!(&state),
+            serde_json::json!({ "active": true, "frameOutline": true })
+        );
+        assert!(state.set_outline(false));
+        assert_eq!(state.update(EXIT_SIZE_MOVE), Some(false));
     }
 }

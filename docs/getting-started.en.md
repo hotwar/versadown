@@ -8,7 +8,7 @@ This guide covers the current source code. See [GitHub Releases](https://github.
 
 ## Get to know the main window
 
-On first launch, a six-step tour shows where to open **New download**, paste links, start a download, connect a drive, open search, and choose where to search. Select **Skip tour** to leave early. To replay it, open **About** and select **Show getting started guide**.
+On first launch, a six-step tour shows where to open **New download**, paste links, start a download, connect a drive, open search, and choose where to search. Select **Skip tour** to leave early. To start again, select **About → How to use → Replay tour**.
 
 ![Downloads workspace](screenshots/v019/en/downloads.png)
 

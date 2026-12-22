@@ -32,7 +32,9 @@ node scripts/measure-window-resize.cjs artifacts/window-native-interaction/versa
 
 用户后续明确指定最小尺寸为 **960×640**。最终配置的 `width`、`height`、`minWidth`、`minHeight` 采用 960、640、960、640，不再追加截图推算的边框补偿。以下截图换算和性能数据记录的是此前测试版；其二进制及 SHA-256 不代表最终 master 版本。
 
-恢复 Windows 原生阴影后，最小跟踪尺寸包含系统边框。诊断脚本先扣除实测的窗口外框与客户区之差，再按 DPI 换算，检查最小客户区是否为 960×640（允许 1px 取整误差）。交互检查覆盖左上角字标和顶部拖动区，搜索、新建及三个窗口按钮均须保持可点击。
+Windows 主窗口在创建时使用不透明、无装饰的完整客户区。关闭 Tao 自带的阴影边距，避免 Windows 10 留下左、右、下三条边线。通过 DWM 在客户区背后延伸 1 个物理像素以请求系统阴影，Windows 11 另行请求直角和无边线。系统无法应用该配置时，由界面绘制随主题切换的四边细线。悬浮球仍使用透明窗口。
+
+诊断脚本在隔离目录中启用原生桌面交互。普通窗口的外框与客户区宽高差应均为 0，最小客户区按 DPI 换算后应为 960×640（允许 1px 取整误差）。交互检查覆盖直角、前端描边、左上角字标和顶部拖动区，并记录系统减少动态效果的偏好。Windows 实机还需核对浅色和深色下的四边、阴影、四边四角缩放、最大化和还原。
 
 960×640 入库验证：`cargo test --manifest-path D:\projects\downloader\src-tauri\Cargo.toml --test window_config`，2 项通过。定向运行 `src/App.test.tsx`、`src/App.live.test.tsx`、`src/components/DownloadQueue.test.tsx` 和 `src/lib/windowResizePerformance.test.ts`（两个历史目录均已排除）；主页面模拟缺失新隐私接口及新增参数断言，补齐后单独重跑 `src/App.live.test.tsx` 的 52 项通过，其余 49 项此前在同轮已通过。未修改隐私下载业务逻辑。
 

@@ -38,7 +38,7 @@ import { getResolvedTheme, getResolvedThemeId, subscribeTheme } from './lib/them
 import type { CloudAuthorization, CloudSessionPersistenceWarning, ProviderDescriptor } from './lib/cloudTypes';
 import { cloudProviderLabel } from './i18n/cloudProviderLabel';
 import { installWindowResizePerformanceMode } from './lib/windowResizePerformance';
-import { connectWindowInteraction, createWindowInteraction, supportsNativeWindowDrag, type WindowInteractionSnapshot } from './lib/windowInteraction';
+import { connectWindowInteraction, createWindowInteraction, supportsNativeWindowDrag, type WindowInteractionSnapshot, type WindowInteractionState } from './lib/windowInteraction';
 import { applyStoredTaskOrder, mergeVisibleTaskOrder } from './lib/taskOrder';
 import { applyMainWindowDpiSizing, installMainWindowFrame } from './lib/mainWindow';
 import { taskTransferBytes } from './lib/taskMetrics';
@@ -507,15 +507,17 @@ export function App() {
 
   const windowInteraction = useRef<ReturnType<typeof createWindowInteraction> | null>(null);
   const [nativeWindowDrag, setNativeWindowDrag] = useState(false);
+  const [frameOutline, setFrameOutline] = useState(false);
   useEffect(() => {
     const interaction = createWindowInteraction();
     windowInteraction.current = interaction;
     const stopResizeMode = installWindowResizePerformanceMode(interaction.subscribe);
     const stopNative = isTauriRuntime() ? connectWindowInteraction(
       interaction,
-      (handler) => listen<boolean>('main-window-interaction', ({ payload }) => handler(payload)),
+      (handler) => listen<WindowInteractionState>('main-window-interaction', ({ payload }) => handler(payload)),
       () => invoke<WindowInteractionSnapshot>('main_window_interaction_state'),
       (enabled) => setNativeWindowDrag(supportsNativeWindowDrag(enabled)),
+      setFrameOutline,
     ) : undefined;
     return () => {
       stopNative?.();
@@ -1783,7 +1785,9 @@ export function App() {
   const removeAction = selectionActions.find(action => action.command === 'delete');
   const categories = ['general', 'transfer', 'network', 'advanced'] as const;
   return (
-    <TooltipProvider><main className={`app-shell v009-workspace${nativeWindowsFrame ? ' native-windows-frame' : ''}`} style={{ WebkitUserSelect: 'none', userSelect: 'none' }}>
+    <TooltipProvider><main className={`app-shell v009-workspace${nativeWindowsFrame ? ' native-windows-frame' : ''}`}
+      data-frame-outline={nativeWindowsFrame && frameOutline ? '' : undefined}
+      style={{ WebkitUserSelect: 'none', userSelect: 'none' }}>
       <aside className="workspace-sidebar">
         <div className="brand" data-tauri-drag-region={nativeWindowDrag ? undefined : 'deep'}>
           <BrandWordmark />
@@ -1872,7 +1876,13 @@ export function App() {
         <section className="view-panel" hidden={view !== 'cloud'}><CloudWorkspace feedbackHost={view === 'cloud' ? pageFeedbackHost : null} visible={view === 'cloud'} authorizedAccount={authorizedAccount} client={cloudClient} activePage={cloudPage} onPageChange={setCloudPage} onProvidersChange={setAuthorizedCloudProviders}
           onSearchDrivesChange={setSearchDrives} searchLocation={searchLocation} onReturnToSearch={() => setHeaderPanel('search')} onDownloadTask={acceptCloudDownload} onOpenNetworkSettings={() => { setSettingsCategory('network'); setSettingsExpanded(true); setView('settings'); }} privacyDownloadEnabled={settings.privacyDownloadEnabled ?? false} /></section>
         <section hidden={view !== 'settings'} className="view-panel settings-view-panel"><SettingsPanel feedbackHost={view === 'settings' ? pageFeedbackHost : null} category={settingsCategory} onCategoryChange={setSettingsCategory} hideNavigation initial={settings} onChange={saveSettings} directoryOptions={directoryOptions} browseDirectory={browseDownloadDirectory} browseVideoCookieFile={browseVideoCookieFile} saveAiSettings={saveAiConfiguration} loadAiModels={listAiModels} configurePrivacyDownload={savePrivacyConfiguration} configureAgentAccess={saveAgentConfiguration} /></section>
-        {view === 'about' && <section className="view-panel about-view-panel" aria-label={t('about.title')}><button type="button" className="replay-guide" onClick={() => { setGuideVisible(true); setView('downloads'); }}>{t('ui.workspace.guideReplay')}</button><AboutPanel hideFeedback icon={resolvedTheme === 'dark' ? darkMintIcon : mintWhiteIcon} update={appUpdate} checkStatus={appUpdateStatus} openUpdateFailed={openUpdateFailed} onCheckUpdate={() => { void checkUpdates(); }} onOpenUpdate={(update) => { void openAppUpdate(update); }} /></section>}
+        {view === 'about' && <section className="view-panel about-view-panel" aria-label={t('about.title')}>
+          <AboutPanel hideFeedback icon={resolvedTheme === 'dark' ? darkMintIcon : mintWhiteIcon}
+            update={appUpdate} checkStatus={appUpdateStatus} openUpdateFailed={openUpdateFailed}
+            onReplayGuide={() => { setView('downloads'); setGuideVisible(true); }}
+            onCheckUpdate={() => { void checkUpdates(); }}
+            onOpenUpdate={(update) => { void openAppUpdate(update); }} />
+        </section>}
         </div>
 
       </div>

@@ -1,46 +1,57 @@
-//! Let DWM own the main window frame and shadow, without a custom clipping region.
+//! A full-size, opaque WebView2 client with a square DWM shadow.
 use std::{ffi::c_void, mem::size_of};
 use windows::Win32::{
     Foundation::HWND,
     Graphics::{
         Dwm::{
-            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE,
-            DWMWCP_DONOTROUND,
+            DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
+            DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
         },
         Gdi::SetWindowRgn,
     },
+    UI::Controls::MARGINS,
 };
 
-// A neutral, unobtrusive hairline instead of the system accent/bright white
-// border. COLORREF is 0x00BBGGRR; equal channels also avoid a theme colour cast.
-const BORDER_COLOR: u32 = 0x00b8_b8b8;
-
-pub(crate) fn configure(hwnd: HWND) {
+pub(crate) fn configure(hwnd: HWND) -> windows::core::Result<()> {
     // Regions clip the whole HWND (including its shadow) and cannot provide
     // antialiased edges. Keep an ordinary rectangular window on every Windows
     // version; do not replace the old rounded region with a rectangular region.
     unsafe { SetWindowRgn(hwnd, None, true) };
-    refresh_appearance(hwnd);
+    refresh_appearance(hwnd)
 }
 
-pub(crate) fn refresh_appearance(hwnd: HWND) {
-    // Windows 11 otherwise rounds shadowed undecorated windows automatically.
-    // Windows 10 rejects these two attributes and retains its normal square
-    // frame/hairline. Do not disable shadows or replace the native frame there.
+pub(crate) fn refresh_appearance(hwnd: HWND) -> windows::core::Result<()> {
+    // The Windows config disables Tao's shadow insets *before* Wry installs
+    // resize handles. WebView2 spans all four edges, including on Windows 10
+    // where DWM cannot suppress the three-sided non-client border by color.
+    // One physical pixel behind the opaque client keeps DWM's external shadow
+    // without reserving a visible margin or changing the tracking limits.
+    let margins = MARGINS {
+        cyBottomHeight: 1,
+        ..Default::default()
+    };
     let corner_preference = DWMWCP_DONOTROUND.0;
     unsafe {
-        let _ = DwmSetWindowAttribute(
+        // Both optional attributes are available starting with Windows 11.
+        let corners = DwmSetWindowAttribute(
             hwnd,
             DWMWA_WINDOW_CORNER_PREFERENCE,
             (&corner_preference as *const i32).cast::<c_void>(),
             size_of::<i32>() as u32,
         );
-        let _ = DwmSetWindowAttribute(
+        let border = DwmSetWindowAttribute(
             hwnd,
             DWMWA_BORDER_COLOR,
-            (&BORDER_COLOR as *const u32).cast::<c_void>(),
+            (&DWMWA_COLOR_NONE as *const u32).cast::<c_void>(),
             size_of::<u32>() as u32,
         );
+        DwmExtendFrameIntoClientArea(hwnd, &margins)?;
+        // Older DWM versions reject both attributes. Their border is removed
+        // by the full client area alone. A partial failure needs our own edge.
+        if corners.is_ok() {
+            border?;
+        }
+        Ok(())
     }
 }
 
@@ -132,7 +143,7 @@ mod tests {
             }
             let outer = bounds(hwnd, false);
             let client = bounds(hwnd, true);
-            configure(hwnd);
+            configure(hwnd).unwrap();
             // No application region: the system can render all four straight
             // corners and its external shadow, including after a resize.
             assert_eq!(unsafe { GetWindowRgn(hwnd, region) }.0, 0);
@@ -146,7 +157,7 @@ mod tests {
     }
 
     #[test]
-    fn requests_square_corners_and_a_neutral_border_when_supported() {
+    fn requests_square_corners_and_no_system_border_when_supported() {
         let window = TestWindow::new();
         let hwnd = window.0;
         let read = |attribute| {
@@ -163,9 +174,9 @@ mod tests {
         };
         let supports_corners = read(DWMWA_WINDOW_CORNER_PREFERENCE).is_ok();
         let supports_border = read(DWMWA_BORDER_COLOR).is_ok();
-        configure(hwnd);
+        configure(hwnd).unwrap();
         // Refreshes after theme/composition changes must keep the same policy.
-        refresh_appearance(hwnd);
+        refresh_appearance(hwnd).unwrap();
         if supports_corners {
             assert_eq!(
                 read(DWMWA_WINDOW_CORNER_PREFERENCE).unwrap(),
@@ -173,7 +184,7 @@ mod tests {
             );
         }
         if supports_border {
-            assert_eq!(read(DWMWA_BORDER_COLOR).unwrap(), BORDER_COLOR);
+            assert_eq!(read(DWMWA_BORDER_COLOR).unwrap(), DWMWA_COLOR_NONE);
         }
         if !supports_corners || !supports_border {
             eprintln!("Runner lacks Windows 11 frame attributes; square-region/geometry checks still apply, visual Windows 11 acceptance remains separate.");

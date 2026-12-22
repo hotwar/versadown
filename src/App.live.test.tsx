@@ -105,7 +105,7 @@ beforeEach(() => {
   window.localStorage.removeItem('remove-task-delete-files');
   state.cloudInvoke.mockReset().mockImplementation((command: string) => Promise.reject(new Error(`Unexpected command: ${command}`)));
   state.windowSnapshot.mockReset();
-  state.windowSnapshot.mockResolvedValue({ active: false, nativeDrag: false });
+  state.windowSnapshot.mockResolvedValue({ active: false, nativeDrag: false, frameOutline: false });
   state.list.mockReset();
   state.list.mockResolvedValue([]);
   state.parse.mockReset();
@@ -221,8 +221,10 @@ it('shows privacy task controls immediately after enabling an existing privacy p
 });
 
 it('opens application information from About and returns to the task list', async () => {
-  state.list.mockResolvedValueOnce([oldTask]);
+  // Active downloads keep polling while About is open.
+  state.list.mockResolvedValue([oldTask]);
   await act(async () => { render(<App />); });
+  expect(screen.getByText('archive.iso')).toBeVisible();
   const navigation = screen.getByRole('navigation', { name: '主导航' });
   const about = screen.getByRole('button', { name: '关于', exact: true });
   await userEvent.click(about);
@@ -234,7 +236,9 @@ it('opens application information from About and returns to the task list', asyn
   const configuration = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'));
   expect(within(page).getByText(`版本 ${configuration.version}`)).toBeVisible();
   expect(within(page).getByRole('heading', { name: '主要功能' })).toBeVisible();
-  expect(within(page).getByRole('heading', { name: '使用说明' })).toBeVisible();
+  const help = within(page).getByRole('region', { name: '使用说明' });
+  expect(within(help).getByRole('heading', { name: '使用说明' })).toBeVisible();
+  expect(within(help).getByRole('button', { name: '重新查看引导' })).toBeEnabled();
   expect(screen.queryByText('Windows Beta')).not.toBeInTheDocument();
 
   await userEvent.click(within(navigation).getByRole('button', { name: /^下载任务/ }));
@@ -356,13 +360,22 @@ it('reports browser-opening failures and lets the user retry without clearing th
 });
 
 it('selects WebView2 caption regions without also registering Tauri JavaScript drag regions', async () => {
-  state.windowSnapshot.mockResolvedValue({ active: false, nativeDrag: true });
+  state.windowSnapshot.mockResolvedValue({ active: false, nativeDrag: true, frameOutline: false });
   const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
   vi.stubGlobal('CSS', { supports: () => true });
   try {
     await act(async () => { render(<App />); });
     const header = document.querySelector('.workspace-header')!;
     expect(header).toHaveAttribute('data-native-window-drag', 'true');
+    const frame = document.querySelector('.native-windows-frame');
+    expect(frame).not.toHaveAttribute('data-frame-outline');
+    const setOutline = (frameOutline: boolean) => act(() => {
+      state.listeners.get('main-window-interaction')?.({ payload: { active: false, frameOutline } });
+    });
+    setOutline(true);
+    expect(frame).toHaveAttribute('data-frame-outline');
+    setOutline(false);
+    expect(frame).not.toHaveAttribute('data-frame-outline');
     expect(header.querySelector('[data-tauri-drag-region]')).not.toBeInTheDocument();
     expect(document.querySelector('.brand svg')).toHaveAttribute('focusable', 'false');
     expect(screen.getByRole('button', { name: '搜索任务' }).closest('[data-window-no-drag]')).not.toBeNull();
@@ -2310,7 +2323,7 @@ it('keeps live task events working while focus snapshots wait for native draggin
   await waitFor(() => expect(state.list).toHaveBeenCalledWith('terminal'));
   state.list.mockClear();
   act(() => {
-    state.listeners.get('main-window-interaction')?.({ payload: true });
+    state.listeners.get('main-window-interaction')?.({ payload: { active: true, frameOutline: false } });
     state.onFocus?.({ payload: true });
     state.onFocus?.({ payload: true });
     state.onTask?.(liveTask);
@@ -2318,7 +2331,7 @@ it('keeps live task events working while focus snapshots wait for native draggin
   expect(await screen.findByRole('progressbar', { name: 'archive.iso 下载进度' })).toHaveAttribute('aria-valuenow', '40');
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 220)); });
   expect(state.list).not.toHaveBeenCalled();
-  act(() => { state.listeners.get('main-window-interaction')?.({ payload: false }); });
+  act(() => { state.listeners.get('main-window-interaction')?.({ payload: { active: false, frameOutline: false } }); });
   await waitFor(() => expect(state.list).toHaveBeenCalledWith('terminal'));
   expect(state.list.mock.calls.filter(([scope]) => scope === 'active')).toHaveLength(1);
 });

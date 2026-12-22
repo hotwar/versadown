@@ -93,7 +93,7 @@ export function createWorkspaceFixture() {
     if (command === 'plugin:event|listen') { const id = sequence++; listeners.set(id, { event: args.event, handler: args.handler }); return id; }
     if (command === 'plugin:event|unlisten') { listeners.delete(args.eventId); return; }
     if (command.startsWith('plugin:window|')) return command.endsWith('scale_factor') ? 1 : command.endsWith('is_maximized') ? false : null;
-    if (command === 'main_window_interaction_state') return { nativeWindowDrag: false, resizing: false };
+    if (command === 'main_window_interaction_state') return { nativeDrag: false, active: false, frameOutline: false };
     if (command === 'startup_health') return { credentialsUnavailable: false };
     if (command === 'plugin:path|resolve_directory') {
       const paths: Partial<Record<BaseDirectory, string>> = {

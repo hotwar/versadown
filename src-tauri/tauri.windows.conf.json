@@ -1,5 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      { "label": "main", "title": "VersaDown", "width": 960, "height": 640, "minWidth": 960, "minHeight": 640, "decorations": false, "transparent": false, "shadow": false, "visible": false },
+      { "label": "launcher", "title": "", "width": 756, "height": 720, "resizable": false, "decorations": false, "transparent": true, "shadow": false, "alwaysOnTop": true, "skipTaskbar": true, "dragDropEnabled": false, "visible": false }
+    ]
+  },
   "bundle": {
     "resources": ["binaries/aria2-next-x86_64-pc-windows-msvc.exe"]
   }

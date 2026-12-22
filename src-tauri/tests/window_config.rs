@@ -64,6 +64,17 @@ fn config_windows(file: &str) -> Vec<Value> {
 }
 
 #[test]
+fn windows_main_uses_the_full_client_area_before_webview_resize_handles_attach() {
+    // Tauri merges arrays by replacement. Keep the launcher transparent and
+    // preserve the shared size, minimum, visibility and decoration settings.
+    let mut expected = config_windows("tauri.conf.json");
+    let main = expected.iter_mut().find(|w| w["label"] == "main").unwrap();
+    main["shadow"] = Value::Bool(false);
+    main["transparent"] = Value::Bool(false);
+    assert_eq!(config_windows("tauri.windows.conf.json"), expected);
+}
+
+#[test]
 fn linux_creates_the_launcher_in_code_from_the_shared_window_config() {
     // Tauri replaces the whole `windows` array when merging platform configs,
     // so the Linux copy must stay identical apart from deferring the launcher

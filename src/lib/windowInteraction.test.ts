@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { connectWindowInteraction, createWindowInteraction, supportsNativeWindowDrag } from './windowInteraction';
+import { connectWindowInteraction, createWindowInteraction, supportsNativeWindowDrag, type WindowInteractionSnapshot, type WindowInteractionState } from './windowInteraction';
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -19,15 +19,18 @@ it('synchronizes an interaction that began before the native listener was ready'
   vi.useFakeTimers();
   const interaction = createWindowInteraction();
   const applied: string[] = [];
-  let onNative!: (active: boolean) => void;
+  let onNative!: (state: WindowInteractionState) => void;
+  const outline = vi.fn();
   const stop = connectWindowInteraction(interaction, async (handler) => {
     onNative = handler; return () => undefined;
-  }, async () => ({ active: true, nativeDrag: true }), () => undefined);
+  }, async () => ({ active: true, nativeDrag: true, frameOutline: true }), () => undefined, outline);
   await vi.advanceTimersByTimeAsync(0);
+  expect(outline).toHaveBeenLastCalledWith(true);
   interaction.schedule('focus', () => { applied.push('focus'); });
   await vi.advanceTimersByTimeAsync(500);
   expect(applied).toEqual([]);
-  onNative(false);
+  onNative({ active: false, frameOutline: false });
+  expect(outline).toHaveBeenLastCalledWith(false);
   await vi.advanceTimersByTimeAsync(200);
   expect(applied).toEqual(['focus']);
   stop(); interaction.dispose();
@@ -36,16 +39,19 @@ it('synchronizes an interaction that began before the native listener was ready'
 it('does not overwrite a newer native exit event with a stale startup snapshot', async () => {
   vi.useFakeTimers();
   const interaction = createWindowInteraction();
-  let onNative!: (active: boolean) => void;
-  let resolveSnapshot!: (value: {active: boolean; nativeDrag: boolean}) => void;
-  const snapshot = new Promise<{active: boolean; nativeDrag: boolean}>((resolve) => { resolveSnapshot = resolve; });
+  let onNative!: (state: WindowInteractionState) => void;
+  const outline = vi.fn();
+  let resolveSnapshot!: (value: WindowInteractionSnapshot) => void;
+  const snapshot = new Promise<WindowInteractionSnapshot>((resolve) => { resolveSnapshot = resolve; });
   const stop = connectWindowInteraction(interaction, async (handler) => {
     onNative = handler; return () => undefined;
-  }, () => snapshot, () => undefined);
+  }, () => snapshot, () => undefined, outline);
   await vi.advanceTimersByTimeAsync(0);
-  onNative(true); onNative(false);
-  resolveSnapshot({active: true, nativeDrag: true});
+  onNative({ active: true, frameOutline: false });
+  onNative({ active: false, frameOutline: true });
+  resolveSnapshot({ active: true, nativeDrag: true, frameOutline: false });
   await vi.advanceTimersByTimeAsync(0);
+  expect(outline).toHaveBeenLastCalledWith(true);
   const applied: string[] = [];
   interaction.schedule('focus', () => { applied.push('focus'); });
   await vi.advanceTimersByTimeAsync(200);
