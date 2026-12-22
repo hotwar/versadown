@@ -185,7 +185,7 @@ html:is([data-theme="black"], [data-theme="graphite"], [data-theme="emerald"], [
 .workspace-header { height: 40px; padding: 0; }
 .workspace-header h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .v009-workspace .window-controls { top: 4px; right: 8px; }
-.v009-workspace .download-tabs { flex-basis: var(--vd-workspace-category-height); height: var(--vd-workspace-category-height); min-height: var(--vd-workspace-category-height); padding-inline-end: 184px; }
+.v009-workspace .download-tabs { flex-basis: var(--vd-workspace-category-height); height: var(--vd-workspace-category-height); min-height: var(--vd-workspace-category-height); padding-inline-end: var(--vd-workspace-actions-inset); }
 .v009-workspace .download-tab-list { gap: 20px; }
 .v009-workspace .download-tab-list button { padding: 0; font-weight: 400; }
 .v009-workspace .download-tab-list button[aria-selected=true] { font-weight: 400; }
