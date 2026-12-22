@@ -221,8 +221,10 @@ it('shows privacy task controls immediately after enabling an existing privacy p
 });
 
 it('opens application information from About and returns to the task list', async () => {
-  state.list.mockResolvedValueOnce([oldTask]);
+  // Active downloads keep polling while About is open.
+  state.list.mockResolvedValue([oldTask]);
   await act(async () => { render(<App />); });
+  expect(screen.getByText('archive.iso')).toBeVisible();
   const navigation = screen.getByRole('navigation', { name: '主导航' });
   const about = screen.getByRole('button', { name: '关于', exact: true });
   await userEvent.click(about);
@@ -234,7 +236,9 @@ it('opens application information from About and returns to the task list', asyn
   const configuration = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'));
   expect(within(page).getByText(`版本 ${configuration.version}`)).toBeVisible();
   expect(within(page).getByRole('heading', { name: '主要功能' })).toBeVisible();
-  expect(within(page).getByRole('heading', { name: '使用说明' })).toBeVisible();
+  const help = within(page).getByRole('region', { name: '使用说明' });
+  expect(within(help).getByRole('heading', { name: '使用说明' })).toBeVisible();
+  expect(within(help).getByRole('button', { name: '重新查看引导' })).toBeEnabled();
   expect(screen.queryByText('Windows Beta')).not.toBeInTheDocument();
 
   await userEvent.click(within(navigation).getByRole('button', { name: /^下载任务/ }));

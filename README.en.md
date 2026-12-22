@@ -22,7 +22,7 @@ This guide covers the current source code. Screenshots show the V019 interface w
 
 The packages include the download engine, yt-dlp, and FFmpeg. To run from source, see [Development and builds](docs/development.en.md).
 
-On first launch, a six-step tour shows how to start a download, connect a drive, and choose where to search. You can skip the tour and replay it from **About → Show getting started guide**.
+On first launch, a six-step tour shows how to start a download, connect a drive, and choose where to search. You can skip the tour and restart it from **About → How to use → Replay tour**.
 
 ## Start with a link
 

@@ -5,12 +5,13 @@ import { BrandMark, StatusRegion, type FeedbackKind } from '../ui';
 
 export type AppUpdateCheckStatus = 'idle' | 'checking' | 'upToDate' | 'available' | 'error';
 
-export function AboutPanel({ update, checkStatus = 'idle', openUpdateFailed = false, hideFeedback = false, onCheckUpdate, onOpenUpdate }: {
+export function AboutPanel({ update, checkStatus = 'idle', openUpdateFailed = false, hideFeedback = false, onReplayGuide, onCheckUpdate, onOpenUpdate }: {
   icon?: string;
   update?: AppUpdate | null;
   checkStatus?: AppUpdateCheckStatus;
   openUpdateFailed?: boolean;
   hideFeedback?: boolean;
+  onReplayGuide(): void;
   onCheckUpdate?(): void;
   onOpenUpdate?(update: AppUpdate): void;
 }) {
@@ -40,6 +41,19 @@ export function AboutPanel({ update, checkStatus = 'idle', openUpdateFailed = fa
       </div>}
     </section>
     <p className="about-intro">{t('about.intro')}</p>
+    <section className="about-section" aria-labelledby="about-help-title">
+      <header className="about-help-heading">
+        <h3 id="about-help-title">{t('about.instructions.title')}</h3>
+        <button type="button" className="vd-secondary" aria-haspopup="dialog" onClick={onReplayGuide}>
+          {t('ui.workspace.guideReplay')}
+        </button>
+      </header>
+      <ol className="about-instructions">
+        <li>{t('about.instructions.one')}</li>
+        <li>{t('about.instructions.two')}</li>
+        <li>{t('about.instructions.three')}</li>
+      </ol>
+    </section>
     <section className="about-section" aria-labelledby="about-features-title">
       <h3 id="about-features-title">{t('about.features.title')}</h3>
       <dl className="about-features">
@@ -48,14 +62,6 @@ export function AboutPanel({ update, checkStatus = 'idle', openUpdateFailed = fa
         <div><dt>{t('about.features.cloud.title')}</dt><dd>{t('about.features.cloud.body')}</dd></div>
         <div><dt>{t('about.features.smart.title')}</dt><dd>{t('about.features.smart.body')}</dd></div>
       </dl>
-    </section>
-    <section className="about-section" aria-labelledby="about-help-title">
-      <h3 id="about-help-title">{t('about.instructions.title')}</h3>
-      <ol className="about-instructions">
-        <li>{t('about.instructions.one')}</li>
-        <li>{t('about.instructions.two')}</li>
-        <li>{t('about.instructions.three')}</li>
-      </ol>
     </section>
     <section className="about-section" aria-labelledby="about-thanks-title">
       <h3 id="about-thanks-title">{t('about.thanks.title')}</h3>

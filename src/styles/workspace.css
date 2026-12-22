@@ -76,8 +76,6 @@ body:has(.native-windows-frame) { clip-path: none; }
 .queue-batch-actions > span { color: var(--vd-accent); margin-inline-end: 3px; }
 .queue-batch-actions > .vd-secondary { min-height: 29px; padding-inline: 8px; }
 .queue-batch-actions > .vd-text-button { margin-inline-start: 4px; }
-.replay-guide { background: transparent; border: 0; padding: 3px 0; color: var(--vd-accent); }
-.replay-guide:hover { text-decoration: underline; }
 .workspace-feedback { position: absolute; inset: auto 26px 4px; height: 20px; min-width: 0; pointer-events: none; }
 .workspace-feedback .vd-status-header { height: 20px; min-height: 20px; line-height: 20px; }
 .workspace-feedback .vd-status-header :is(.vd-text-button, .cloud-authorization-continuation) { height: 20px; min-height: 0; padding-block: 0; line-height: 20px; white-space: nowrap; }
@@ -134,7 +132,6 @@ body:has(.native-windows-frame) { clip-path: none; }
 .cloud-authorization-dialog { width: 520px; }
 .cloud-authorization-dialog .cloud-manager { border: 0; margin: 0; padding: 0; background: transparent; box-shadow: none; }
 .v009-workspace .about-panel { padding: 0; background: transparent; border: 0; box-shadow: none; }
-.replay-guide { margin: 12px 0; }
 
 .privacy-visibility-dialog { width: 400px; }
 .privacy-visibility-dialog label { display: grid; gap: 8px; }

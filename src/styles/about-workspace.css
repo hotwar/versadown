@@ -13,7 +13,9 @@
 .vd-about-panel .about-update p { margin:0; color:var(--vd-muted); white-space:pre-wrap; overflow-wrap:anywhere; }
 .vd-about-panel .about-intro { margin:16px 0; color:var(--vd-muted); font-size:13px; line-height:1.75; }
 .vd-about-panel .about-section { margin:0; padding:18px 0; border-top:1px solid var(--vd-line); }
-.vd-about-panel .about-section h3 { margin:0 0 12px; color:var(--vd-text); font-size:13px; font-weight:600; line-height:1.5; }
+.vd-about-panel .about-section h3 { margin:0; color:var(--vd-text); font-size:13px; font-weight:600; line-height:1.5; }
+.vd-about-panel .about-section > h3, .vd-about-panel .about-help-heading { margin-bottom:12px; }
+.vd-about-panel .about-help-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .vd-about-panel .about-features { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px 24px; margin:0; }
 .vd-about-panel .about-features dt { margin:0 0 4px; font-size:12px; font-weight:550; }
 .vd-about-panel .about-features dd { margin:0; color:var(--vd-muted); font-size:12px; line-height:1.75; overflow-wrap:anywhere; }

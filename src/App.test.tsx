@@ -495,6 +495,11 @@ describe('first-run tour', () => {
     app.unmount();
     await act(async () => { render(<App />); });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await replay(user);
+    expect(tip(1)).toHaveTextContent('新建下载');
+    expect(next()).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(window.localStorage.getItem(guideDismissedKey)).toBe('true');
   });
 
   it('points to My drives until an authorization action becomes available', async () => {
@@ -517,7 +522,11 @@ describe('first-run tour', () => {
 
   async function replay(user: ReturnType<typeof userEvent.setup>) {
     await user.click(screen.getByRole('button', { name: '关于' }));
-    await user.click(screen.getByRole('button', { name: '重新查看首次引导' }));
+    const help = screen.getByRole('region', { name: '使用说明' });
+    const replayButton = within(help).getByRole('button', { name: '重新查看引导' });
+    expect(replayButton).toBeVisible();
+    expect(replayButton).toHaveClass('vd-secondary');
+    await user.click(replayButton);
   }
 
   it('can skip and replay from About without changing a suspended draft', async () => {
