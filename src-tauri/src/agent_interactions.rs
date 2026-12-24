@@ -278,6 +278,7 @@ fn show_next(app:&AppHandle) {
     tauri::async_runtime::spawn_blocking(move||{
         if let Some(window)=app.get_webview_window(WINDOW){let _=window.show();let _=window.set_focus();let _=app.emit_to(WINDOW,"agent-interaction-changed",());return}
         match tauri::WebviewWindowBuilder::new(&app,WINDOW,tauri::WebviewUrl::App(WINDOW_DOCUMENT.into()))
+            .devtools(false)
             .title("VD · Agent").inner_size(560.0,640.0).resizable(true).build() {
             Ok(window)=>{let closed=app.clone();window.on_window_event(move|event|{
                 if matches!(event,tauri::WindowEvent::Destroyed){

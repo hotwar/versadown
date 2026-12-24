@@ -106,7 +106,7 @@ pub(crate) fn with_authorization_profile<'a, R: tauri::Runtime, M: tauri::Manage
 ) -> WebviewWindowBuilder<'a, R, M> {
     #[cfg(target_os = "macos")]
     let identifier = authorization_data_store_identifier(&directory);
-    let builder = builder.data_directory(directory);
+    let builder = builder.devtools(false).data_directory(directory);
     #[cfg(target_os = "macos")]
     let builder = builder.data_store_identifier(identifier);
     builder

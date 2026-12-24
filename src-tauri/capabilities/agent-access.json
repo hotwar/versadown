@@ -3,5 +3,5 @@
   "identifier": "agent-access",
   "description": "VD-owned task authorization window.",
   "windows": ["agent-access"],
-  "permissions": ["core:default", "core:window:allow-close"]
+  "permissions": ["core:default", "core:webview:deny-internal-toggle-devtools", "core:window:allow-close"]
 }

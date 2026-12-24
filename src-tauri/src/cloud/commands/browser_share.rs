@@ -365,6 +365,7 @@ fn open_browser_share_window(
     let download = Arc::clone(&session);
     let loaded = Arc::clone(&session);
     let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(page))
+        .devtools(false)
         .title(title)
         .inner_size(1100.0, 780.0)
         // Nothing of the visit (the page's guest account, cookies) is kept

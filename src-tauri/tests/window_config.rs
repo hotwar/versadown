@@ -64,6 +64,40 @@ fn config_windows(file: &str) -> Vec<Value> {
 }
 
 #[test]
+fn desktop_webviews_disable_the_native_inspector_on_every_platform() {
+    for file in [
+        "tauri.conf.json",
+        "tauri.windows.conf.json",
+        "tauri.linux.conf.json",
+        "tauri.macos.conf.json",
+    ] {
+        // Platform window lists replace the shared list rather than merging entries.
+        for window in config_windows(file) {
+            assert_eq!(window["devtools"], false, "{file}: {}", window["label"]);
+        }
+    }
+}
+
+#[test]
+fn local_windows_deny_the_devtools_shortcut_included_in_core_default() {
+    for raw in [
+        include_str!("../capabilities/default.json"),
+        include_str!("../capabilities/agent-access.json"),
+    ] {
+        let capability: Value = serde_json::from_str(raw).unwrap();
+        assert!(
+            capability["permissions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p == "core:webview:deny-internal-toggle-devtools"),
+            "missing shortcut denial in {}",
+            capability["identifier"]
+        );
+    }
+}
+
+#[test]
 fn windows_main_uses_the_full_client_area_before_webview_resize_handles_attach() {
     // Tauri merges arrays by replacement. Keep the launcher transparent and
     // preserve the shared size, minimum, visibility and decoration settings.
