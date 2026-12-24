@@ -22,6 +22,8 @@ This guide covers the current source code. Screenshots show the V019 interface w
 
 The packages include the download engine, yt-dlp, and FFmpeg. To run from source, see [Development and builds](docs/development.en.md).
 
+Before installing, run `sha256sum "filename"` (Linux), `shasum -a 256 "filename"` (macOS), or `Get-FileHash "filename" -Algorithm SHA256` (Windows PowerShell) and compare the result with the entry for that filename in the `SHA256SUMS*` file for your [release](https://github.com/liuwenhuan/versadown/releases) and platform.
+
 On first launch, a six-step tour shows how to start a download, connect a drive, and choose where to search. You can skip the tour and restart it from **About → How to use → Replay tour**.
 
 ## Start with a link

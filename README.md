@@ -22,6 +22,8 @@ VersaDown 是一款本地优先的桌面下载客户端，支持 Windows、macOS
 
 安装包已包含下载引擎及视频解析、合并组件，无需另装 yt-dlp 或 FFmpeg。源码运行见[开发与构建](docs/development.md)。
 
+安装前，可用 `sha256sum "安装包文件名"`（Linux）、`shasum -a 256 "安装包文件名"`（macOS）或 `Get-FileHash "安装包文件名" -Algorithm SHA256`（Windows PowerShell）计算 SHA-256，与[发布页](https://github.com/liuwenhuan/versadown/releases)同版本、同平台的 `SHA256SUMS*` 文件中对应文件名的值核对。
+
 首次启动时，六步引导会演示如何新建下载、授权网盘和切换搜索范围。可随时跳过，之后在「关于 → 使用说明」中点击 **重新查看引导**。
 
 ## 从一条链接开始
