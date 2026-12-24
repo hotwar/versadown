@@ -1273,6 +1273,36 @@ describe('a Gofile share awaiting download confirmation', () => {
   const page = 'https://gofile.io/d/AbC123';
   const parse = async () => ({ browserShare: { provider: 'gofile', page } }) as ParseDownloadResult;
 
+  it('wraps the closed-window hint below the share title and keeps the draft removable', async () => {
+    const stylesheet = document.createElement('style');
+    stylesheet.textContent = readFileSync('src/styles/download-composer.css', 'utf8');
+    document.head.appendChild(stylesheet);
+    try {
+      const props = {
+        initialInput: page,
+        onScan: async () => [{ input: page, valid: true, kind: 'cloud_share' as const }],
+        onParse: parse,
+        onSubmitBatch: async (items: DownloadDraftItem[]) => [{ id: items[0].id, pending: true, message: 'Awaiting capture' }],
+        onClose: vi.fn(),
+      };
+      const { rerender } = render(<NewDownloadDialog open placement="modal" {...props} />);
+      await screen.findByText(/选择保存目录并新建任务后/);
+      await userEvent.click(screen.getByRole('button', { name: '开始下载' }));
+      await screen.findByText('Awaiting capture');
+      rerender(<NewDownloadDialog open placement="modal" {...props}
+        browserShareSignals={[{ id: 1, kind: 'closed', sharePage: page }]} />);
+
+      const hint = await screen.findByText(/Gofile 窗口已关闭/);
+      expect(getComputedStyle(hint).whiteSpace).toBe('normal');
+      expect(getComputedStyle(hint).gridRow).toBe('2');
+      await userEvent.click(screen.getByRole('button', { name: `移除 ${page}` }));
+      expect(hint).not.toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: '下载内容' })).toHaveValue('');
+    } finally {
+      stylesheet.remove();
+    }
+  });
+
   it.each([false, true])('submits the chosen directory and privacy (%s) before opening a share', async (privateDownload) => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     const browseDirectory = vi.fn().mockResolvedValue('D:/Selected');
