@@ -44,7 +44,7 @@ export async function preparePinnedAsset(target, asset) {
       try {
         execFileSync('curl', ['--disable', '--fail', '--location', '--show-error', '--silent',
           '--proto', '=https', '--proto-redir', '=https', '--retry', '2', '--connect-timeout', '15',
-          '--max-time', '240', '--output', file, url], { stdio: 'inherit' });
+          '--max-time', String(asset.timeoutSeconds ?? 240), '--output', file, url], { stdio: 'inherit' });
         break;
       } catch (error) {
         if (!error.status || index === sources.length - 1) throw error;

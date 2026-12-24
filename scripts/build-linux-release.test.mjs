@@ -29,8 +29,11 @@ function createFixture(t) {
   for (const path of [script, sidecar, fakePnpm, fakeUname]) mkdirSync(dirname(path), { recursive: true });
   copyFileSync(sourceScript, script);
   writeFileSync(join(root, 'scripts', 'prepare-video-tools.mjs'), '');
-  writeFileSync(sidecar, '#!/bin/sh\nexit 0\n');
-  chmodSync(sidecar, 0o755);
+  writeFileSync(join(root, 'scripts', 'prepare-aria2.mjs'), `
+import { writeFileSync } from 'node:fs';
+if (process.env.FAULT === 'checksum') throw new Error('aria2 checksum mismatch');
+writeFileSync(${JSON.stringify(sidecar)}, '#!/bin/sh\\nexit 0\\n', { mode: 0o755 });
+`);
   writeFileSync(fakePnpm, `#!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');
@@ -102,6 +105,14 @@ function runFixture({ root, script }, extraEnv = {}) {
       APPIMAGE_EXTRACT_AND_RUN: '1', PATH: `${join(root, 'bin')}:${process.env.PATH}` },
   });
 }
+
+test('stops before packaging if preparing the pinned aria2 engine fails', (t) => {
+  const fixture = createFixture(t);
+  const result = runFixture(fixture, { FAULT: 'checksum' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /aria2 checksum mismatch/);
+  assert.equal(existsSync(join(fixture.root, 'pnpm-args')), false);
+});
 
 test('builds only Linux bundles and publishes all packages with valid checksums', (t) => {
   const fixture = createFixture(t);

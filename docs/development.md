@@ -16,6 +16,14 @@
 
 组件许可证和对应源码见 [第三方说明](../THIRD_PARTY_NOTICES.zh-CN.md)及[视频工具说明](../src-tauri/video-tool-notices/SOURCE.zh-CN.md)。
 
+## 准备 aria2-next
+
+Tauri 开发和各平台构建脚本会用 Node.js 24+ 和 curl 准备 [aria2-next 3.0.9](https://github.com/AnInsomniacy/aria2-next/releases/tag/v3.0.9)。Linux 和 Windows 下载 x86_64 版，macOS 同时准备 Apple Silicon 和 Intel 版。安装包内含引擎，用户启动时无需下载。
+
+直接运行 Cargo 前，先执行 `pnpm run prepare:aria2`。跨平台引擎测试使用 `pnpm run prepare:aria2 --all`。文件缓存在 Git 忽略的 `src-tauri/binaries/` 下，离线构建可提前准备。每次都按 [脚本](../scripts/prepare-aria2.mjs) 中的固定大小和 SHA-256 校验，校验失败会停止构建。
+
+可将环境变量或 GitHub Actions 仓库变量 `VERSADOWN_ARIA2_MIRROR` 设为 HTTPS 目录，例如 `https://mirror.example/aria2-next/v3.0.9/`。镜像需保留上游发布文件名。镜像下载失败时重试 GitHub，校验失败时直接停止。使用代理可设置 `HTTPS_PROXY`。
+
 ## 视频开发工具
 
 从源码运行开发版时可使用 `.tools/video` Python 虚拟环境中的 `yt-dlp[default,curl-cffi]`，以及本机的 FFmpeg 和 Node.js 22+。macOS 打包时下载并校验官方 `yt-dlp_macos.zip`，预先解压到 `src-tauri/binaries/video-macos/yt-dlp-macos/`，将启动器与 `_internal` 运行环境一起放入应用。安装后直接调用该目录中的 `yt-dlp`，避免单文件版每次启动时自解压；macOS 开发版也优先使用此目录，可用 `node scripts/prepare-video-extractor-macos.mjs` 单独准备。Windows 和 Linux 继续使用官方 yt-dlp 与 QuickJS 二进制。精简版 FFmpeg 和兼容 macOS 12 的 QuickJS 会缓存编译结果，macOS 构建机另需 CMake。
@@ -79,7 +87,7 @@ pnpm run build:linux:release
 Windows 10/11、WebView2 runtime、Node 24+、Rust stable MSVC、Visual Studio C++ Build Tools。本地生成 NSIS 安装包时，FFmpeg 使用 MSYS2 UCRT64 的 GCC、binutils 和 MSYS make；可用 `VD_MSYS2_ROOT` 指定 MSYS2 目录。CI 使用 MinGW-w64 交叉编译 FFmpeg，并在 Windows 上运行和验证打包后的工具。
 
 ```powershell
-# 验证仓库内置的 Aria2 Next 原生媒体 sidecar
+# 下载并校验 aria2-next，检查版本和 HLS/DASH 支持
 powershell -ExecutionPolicy Bypass -File scripts/download-sidecars.ps1
 
 # 安装依赖，运行测试与 Web 构建

@@ -425,6 +425,7 @@ $vcvars = Get-VersaDownMsvcEnvironment
 $env:Path = "$(Split-Path -Parent $pnpmCommand);$(Split-Path -Parent $cargoCommand);$env:Path"
 
 Set-Location $projectRoot
+& (Join-Path $PSScriptRoot 'download-sidecars.ps1')
 Assert-PublishedBinaryAvailable -PublishedBinary $publishedBinary
 if ($Mode -eq 'Quick') {
     Assert-PublishedBinaryAvailable -PublishedBinary $publishedCliBinary

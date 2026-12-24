@@ -11,6 +11,9 @@ on:
 permissions:
   contents: read
 
+env:
+  VERSADOWN_ARIA2_MIRROR: ${{ vars.VERSADOWN_ARIA2_MIRROR }}
+
 jobs:
   linux:
     name: Linux · x86_64 installers
@@ -39,6 +42,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential curl wget file pkg-config libssl-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev patchelf libfuse2
       - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/prepare-aria2
       - name: Cache native video tools
         uses: actions/cache@v4
         with:
@@ -141,6 +145,7 @@ jobs:
             throw "Tag $env:GITHUB_REF_NAME does not match application version $packageVersion."
           }
       - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/prepare-aria2
       - uses: actions/download-artifact@v4
         with:
           name: windows-ffmpeg-build-input
@@ -220,6 +225,9 @@ jobs:
             test "${GITHUB_REF_NAME#v}" = "$(node -p "require('./package.json').version")"
           fi
       - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/prepare-aria2
+        with:
+          all: 'true'
       - name: Test the bundled download engine
         env:
           CARGO_PROFILE_DEV_DEBUG: '0'

@@ -4,8 +4,8 @@
   "version": "0.6.0",
   "identifier": "com.versadown.desktop",
   "build": {
-    "beforeDevCommand": "pnpm run dev",
-    "beforeBuildCommand": "pnpm run build",
+    "beforeDevCommand": "node scripts/prepare-aria2.mjs && pnpm run dev",
+    "beforeBuildCommand": "node scripts/prepare-aria2.mjs && pnpm run build",
     "devUrl": "http://localhost:1420",
     "frontendDist": "../dist"
   },

@@ -10,15 +10,7 @@ cd "$repo_root"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo_root/src-tauri/target}"
 export MACOSX_DEPLOYMENT_TARGET=12.0
 
-for triple in aarch64 x86_64; do
-  sidecar="src-tauri/binaries/aria2-next-${triple}-apple-darwin"
-  [[ -x "$sidecar" ]] || { echo "Missing executable sidecar: $sidecar" >&2; exit 1; }
-  case "$triple" in
-    aarch64) expected=be6e8ee76a8124fca03d20fa2a8446bac35ea0f24df7e159aa9206106bcfe47c ;;
-    x86_64) expected=68b4c64c338b27b2bf929b9110393420908f79de4e33e6037973b38577b715a5 ;;
-  esac
-  [[ "$(shasum -a 256 "$sidecar" | awk '{print $1}')" == "$expected" ]] || { echo "Sidecar checksum mismatch: $sidecar" >&2; exit 1; }
-done
+node scripts/prepare-aria2.mjs
 
 # Tauri does not sign Mach-O files that ship as plain resources, but
 # notarization rejects any unsigned one inside the .app. With a Developer ID

@@ -11,6 +11,7 @@ if [[ "$(uname -s)" != Linux || "$(uname -m)" != x86_64 ]]; then
   echo 'Linux release packaging requires Linux x86_64.' >&2
   exit 1
 fi
+node "$repo_root/scripts/prepare-aria2.mjs"
 if [[ ! -x "$sidecar" ]]; then
   echo "Missing executable Linux aria2 sidecar: $sidecar" >&2
   exit 1

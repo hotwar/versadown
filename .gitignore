@@ -22,3 +22,4 @@ src-tauri/gen/
 visual-dist/
 .tmp-*/
 src-tauri/binaries/video-*/
+src-tauri/binaries/aria2-next-*

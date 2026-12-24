@@ -4,6 +4,7 @@
   "version": "0.6.0",
   "type": "module",
   "scripts": {
+    "prepare:aria2": "node scripts/prepare-aria2.mjs",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "test": "vitest",
@@ -15,7 +16,7 @@
     "tauri:dev": "tauri dev",
     "dev:macos": "tauri dev",
     "build:macos:quick": "bash scripts/build-macos.sh quick",
-    "build:linux:quick": "pnpm run build && VERSADOWN_FRONTEND_SIGNATURE=\"$(find dist -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d ' ' -f 1)\" cargo build --manifest-path src-tauri/Cargo.toml --features custom-protocol",
+    "build:linux:quick": "node scripts/prepare-aria2.mjs && pnpm run build && VERSADOWN_FRONTEND_SIGNATURE=\"$(find dist -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d ' ' -f 1)\" cargo build --manifest-path src-tauri/Cargo.toml --features custom-protocol",
     "build:linux:release": "bash scripts/build-linux-release.sh",
     "build:windows:quick": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -Mode Quick",
     "build:windows:release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -Mode Release",

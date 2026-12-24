@@ -16,6 +16,14 @@ Run the commands below from the repository root. Follow the [development and ver
 
 See [Third-party protocol references](../THIRD_PARTY_NOTICES.md) and [Web video tools and corresponding source](../src-tauri/video-tool-notices/SOURCE.md) for licenses and source locations.
 
+## Preparing aria2-next
+
+Tauri development and the platform build scripts use Node.js 24+ and curl to prepare [aria2-next 3.0.9](https://github.com/AnInsomniacy/aria2-next/releases/tag/v3.0.9). Linux and Windows fetch the x86_64 binary. macOS fetches both Apple Silicon and Intel binaries. Installers include the engine so users can start the app offline.
+
+Run `pnpm run prepare:aria2` before calling Cargo directly. Use `pnpm run prepare:aria2 --all` for cross-platform engine tests. Prepare the Git-ignored cache in `src-tauri/binaries/` ahead of time for offline builds. Each run verifies the size and SHA-256 pinned in the [script](../scripts/prepare-aria2.mjs). A mismatch stops the build.
+
+To use a mirror, set `VERSADOWN_ARIA2_MIRROR` in the environment or as a GitHub Actions repository variable to an HTTPS directory such as `https://mirror.example/aria2-next/v3.0.9/`. Keep the original release filenames. A failed transfer falls back to GitHub. An integrity error stops the build immediately. Set `HTTPS_PROXY` if needed.
+
 ## Video development tools
 
 When running from source, use `yt-dlp[default,curl-cffi]` in the `.tools/video` Python virtual environment with local FFmpeg and Node.js 22 or later. macOS packaging downloads and verifies the official `yt-dlp_macos.zip`, extracts it ahead of time into `src-tauri/binaries/video-macos/yt-dlp-macos/`, and bundles the launcher with its `_internal` runtime. The installed app runs `yt-dlp` from that directory, avoiding the single-file executable's extraction step on each launch. macOS development builds also prefer that directory. Run `node scripts/prepare-video-extractor-macos.mjs` to prepare it separately. Windows and Linux use the official yt-dlp and QuickJS binaries. Builds cache the trimmed FFmpeg build and the macOS 12-compatible QuickJS build. The macOS build host also needs CMake.
@@ -76,7 +84,7 @@ Tauri creates `.deb`, `.rpm`, and `.AppImage` packages containing the Linux aria
 Requires Windows 10 or 11, WebView2 Runtime, Node 24+, stable Rust MSVC, and Visual Studio C++ Build Tools. For a local NSIS build, FFmpeg uses GCC, binutils, and MSYS make from MSYS2 UCRT64. Set `VD_MSYS2_ROOT` to specify the MSYS2 directory. CI cross-compiles FFmpeg with MinGW-w64 and runs and verifies the packaged tools on Windows.
 
 ```powershell
-# Verify the bundled Aria2 Next native media sidecar
+# Fetch and verify aria2-next, then check the version and HLS/DASH support
 powershell -ExecutionPolicy Bypass -File scripts/download-sidecars.ps1
 
 # Install dependencies, run tests, and build the web frontend

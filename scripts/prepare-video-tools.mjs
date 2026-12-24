@@ -67,6 +67,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const dir = resolve(root, '.tools');
   mkdirSync(dir, { recursive: true });
   writeFileSync(resolve(dir, 'video-bundle.config.json'), JSON.stringify({
+    ...(platform === 'macos' && { build: { beforeBuildCommand: 'pnpm run build' } }),
     bundle: { resources: installerResources(platform) },
   }));
 }

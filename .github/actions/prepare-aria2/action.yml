@@ -1,0 +1,22 @@
+name: Prepare aria2-next
+description: Restore and verify pinned download engines for builds or cross-platform tests.
+inputs:
+  all:
+    description: Prepare all four engines for cross-platform tests.
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v4
+      with:
+        path: src-tauri/binaries/aria2-next-*
+        key: aria2-next-${{ runner.os }}-${{ inputs.all }}-${{ hashFiles('scripts/prepare-aria2.mjs') }}
+    - shell: bash
+      env:
+        ALL_ENGINES: ${{ inputs.all }}
+      run: |
+        if [[ "$ALL_ENGINES" == true ]]; then
+          node scripts/prepare-aria2.mjs --all
+        else
+          node scripts/prepare-aria2.mjs
+        fi
