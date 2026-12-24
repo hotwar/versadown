@@ -716,8 +716,8 @@ it('shows files from an existing multi-file magnet instead of a fallback single 
       task: {
         id: 'existing-magnet', name: '合集', kind: 'magnet', status: 'downloading', progress: 35,
         files: [
-          { index: 1, path: '/weiran/download/合集/episode-01.mp4', resource_relative_path: 'episode-01.mp4', length: 100, completed_length: 35, selected: true },
-          { index: 2, path: '/weiran/download/合集/episode-02.mp4', resource_relative_path: 'episode-02.mp4', length: 200, completed_length: 0, selected: true },
+          { index: 1, path: '/example/download/合集/episode-01.mp4', resource_relative_path: 'episode-01.mp4', length: 100, completed_length: 35, selected: true },
+          { index: 2, path: '/example/download/合集/episode-02.mp4', resource_relative_path: 'episode-02.mp4', length: 200, completed_length: 0, selected: true },
         ],
       },
       state: 'existing_active',
@@ -760,8 +760,8 @@ it('shows the resolved name and files when a magnet keeps its original aria2 GID
     id: 'pending-magnet', name: '待获取的合集', kind: 'magnet', status: 'awaiting_user', progress: 0,
     aria_gid: 'metadata-gid', metadata_gid: 'metadata-gid',
     files: [
-      { index: 1, path: '/weiran/download/待获取的合集/episode-01.mp4', resource_relative_path: 'episode-01.mp4', length: 100, completed_length: 0, selected: true },
-      { index: 2, path: '/weiran/download/待获取的合集/episode-02.mp4', resource_relative_path: 'episode-02.mp4', length: 200, completed_length: 0, selected: true },
+      { index: 1, path: '/example/download/待获取的合集/episode-01.mp4', resource_relative_path: 'episode-01.mp4', length: 100, completed_length: 0, selected: true },
+      { index: 2, path: '/example/download/待获取的合集/episode-02.mp4', resource_relative_path: 'episode-02.mp4', length: 200, completed_length: 0, selected: true },
     ],
   }]);
   render(<NewDownloadDialog
@@ -1200,7 +1200,7 @@ it.each(['合集', 'Season 1'])('preserves the canonical BT subdirectory %s inst
 });
 
 it.each([
-  '/weiran/download/合集/合集/episode.mp4',
+  '/example/download/合集/合集/episode.mp4',
   'D:\\Downloads\\合集\\合集\\episode.mp4',
   '\\\\server\\share\\合集\\合集\\episode.mp4',
 ])('expands a single nested file from an existing BT task using its resource path: %s', async path => {
@@ -1219,7 +1219,7 @@ it.each([
   expect(screen.getByRole('checkbox', { name: '选择 episode.mp4' })).toBeDisabled();
   expect(screen.getByTitle('合集/episode.mp4')).toBeVisible();
   expect(screen.queryByTitle(path)).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /展开目录 (?:weiran|download|Downloads|server|share)/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /展开目录 (?:example|download|Downloads|server|share)/ })).not.toBeInTheDocument();
 });
 
 it('allows ready tasks to submit while pending tasks remain disabled', async () => {

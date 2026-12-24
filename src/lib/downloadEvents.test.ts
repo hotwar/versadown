@@ -140,7 +140,7 @@ describe('task update versions', () => {
   it('keeps resource-relative hierarchy across list, event and action updates without rewriting local paths', () => {
     const updates = createTaskUpdateMerger();
     const file = {
-      index: 4, path: '/Users/weiran/download/root/sub1/movie.mkv',
+      index: 4, path: '/Users/example/download/root/sub1/movie.mkv',
       resource_relative_path: 'root/sub1/movie.mkv',
       length: 100, completed_length: 20, selected: true,
     };
@@ -157,7 +157,7 @@ describe('task update versions', () => {
     const roots = buildTaskFileTree(final[0]);
     expect(roots.map(node => node.name)).toEqual(['root']);
     expect(roots[0].kind === 'folder' && roots[0].children.map(node => node.name)).toEqual(['sub1']);
-    expect(JSON.stringify(roots)).not.toContain('"name":"weiran"');
+    expect(JSON.stringify(roots)).not.toContain('"name":"example"');
     expect(final[0].status).toBe('paused');
   });
 

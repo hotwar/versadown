@@ -4346,9 +4346,9 @@ mod tests {
             source: "magnet:?xt=urn:btih:0123456789012345678901234567890123456789".into(),
             name: "Custom display name".into(), kind: "magnet".into(), is_private: false,
         }).unwrap();
-        let actual = "/Users/weiran/Downloads/root/sub/a.bin";
+        let actual = "/Users/example/Downloads/root/sub/a.bin";
         store.upsert_files(task.id, &[(7, actual.into(), 100, 25, true)]).unwrap();
-        let destination = "/Users/weiran/Downloads";
+        let destination = "/Users/example/Downloads";
         store.record_task_path_context(task.id, Some(destination), Some("root")).unwrap();
         let list = serde_json::to_value(list_queue_tasks_for_scope(&store, None).unwrap()).unwrap();
         let action = serde_json::to_value(task_payload(&store, task.clone()).unwrap()).unwrap();

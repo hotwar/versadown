@@ -3,22 +3,22 @@ import { TaskDetails } from './TaskDetails';
 import type { QueueTask } from '../lib/types';
 
 it.each([
-  '/weiran/download/root/sub1/sub2.bin',
-  'C:\\Users\\weiran\\Downloads\\root\\sub1\\sub2.bin',
+  '/example/download/root/sub1/sub2.bin',
+  'C:\\Users\\example\\Downloads\\root\\sub1\\sub2.bin',
   '\\\\server\\share\\Downloads\\root\\sub1\\sub2.bin',
 ])('shows persisted resource names separately from the save location (%s)', path => {
   const task: QueueTask = {
     id: 'bt', name: 'root', kind: 'torrent', status: 'downloading', progress: 20,
-    source: '/tmp/root.torrent', output_directory: '/weiran/download',
+    source: '/tmp/root.torrent', output_directory: '/example/download',
     files: [
       { index: 1, path, resource_relative_path: 'sub1/sub2.bin', length: 100, completed_length: 20, selected: true },
-      { index: 2, path: '/weiran/download/root/excluded.bin', resource_relative_path: 'excluded.bin', length: 100, completed_length: 0, selected: false, intent: 'excluded' },
+      { index: 2, path: '/example/download/root/excluded.bin', resource_relative_path: 'excluded.bin', length: 100, completed_length: 0, selected: false, intent: 'excluded' },
     ],
   };
   render(<TaskDetails task={task} />);
   expect(screen.getByText('sub1/sub2.bin')).toBeVisible();
   expect(screen.queryByText(path)).not.toBeInTheDocument();
-  expect(screen.getByText('/weiran/download')).toBeVisible();
+  expect(screen.getByText('/example/download')).toBeVisible();
   expect(screen.getByText('不下载')).toBeVisible();
   expect(screen.getByRole('progressbar', { name: 'sub1/sub2.bin 下载进度' })).toHaveAttribute('aria-valuenow', '20');
 });

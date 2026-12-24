@@ -5,8 +5,8 @@ const file = (path: string): LocalUploadEntry => ({ path, name: path, kind: 'fil
 const dir = (path: string): LocalUploadEntry => ({ path, name: path, kind: 'directory' });
 
 it('maps breadcrumb names to absolute Windows, UNC and POSIX directories', () => {
-  expect(uploadPathSegments('C:\\Users\\deepin')).toEqual([
-    { name: 'C:\\', path: 'C:\\' }, { name: 'Users', path: 'C:\\Users' }, { name: 'deepin', path: 'C:\\Users\\deepin' }
+  expect(uploadPathSegments('C:\\Users\\example')).toEqual([
+    { name: 'C:\\', path: 'C:\\' }, { name: 'Users', path: 'C:\\Users' }, { name: 'example', path: 'C:\\Users\\example' }
   ]);
   expect(uploadPathSegments('\\\\server\\share\\Docs')).toEqual([
     { name: '\\\\server\\share', path: '\\\\server\\share' }, { name: 'Docs', path: '\\\\server\\share\\Docs' }

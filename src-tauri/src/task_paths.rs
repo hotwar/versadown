@@ -125,12 +125,12 @@ mod tests {
     #[test]
     fn task_paths_use_destination_boundaries_and_metadata_root() {
         for (directory, root, path, expected) in [
-            ("/Users/weiran/download", "root", "/Users/weiran/download/root/sub1/a.bin", "sub1/a.bin"),
+            ("/Users/example/download", "root", "/Users/example/download/root/sub1/a.bin", "sub1/a.bin"),
             ("/root/download", "root", "/root/download/root/root/a.bin", "root/a.bin"),
             ("/download", "movie.mp4", "/download/movie.mp4", "movie.mp4"),
             ("/download", "root", "/download2/root/a.bin", "a.bin"),
             ("/download", "root", "/download/../private/a.bin", "a.bin"),
-            (r"C:\Users\weiran\Downloads", "root", r"c:\users\weiran\downloads\root\sub\a.bin", "sub/a.bin"),
+            (r"C:\Users\example\Downloads", "root", r"c:\users\example\downloads\root\sub\a.bin", "sub/a.bin"),
             (r"\\server\share\Downloads", "root", r"\\server\share\Downloads\root\sub\a.bin", "sub/a.bin"),
             (r"D:\Downloads", "root:release", r"D:\Downloads\root_release\sub\a.bin", "sub/a.bin"),
         ] {

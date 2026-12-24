@@ -47,13 +47,4 @@ Choose the smallest verification set that covers the impact of each change. Comm
 ## Commands and toolchain
 
 - Prefer Git Bash to avoid PowerShell encoding and temporary command-composition issues. Do not write or run temporary PowerShell build commands. Use the checked-in `scripts/build-windows.ps1` only as the established release entry point when the binary build rules allow it.
-- Prefer the known local tool paths below. Keep repository build scripts portable through environment discovery or relative paths. Do not hard-code personal absolute paths into build scripts.
-
-| Tool | Absolute path |
-| --- | --- |
-| Git Bash | `C:\Program Files\Git\bin\bash.exe` |
-| Git | `C:\Program Files\Git\cmd\git.exe` |
-| Cargo | `C:\Users\deepin\.cargo\bin\cargo.exe` |
-| Node.js | `C:\Users\deepin\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe` |
-| pnpm | `C:\Users\deepin\.cache\codex-runtimes\codex-primary-runtime\dependencies\bin\fallback\pnpm.cmd` |
-| MSVC 环境 | `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat` |
+- Locate Git, Node.js, pnpm, Cargo, and compiler tools through environment variables or `PATH`. Use relative paths or environment settings in build scripts. Keep personal absolute paths out of the repository.

@@ -162,14 +162,14 @@ it('uses the resolved torrent title and relative paths, formats byte sizes, and 
 });
 
 
-it.each(['合集', 'Season 1', 'weiran/download'])('preserves canonical BT resource paths under %s without deriving a title or removing a destination prefix', async directory => {
+it.each(['合集', 'Season 1', 'example/download'])('preserves canonical BT resource paths under %s without deriving a title or removing a destination prefix', async directory => {
   const onSelectionChange = vi.fn();
   render(<ParseConfirmDialog
     result={{ ...result, title: '合集', isBitTorrent: true, resources: [
       { id: '7', name: `${directory}/episode.mp4`, size: '10 MB', selected: true },
       { id: '12', name: `${directory}/readme.txt`, size: '1 KB', selected: false },
     ] }}
-    downloadDirectory="/weiran/download" onConfirm={vi.fn()} onSelectionChange={onSelectionChange} onClose={vi.fn()}
+    downloadDirectory="/example/download" onConfirm={vi.fn()} onSelectionChange={onSelectionChange} onClose={vi.fn()}
   />);
 
   expect(screen.getByText('合集')).toBeVisible();

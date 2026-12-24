@@ -47,13 +47,4 @@
 ## 命令与工具链
 
 - 默认通过 Git Bash 执行命令，避免 PowerShell 转码和临时命令拼接问题；不要编写或使用临时 PowerShell 构建命令。仓库内已提交的 `scripts/build-windows.ps1` 仅可在满足二进制构建开关时作为既定发布入口调用。
-- 已知本机工具路径如下。优先直接使用这些路径，避免每次重新搜索；但不得把个人绝对路径硬编码进仓库构建脚本，应保持脚本的环境发现/相对路径兼容性。
-
-| 工具 | 绝对路径 |
-| --- | --- |
-| Git Bash | `C:\Program Files\Git\bin\bash.exe` |
-| Git | `C:\Program Files\Git\cmd\git.exe` |
-| Cargo | `C:\Users\deepin\.cargo\bin\cargo.exe` |
-| Node.js | `C:\Users\deepin\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe` |
-| pnpm | `C:\Users\deepin\.cache\codex-runtimes\codex-primary-runtime\dependencies\bin\fallback\pnpm.cmd` |
-| MSVC 环境 | `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat` |
+- 从环境变量或 `PATH` 查找 Git、Node.js、pnpm、Cargo 和系统编译工具。构建脚本使用相对路径或环境配置，避免写入个人机器的绝对路径。

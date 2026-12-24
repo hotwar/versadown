@@ -22,7 +22,7 @@ node scripts/verify-xunlei-auth-live.cjs
 随后执行：
 
 ```powershell
-powershell.exe -ExecutionPolicy Bypass -File scripts/probe-xunlei-acceleration.ps1 -SessionDirectory 'C:/Users/deepin/AppData/Local/Temp/versadown-xunlei-auth-live-LPVK6I'
+powershell.exe -ExecutionPolicy Bypass -File scripts/probe-xunlei-acceleration.ps1 -SessionDirectory (Join-Path $env:TEMP 'versadown-xunlei-auth-live-LPVK6I')
 ```
 
 结果退出0，HTTP 200：

@@ -103,8 +103,8 @@ describe('buildTaskFileTree', () => {
   });
 
   it.each([
-    '/weiran/download/root/sub1/sub2.bin',
-    'C:\\Users\\weiran\\Downloads\\root\\sub1\\sub2.bin',
+    '/example/download/root/sub1/sub2.bin',
+    'C:\\Users\\example\\Downloads\\root\\sub1\\sub2.bin',
     '\\\\server\\share\\Downloads\\root\\sub1\\sub2.bin',
   ])('does not infer hierarchy from the destination %s', path => {
     const tree = buildTaskFileTree({ name: '下载名称', files: [{ index: 1, path, resource_relative_path: 'root/sub1/sub2.bin', length: 8, completed_length: 4, selected: true }] });
@@ -117,7 +117,7 @@ describe('buildTaskFileTree', () => {
   });
 
   it('flattens unknown locations without dropping file identity or revealing local folders', () => {
-    const paths = ['/weiran/download/sub/file.bin', 'C:\\Downloads\\other\\file.bin', '\\\\server\\share\\another\\file.bin'];
+    const paths = ['/example/download/sub/file.bin', 'C:\\Downloads\\other\\file.bin', '\\\\server\\share\\another\\file.bin'];
     const files = paths.map((path, position) => ({ index: position + 1, path, length: 8, completed_length: 0, selected: position !== 1 }));
     const tree = buildTaskFileTree({ name: 'download', files });
     expect(tree.map(node => node.name)).toEqual(['file.bin', 'file.bin', 'file.bin']);
@@ -127,8 +127,8 @@ describe('buildTaskFileTree', () => {
     expect(rows.map(row => row.selected)).toEqual([true, false, true]);
   });
 
-  it.each(['/weiran/download/file.bin', 'C:/Downloads/file.bin', '//server/share/file.bin', '../file.bin'])('does not turn an invalid resource path into directories: %s', resource_relative_path => {
-    const tree = buildTaskFileTree({ name: 'download', files: [{ index: 1, path: '/weiran/download/file.bin', resource_relative_path, length: 8, completed_length: 0, selected: true }] });
+  it.each(['/example/download/file.bin', 'C:/Downloads/file.bin', '//server/share/file.bin', '../file.bin'])('does not turn an invalid resource path into directories: %s', resource_relative_path => {
+    const tree = buildTaskFileTree({ name: 'download', files: [{ index: 1, path: '/example/download/file.bin', resource_relative_path, length: 8, completed_length: 0, selected: true }] });
     expect(tree).toEqual([expect.objectContaining({ kind: 'file', name: 'file.bin' })]);
   });
 
