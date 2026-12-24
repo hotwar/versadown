@@ -9,11 +9,13 @@ const MACOS_AARCH64_SHA256: &str =
     "be6e8ee76a8124fca03d20fa2a8446bac35ea0f24df7e159aa9206106bcfe47c";
 const MACOS_X86_64_SHA256: &str =
     "68b4c64c338b27b2bf929b9110393420908f79de4e33e6037973b38577b715a5";
+const WINDOWS_X86_64_SHA256: &str =
+    "e74899ce4a39815a509bc663d29aca5028f9bdd6b390fe33141eb11d478d1c13";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EngineBinary {
     resource_name: &'static str,
-    checksum: Option<BinaryChecksum>,
+    checksum: BinaryChecksum,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,19 +47,19 @@ impl EngineBinary {
         match (os, arch) {
             ("windows", "x86_64") => Ok(Self {
                 resource_name: "aria2-next-x86_64-pc-windows-msvc.exe",
-                checksum: None,
+                checksum: BinaryChecksum::Sha256(WINDOWS_X86_64_SHA256),
             }),
             ("linux", "x86_64") => Ok(Self {
                 resource_name: "aria2-next-x86_64-unknown-linux-gnu",
-                checksum: Some(BinaryChecksum::ElfLoadSegmentsSha256(LINUX_X86_64_SHA256)),
+                checksum: BinaryChecksum::ElfLoadSegmentsSha256(LINUX_X86_64_SHA256),
             }),
             ("macos", "aarch64") => Ok(Self {
                 resource_name: "aria2-next-aarch64-apple-darwin",
-                checksum: Some(BinaryChecksum::Sha256(MACOS_AARCH64_SHA256)),
+                checksum: BinaryChecksum::Sha256(MACOS_AARCH64_SHA256),
             }),
             ("macos", "x86_64") => Ok(Self {
                 resource_name: "aria2-next-x86_64-apple-darwin",
-                checksum: Some(BinaryChecksum::Sha256(MACOS_X86_64_SHA256)),
+                checksum: BinaryChecksum::Sha256(MACOS_X86_64_SHA256),
             }),
             _ => Err(EngineBinaryError::UnsupportedTarget {
                 os: os.into(),
@@ -99,19 +101,17 @@ impl EngineBinary {
         {
             return Err(EngineBinaryError::NotExecutable(path.into()));
         }
-        if let Some(checksum) = self.checksum {
-            let bytes = std::fs::read(path).map_err(|_| EngineBinaryError::Read(path.into()))?;
-            let (actual, expected) = match checksum {
-                BinaryChecksum::Sha256(expected) => (format!("{:x}", Sha256::digest(&bytes)), expected),
-                BinaryChecksum::ElfLoadSegmentsSha256(expected) => (
-                    normalised_load_segments_digest(&bytes)
-                        .ok_or_else(|| EngineBinaryError::Checksum(path.into()))?,
-                    expected,
-                ),
-            };
-            if actual != expected {
-                return Err(EngineBinaryError::Checksum(path.into()));
-            }
+        let bytes = std::fs::read(path).map_err(|_| EngineBinaryError::Read(path.into()))?;
+        let (actual, expected) = match self.checksum {
+            BinaryChecksum::Sha256(expected) => (format!("{:x}", Sha256::digest(&bytes)), expected),
+            BinaryChecksum::ElfLoadSegmentsSha256(expected) => (
+                normalised_load_segments_digest(&bytes)
+                    .ok_or_else(|| EngineBinaryError::Checksum(path.into()))?,
+                expected,
+            ),
+        };
+        if actual != expected {
+            return Err(EngineBinaryError::Checksum(path.into()));
         }
         Ok(())
     }

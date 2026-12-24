@@ -114,10 +114,6 @@ async fn load_torrent_base64_with_timeout(
     Ok(STANDARD.encode(bytes))
 }
 
-pub fn aria2_binary_name() -> &'static str {
-    "aria2-next-x86_64-pc-windows-msvc.exe"
-}
-
 fn decode_thunder_source(source: &str) -> Result<String, DownloadError> {
     crate::parser::decode_thunder_target(source).map_err(DownloadError::from)
 }

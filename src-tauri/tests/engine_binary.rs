@@ -209,6 +209,26 @@ fn windows_x86_64_resource_mapping_is_unchanged() {
 }
 
 #[test]
+fn windows_engine_requires_the_pinned_executable_at_runtime() {
+    let engine = EngineBinary::for_target("windows", "x86_64").unwrap();
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut bytes = std::fs::read(manifest.join("binaries").join(engine.resource_name())).unwrap();
+    let resources = tempfile::tempdir().unwrap();
+    let binaries = resources.path().join("binaries");
+    std::fs::create_dir(&binaries).unwrap();
+    let binary = binaries.join(engine.resource_name());
+    write_executable(&binary, &bytes);
+    assert_eq!(engine.resolve(manifest, resources.path()).unwrap(), binary);
+
+    bytes[0] ^= 1;
+    write_executable(&binary, &bytes);
+    assert!(matches!(
+        engine.resolve(manifest, resources.path()),
+        Err(EngineBinaryError::Checksum(path)) if path == binary
+    ));
+}
+
+#[test]
 fn macos_aarch64_uses_the_pinned_resource_name() {
     assert_eq!(
         EngineBinary::for_target("macos", "aarch64")
