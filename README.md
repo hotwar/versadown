@@ -142,7 +142,7 @@ VD 使用 Tauri 2、React、TypeScript 和 Rust，桌面界面使用系统 WebVi
 - [快速上手](docs/getting-started.md)：新版入口、下载流程、网盘与设置。
 - [CLI 与 MCP](docs/cli.md)：Agent 接入、命令、授权接续与结果查询。
 - [开发与构建](docs/development.md)：环境准备、各平台构建与验证。
-- [开发与验证约定](AGENTS.md) · [第三方组件说明](THIRD_PARTY_NOTICES.zh-CN.md)
+- [路线图](ROADMAP.md) · [贡献指南](CONTRIBUTING.md) · [开发与验证约定](AGENTS.md) · [第三方组件说明](THIRD_PARTY_NOTICES.zh-CN.md)
 - [问题与建议](https://github.com/liuwenhuan/versadown/issues)：请附版本、操作系统与复现步骤。
 
 ## 社区友链

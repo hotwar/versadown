@@ -1,0 +1,49 @@
+name: 错误报告 / Bug report
+description: 下载、界面或安装异常 / Download, interface or installation problems
+body:
+  - type: input
+    id: version
+    attributes:
+      label: VD 版本 / App version
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: 系统版本与架构 / OS version and architecture
+      placeholder: Ubuntu 22.04 x86_64
+    validations:
+      required: true
+  - type: dropdown
+    id: package
+    attributes:
+      label: 安装包类型 / Package
+      options:
+        - AppImage
+        - DEB
+        - RPM
+        - EXE
+        - DMG
+        - ZIP
+        - 源码构建 / Built from source
+        - 其他 / Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期和实际结果 / Expected and actual results
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏日志 / Redacted logs
+      description: 移除账号、令牌和私人链接。Remove account details, tokens and private links.
+      render: text

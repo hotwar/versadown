@@ -142,7 +142,7 @@ VD uses Tauri 2, React, TypeScript, and Rust. The desktop UI runs in the system 
 - [Getting started](docs/getting-started.en.md) covers the updated interface, downloading, cloud drives, and settings.
 - [CLI and MCP](docs/cli.en.md) covers Agent setup, commands, resuming after authorization, and looking up results.
 - [Development and builds](docs/development.en.md) covers environment setup, platform builds, and verification.
-- [Development and verification guidelines](AGENTS.en.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+- [Roadmap](ROADMAP.en.md) · [Contributing](CONTRIBUTING.en.md) · [Development and verification guidelines](AGENTS.en.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 - For [issues and suggestions](https://github.com/liuwenhuan/versadown/issues), include the app version, your operating system, and steps to reproduce the issue.
 
 ## Community
