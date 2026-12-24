@@ -145,6 +145,10 @@ VD uses Tauri 2, React, TypeScript, and Rust. The desktop UI runs in the system 
 - [Development and verification guidelines](AGENTS.en.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 - For [issues and suggestions](https://github.com/liuwenhuan/versadown/issues), include the app version, your operating system, and steps to reproduce the issue.
 
+## License
+
+VersaDown is licensed under the [GNU General Public License, version 3 or later](LICENSE) (`GPL-3.0-or-later`). [Third-party components](THIRD_PARTY_NOTICES.md) retain their own licenses.
+
 ## Community
 
 - [LINUX DO](https://linux.do/), a community for technical discussion and open-source sharing.

@@ -21,7 +21,8 @@ it('puts the tour beside the instructions title before features, acknowledgement
   expect(within(thanks).getByRole('link', { name: 'aria2-next' })).toHaveAttribute('href', 'https://github.com/AnInsomniacy/aria2-next');
   expect(within(thanks).getByRole('link', { name: 'Lucide' })).toHaveAttribute('href', 'https://lucide.dev/');
   expect(within(declaration).getAllByRole('listitem')).toHaveLength(10);
-  expect(within(declaration).getByText('下载或使用本项目，即视为您已阅读并接受上述全部条款。')).toBeVisible();
+  expect(within(declaration).getByText('请在授权范围内下载和分享内容，避免滥用第三方服务。')).toBeVisible();
+  expect(within(declaration).getByText('VersaDown 采用 GNU GPL 第 3 版或后续版本。本声明不限制该许可证授予的权利。')).toBeVisible();
   expect(screen.queryByRole('complementary', { name: '使用提醒' })).not.toBeInTheDocument();
 });
 

@@ -145,6 +145,10 @@ VD 使用 Tauri 2、React、TypeScript 和 Rust，桌面界面使用系统 WebVi
 - [开发与验证约定](AGENTS.md) · [第三方组件说明](THIRD_PARTY_NOTICES.zh-CN.md)
 - [问题与建议](https://github.com/liuwenhuan/versadown/issues)：请附版本、操作系统与复现步骤。
 
+## 许可证
+
+VersaDown 采用 [GNU 通用公共许可证第 3 版或后续版本](LICENSE)（`GPL-3.0-or-later`）。[第三方组件](THIRD_PARTY_NOTICES.zh-CN.md)适用各自的许可证。
+
 ## 社区友链
 
 - [LINUX DO](https://linux.do/)：技术交流与开源分享社区。

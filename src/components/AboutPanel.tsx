@@ -74,7 +74,7 @@ export function AboutPanel({ update, checkStatus = 'idle', openUpdateFailed = fa
         <ol className="about-instructions">
           {Array.from({ length: 10 }, (_, index) => <li key={index}>{t(`about.legal.${index + 1}` as Parameters<typeof t>[0])}</li>)}
         </ol>
-        <p className="about-declaration-acceptance">{t('about.legal.acceptance')}</p>
+        <p className="about-declaration-license">{t('about.legal.license')}</p>
       </section>
     </div>
   </article>;

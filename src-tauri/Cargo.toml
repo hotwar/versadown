@@ -2,6 +2,7 @@
 name = "versadown"
 version = "0.6.0"
 description = "Local-first universal download manager"
+license = "GPL-3.0-or-later"
 authors = ["VersaDown Build"]
 edition = "2021"
 default-run = "versadown"

@@ -1044,7 +1044,7 @@ const messages = {
   'about.thanks.aria2End': 'projects. Their multi-protocol download capabilities make this application possible.',
   'about.thanks.icons': 'We also thank the open-source icon library',
   'about.legal.title': 'Disclaimer',
-  'about.legal.1': 'This project is for personal use only. Do not use it commercially or abuse it at scale without permission.',
+  'about.legal.1': 'Please respect the rights of content owners when downloading or sharing files and avoid abusing third-party services.',
   'about.legal.2': 'Cloud-drive interfaces come from official platforms, public APIs, and known open-source projects. The app only parses share links provided by users and does not crack or bypass copyright protection.',
   'about.legal.3': 'The app automates requests on the user’s behalf for basic functionality. It does not grant or bypass membership privileges, provide enhanced provider services, or circumvent provider speed limits.',
   'about.legal.4': 'Users must follow each provider’s terms and applicable laws. Users are responsible for consequences of violations.',
@@ -1054,7 +1054,7 @@ const messages = {
   'about.legal.8': 'The developers may revise this disclaimer at any time without prior notice.',
   'about.legal.9': 'We collect the minimum operational information needed to improve the software and provide better service.',
   'about.legal.10': 'We encourage users to subscribe to official VIP/SVIP plans for a better download and acceleration experience.',
-  'about.legal.acceptance': 'By downloading or using this project, you acknowledge that you have read and accepted all terms above.',
+  'about.legal.license': 'VersaDown is licensed under GNU GPL version 3 or later. This notice does not limit the rights granted by the license.',
   'cloud.session.saveFailedAfterSuccess': '{name}: the cloud operation completed, but the login session could not be saved. Do not resubmit completed work. Later operations may require you to log in again.',
   'cloud.session.saveFailed': '{name}: the login session could not be saved. The operation result is shown separately. Later operations may require you to log in again.',
 } as const;
